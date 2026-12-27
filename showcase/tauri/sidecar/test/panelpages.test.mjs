@@ -10,7 +10,7 @@ const html = read('../../../panel/index.html'), js = read('../../../panel/panel.
 const navPages = [...html.matchAll(/data-page="([a-z]+)"/g)].map((x) => x[1]);
 const panes = [...html.matchAll(/id="pane-([a-z]+)"/g)].map((x) => x[1]);
 const PANES = js.match(/const PANES = \{([^}]+)\}/)[1].split(',').map((x) => x.trim().split(':')[0].trim()).filter(Boolean);
-assert.deepEqual(navPages, ['home', 'appearance', 'speaking', 'model', 'memory', 'general', 'updates'], 'Enterprise 7-section sidebar including Past Updates');
+assert.deepEqual(navPages, ['home', 'appearance', 'speaking', 'model', 'apps', 'memory', 'general', 'updates'], 'Enterprise 8-section sidebar including Connected Apps & Past Updates');
 assert.deepEqual(panes, [...navPages, 'profile'], 'each sidebar page plus [User Name] profile pane exists');
 assert.deepEqual(PANES, panes, 'a render function per pane, in order');
 

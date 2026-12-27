@@ -71,7 +71,7 @@ import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, 
 import { detailsText, explain } from './errors.mjs';
 import { aboutJarvis } from './about.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
-import { createMcp, createMcpTools } from './mcp.mjs';
+import { APP_CATALOG, IMPORT_LABELS, createMcp, createMcpTools, isSecretKeyName, slugifyMcpName } from './mcp.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
@@ -849,8 +849,53 @@ const agents = createAgents({
   },
 });
 tools.push(...agents.tools);
-// Connections (mcp.mjs): apps and services through their MCP servers, added only by asking Jarvis. Connected the
-// first time one is needed (or a moment after launch, when some are saved).
+let mcpProbeState = null; // last live MCP probe result for the Connected Apps UI
+const listImportableApps = () => {
+  const raw = mcp.importable(), out = [];
+  for (const [source, list] of Object.entries(raw)) {
+    for (const item of list) {
+      out.push({
+        source, sourceLabel: IMPORT_LABELS[source] ?? source,
+        name: item.name, where: item.where, remote: !!item.remote,
+        keys: [...(item.env ?? []), ...(item.headers ?? [])],
+        alreadyAdded: mcp.has(item.name),
+      });
+    }
+  }
+  return out;
+};
+const sanitizeKvMap = (obj) => {
+  const out = {};
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+  for (const [k, v] of Object.entries(obj)) {
+    const key = String(k ?? '').trim().slice(0, 80);
+    const val = String(v ?? '').trim().slice(0, 2000);
+    if (key && val) out[key] = val;
+  }
+  return out;
+};
+const splitMcpSpec = (m) => {
+  const name = slugifyMcpName(m.name || m.id || '', '');
+  if (!name) throw new Error('Enter a connection name (1 to 32 letters, digits, dashes, or underscores).');
+  const url = typeof m.url === 'string' && m.url.trim() ? m.url.trim().slice(0, 500) : undefined;
+  const command = !url && typeof m.command === 'string' && m.command.trim() ? m.command.trim().slice(0, 200) : undefined;
+  const args = !url && Array.isArray(m.args) ? m.args.map((a) => String(a ?? '').trim()).filter(Boolean).slice(0, 30) : [];
+  const transport = m.transport === 'sse' ? 'sse' : m.transport === 'http' ? 'http' : undefined;
+  const env = {}, secretEnv = {}, headers = {}, secretHeaders = {};
+  for (const [k, v] of Object.entries(sanitizeKvMap(m.env))) {
+    if (isSecretKeyName(k)) secretEnv[k] = v; else env[k] = v;
+  }
+  for (const [k, v] of Object.entries(sanitizeKvMap(m.secretEnv))) secretEnv[k] = v;
+  for (const [k, v] of Object.entries(sanitizeKvMap(m.headers))) {
+    if (isSecretKeyName(k)) secretHeaders[k] = v; else headers[k] = v;
+  }
+  for (const [k, v] of Object.entries(sanitizeKvMap(m.secretHeaders))) secretHeaders[k] = v;
+  return { name, url, command, args, transport, env, secretEnv, headers, secretHeaders };
+};
+const mcpPanel = () => {
+  const connections = mcp.details();
+  return { connections, appCatalog: APP_CATALOG, appImportable: listImportableApps(), mcpProbe: mcpProbeState };
+};
 const mcp = createMcp({ secrets, log: (kind, data) => logLine(kind, data) });
 tools.push(...createMcpTools({
   mcp, ask, isYes, userName, checkCall: checkMcpCall, openUrl: (u) => openUrl(u),
@@ -2731,7 +2776,7 @@ function panelState() {
     usage: usageToday.requests ? { requests: usageToday.requests, tokens: usageToday.tokens } : null,
     facts: listFacts().slice().reverse().map((f) => ({ id: f.id, text: f.text })),
     jobs: listJobs().map(jobRow),
-    connections: mcp.status(),
+    ...mcpPanel(),
     skills: listSkills().map((k) => ({ slug: k.slug, name: k.name, description: k.description, readonly: !!k.readonly })), learnSkills: config.learnSkills !== false,
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
     look: config.look ?? DEFAULT_LOOK, looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
@@ -3140,18 +3185,19 @@ async function onMenu(id, via) {
     else if (k.readonly) panelNote(`“${k.name}” is from your second brain folder; change it there.`, true);
     else { await deleteSkill(slug); panelNote(`Removed the skill “${k.name}”.`); menu(); }
   }
-  // Connections, from their page. Adding one is only by asking (add_connection); Remove is asked first in the panel.
-  else if (/^mcp:(on|off|login|remove):[a-z0-9][a-z0-9_-]{0,31}$/i.test(id)) {
+  // Connections, from the Connected Apps hub or Abilities.
+  else if (/^mcp:(on|off|login|remove|reconnect):[a-z0-9][a-z0-9_-]{0,31}$/i.test(id)) {
     const [, what, name] = id.split(':');
     if (!mcp.has(name)) return;
     const done = what === 'remove' ? mcp.remove(name).then(() => panelNote(`Removed ${name}.`))
-      : what === 'login' ? (say(`Opening ${name}'s sign-in in your browser.`, 'happy'), mcp.login(name, (u) => openUrl(u)).then(() => say(`${name} is connected.`, 'happy')))
+      : what === 'login' ? (panelNote(`Opening ${name}'s sign-in in your browser…`), say(`Opening ${name}'s sign-in in your browser.`, 'happy'), mcp.login(name, (u) => openUrl(u)).then((r) => { panelNote(`${name} connected (${r?.tools?.length ?? 0} tools).`); say(`${name} is connected.`, 'happy'); }))
+      : what === 'reconnect' ? (panelNote(`Reconnecting ${name}…`), mcp.reconnect(name).then((r) => panelNote(r?.ok ? `${name} connected (${r.tools?.length ?? 0} tools).` : r?.requiresAuth ? `${name} needs browser sign-in — click Sign in.` : `${name}: ${r?.error ?? 'could not connect'}`, !r?.ok)))
         : mcp.setEnabled(name, what === 'on');
     panel();
-    await done.catch((e) => { logLine('mcp_panel', { what, error: String(e?.message ?? e).slice(0, 160) }); if (what === 'login') say(`${name}'s sign-in didn't finish: ${e.message}`, 'concerned'); else panelNote(`${name}: ${e.message}`, true); });
+    await done.catch((e) => { logLine('mcp_panel', { what, error: String(e?.message ?? e).slice(0, 160) }); if (what === 'login') say(`${name}'s sign-in didn't finish: ${e.message}`, 'concerned'); panelNote(`${name}: ${e.message}`, true); });
     menu();
   }
-  else if (id === 'askconnect') await typeToAsk({ value: 'Connect my ' });
+  else if (id === 'askconnect') { panelTab = 'apps'; send({ type: 'panel_show' }); panel(); }
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }
   else if (id === 'morningbrief') { config.morningBrief = !config.morningBrief; saveConfig(); menu(); }
   else if (id === 'brieftodoist' && HANDS_OK) { config.briefTodoist = !config.briefTodoist; saveConfig(); menu(); }
@@ -3580,6 +3626,106 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     }).catch((e) => console.error('universal key', e));
   } else if (m.type === 'panel_custom_voice_add' && typeof m.label === 'string' && typeof m.baseUrl === 'string') {
     addCustomVoiceApi({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', model: typeof m.model === 'string' ? m.model.slice(0, 120) : '', voice: typeof m.voice === 'string' ? m.voice.slice(0, 120) : '', voices: typeof m.voices === 'string' ? m.voices.slice(0, 600) : '', sttUrl: typeof m.sttUrl === 'string' ? m.sttUrl.slice(0, 500) : '' }).catch((e) => console.error('add custom voice', e));
+  } else if (m.type === 'panel_mcp_probe') {
+    (async () => {
+      try {
+        const spec = splitMcpSpec(m);
+        mcpProbeState = { name: spec.name, testing: true, ok: false, toolCount: 0, requiresAuth: false, error: null, at: Date.now() };
+        panel();
+        const r = await mcp.probe({ name: spec.name, url: spec.url, command: spec.command, args: spec.args, transport: spec.transport, env: { ...spec.env, ...spec.secretEnv }, headers: { ...spec.headers, ...spec.secretHeaders } });
+        mcpProbeState = { name: spec.name, testing: false, ok: !!r.ok, toolCount: r.toolCount ?? 0, requiresAuth: !!r.requiresAuth, error: r.error ?? null, at: Date.now() };
+        panel();
+        if (r.ok) panelNote(`${spec.name} reachable — discovered ${r.toolCount} tool${r.toolCount === 1 ? '' : 's'}!`);
+        else if (r.requiresAuth) panelNote(`${spec.name} reachable — requires browser OAuth sign-in when connected.`);
+        else panelNote(`Test failed for ${spec.name}: ${r.error ?? 'no response'}`, true);
+      } catch (e) {
+        mcpProbeState = { name: String(m.name || 'app'), testing: false, ok: false, toolCount: 0, requiresAuth: false, error: String(e?.message ?? e), at: Date.now() };
+        panel();
+        panelNote(String(e?.message ?? e), true);
+      }
+    })();
+  } else if (m.type === 'panel_mcp_add') {
+    (async () => {
+      try {
+        const spec = splitMcpSpec(m);
+        panelNote(`Connecting ${spec.name}…`);
+        let r = await mcp.add(spec);
+        mcpProbeState = null;
+        panel();
+        if (r?.requiresAuth && m.autoLogin !== false) {
+          panelNote(`Opening ${spec.name}'s sign-in in your browser…`);
+          try {
+            r = await mcp.login(spec.name, (u) => openUrl(u));
+          } catch (le) {
+            panel();
+            panelNote(`${spec.name} saved — finish browser sign-in via Sign in (${le.message}).`, true);
+            return;
+          }
+        }
+        menu();
+        if (r?.ok) panelNote(`Connected ${spec.name} (${r.tools?.length ?? 0} tool${r.tools?.length === 1 ? '' : 's'} ready).`);
+        else if (r?.requiresAuth) panelNote(`${spec.name} added — click Sign in to authorize in your browser.`);
+        else panelNote(`${spec.name} saved, but didn't connect yet: ${r?.error ?? 'check settings'}`, true);
+      } catch (e) {
+        logLine('mcp_panel_add', { error: String(e?.message ?? e).slice(0, 200) });
+        panel();
+        panelNote(String(e?.message ?? e), true);
+      }
+    })();
+  } else if (m.type === 'panel_mcp_json' && typeof m.json === 'string') {
+    (async () => {
+      try {
+        panelNote('Importing MCP JSON configuration…');
+        const res = await mcp.addFromJson(m.json.slice(0, 64_000), typeof m.name === 'string' ? m.name : '');
+        menu();
+        const okCount = res.added.filter((a) => a.ok).length;
+        const authCount = res.added.filter((a) => !a.ok && a.requiresAuth).length;
+        if (res.added.length && !res.failed.length) {
+          panelNote(`Connected ${res.added.length} app${res.added.length === 1 ? '' : 's'}${authCount ? ` (${authCount} need browser Sign in)` : ` (${okCount} active)`}.`);
+        } else if (res.added.length) {
+          panelNote(`Added ${res.added.length}, ${res.failed.length} failed (${res.failed[0].name}: ${res.failed[0].error}).`, true);
+        } else {
+          panelNote(`Could not connect: ${res.failed[0]?.error ?? 'invalid config'}`, true);
+        }
+      } catch (e) {
+        panel();
+        panelNote(String(e?.message ?? e), true);
+      }
+    })();
+  } else if (m.type === 'panel_mcp_import' && typeof m.source === 'string') {
+    (async () => {
+      try {
+        const names = m.all ? (mcp.importable()[m.source] ?? []).filter((x) => !mcp.has(x.name)).map((x) => x.name)
+          : (typeof m.name === 'string' && m.name ? [m.name] : []);
+        if (!names.length) { panelNote('Nothing new to import from that source.'); return; }
+        panelNote(`Importing ${names.length === 1 ? names[0] : `${names.length} apps`}…`);
+        let ok = 0, needAuth = 0, lastErr = '';
+        for (const n of names) {
+          try {
+            const r = await mcp.importFrom(m.source, n);
+            if (r?.ok) ok++; else if (r?.requiresAuth) needAuth++; else lastErr = r?.error || '';
+          } catch (e) { lastErr = String(e?.message ?? e); }
+        }
+        menu();
+        if (ok || needAuth) panelNote(`Imported ${ok + needAuth} app${ok + needAuth === 1 ? '' : 's'}${needAuth ? ` (${needAuth} need Sign in)` : ''}.`);
+        else panelNote(`Import failed: ${lastErr || 'unknown error'}`, true);
+      } catch (e) {
+        panel();
+        panelNote(String(e?.message ?? e), true);
+      }
+    })();
+  } else if (m.type === 'panel_mcp_keys' && typeof m.name === 'string') {
+    (async () => {
+      try {
+        const r = await mcp.updateSecrets(m.name, { secretEnv: sanitizeKvMap(m.secretEnv), secretHeaders: sanitizeKvMap(m.secretHeaders) });
+        menu();
+        if (r?.ok) panelNote(`Updated keys and connected ${m.name} (${r.tools?.length ?? 0} tools).`);
+        else panelNote(`Keys saved for ${m.name}, but connection returned: ${r?.error ?? 'no response'}`, true);
+      } catch (e) {
+        panel();
+        panelNote(String(e?.message ?? e), true);
+      }
+    })();
   } else if (m.type === 'panel_persona' && m.patch && typeof m.patch === 'object') {
     const lk = config.look ?? DEFAULT_LOOK;
     const clean = sanitizePersonaPatch(m.patch);

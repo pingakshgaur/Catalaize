@@ -466,3 +466,49 @@ html, body { height: 100%; background: var(--bg); }
 
 /* Arabic and Hebrew in a list (dir=auto on the text): the Arabic font first, for its own word spacing. */
 .item .text:dir(rtl) { font-family: "Jarvis Arabic RTL", var(--mono); }
+
+/* ---------- Connected Apps (MCP Pipeline) ---------- */
+.app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.app-card {
+  display: grid; gap: 8px; padding: 12px; background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--line); transition: border-color .14s ease, background .14s ease;
+}
+.app-card:hover { border-color: var(--line-hi); background: rgba(255, 255, 255, 0.04); }
+.app-card.connected { border-color: rgba(var(--accent-rgb), 0.45); }
+.app-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.app-card-name { font-weight: 700; font-size: var(--t-body); color: var(--ink); }
+.app-badge {
+  display: inline-block; padding: 2px 6px; font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+  text-transform: uppercase; border: 1px solid var(--line-hi); color: var(--ink-2); background: rgba(255,255,255,0.03);
+}
+.app-badge.ok { border-color: rgba(var(--accent-rgb), 0.55); color: var(--accent); background: rgba(var(--accent-rgb), 0.1); }
+.app-badge.warn { border-color: rgba(255, 118, 102, 0.5); color: var(--danger); background: rgba(255, 118, 102, 0.08); }
+.app-card-desc { margin: 0; font-size: var(--t-small); line-height: 1.4; color: var(--ink-2); }
+.app-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; }
+.app-setup {
+  display: grid; gap: 8px; padding-top: 8px; border-top: 1px dashed var(--line);
+}
+.tool-drawer {
+  display: grid; gap: 6px; margin-top: 8px; padding: 10px; background: rgba(0, 0, 0, 0.28);
+  border: 1px dashed var(--line); max-height: 220px; overflow-y: auto;
+}
+.tool-row { display: grid; gap: 2px; padding-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+.tool-row:last-child { padding-bottom: 0; border-bottom: 0; }
+.tool-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tool-name { font-family: var(--mono); font-size: var(--t-small); font-weight: 700; color: var(--ink); }
+.tool-desc { font-size: 11px; line-height: 1.35; color: var(--ink-3); }
+.mcp-probe-banner {
+  padding: 9px 12px; font-size: var(--t-small); line-height: 1.4; border: 1px solid var(--line-hi);
+  background: rgba(255,255,255,0.03); color: var(--ink-2);
+}
+.mcp-probe-banner.ok { border-color: rgba(var(--accent-rgb), 0.55); color: var(--accent); background: rgba(var(--accent-rgb), 0.08); }
+.mcp-probe-banner.bad { border-color: rgba(255, 118, 102, 0.55); color: var(--danger); background: rgba(255, 118, 102, 0.08); }
+.body textarea.mcp-textarea {
+  width: 100%; min-height: 92px; padding: 9px 10px; border: 1px solid var(--line-hi); background: rgba(0,0,0,0.35);
+  color: var(--ink); font-family: var(--mono); font-size: var(--t-small); line-height: 1.45; resize: vertical;
+  box-sizing: border-box;
+}
+.body textarea.mcp-textarea:focus { outline: none; border-color: var(--accent); }
+.app-form { display: grid; gap: 10px; }
+.app-form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.app-field-label { display: block; margin-bottom: 4px; font-size: 11px; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.04em; }

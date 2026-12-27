@@ -16,7 +16,16 @@
   let state = null, tab = 'home', deferred = false;
   // What's open in the panel itself: a key field (provider id, 'fish' or 'gemini'), the row action waiting for its
   // Confirm, each long list's page (pg) and how many rows fit on one (per, measured), Memory's tab and its search.
-  const ui = { key: null, kind: {}, arm: null, add: { label: '', url: '', key: '', modelId: '', images: true }, addSent: null, vadd: { label: '', url: '', key: '', model: 'tts-1', voice: 'alloy', voices: '', sttUrl: '' }, vaddOpen: false, privDraft: {}, obStep: 0, obKeyProv: 'auto', obKeyVal: '', obCustomUrl: '', obCustomModel: '', profDraft: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set() };
+  const ui = {
+    key: null, kind: {}, arm: null,
+    add: { label: '', url: '', key: '', modelId: '', images: true }, addSent: null,
+    vadd: { label: '', url: '', key: '', model: 'tts-1', voice: 'alloy', voices: '', sttUrl: '' }, vaddOpen: false,
+    privDraft: {}, obStep: 0, obKeyProv: 'auto', obKeyVal: '', obCustomUrl: '', obCustomModel: '',
+    profDraft: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set(),
+    appsTab: 'connected', appCat: 'All', appQ: '', appSetup: null, appInspect: null, appKeys: null,
+    appCustom: { mode: 'remote', name: '', url: '', transport: 'auto', auth: 'oauth', token: '', headerName: 'X-API-Key', command: 'npx', args: '', kv: '' },
+    appJson: '',
+  };
   let armTimer = 0;
   const disarm = () => { clearTimeout(armTimer); if (ui.arm) { ui.arm = null; return true; } return false; };
 
@@ -244,6 +253,8 @@
     if (window.Jarvis?.sfx) window.Jarvis.sfx.enabled = state.sound !== false;
     react();
     mark('model', s.state === 'off' ? 'not signed in' : null);
+    const needApp = (state.connections ?? []).find((c) => c.enabled && (c.state === 'needs-login' || c.state === 'needs-key'));
+    mark('apps', needApp ? `${needApp.name} needs setup` : null);
     mark('updates', state.update?.available ? `v${state.update.available} available` : null);
   }
   // Quit asks first: the first press turns it into Confirm for 4 s, the second cleanly kills everything and exits.
@@ -482,8 +493,11 @@
       })()
       : on === 'routines' ? (() => {
         const rt = routinesTab();
-        const cn = connectionsTab();
-        return [...rt.body, ...cn.body, cn.foot].filter(Boolean);
+        const appsCount = (state.connections ?? []).filter((c) => c.state === 'connected').length;
+        const appBanner = group('Connected Apps', `${appsCount ? `${appsCount} app${appsCount === 1 ? '' : 's'} connected and ready for Catalaize to use.` : 'Connect Notion, GitHub, Linear, Slack, local folders, or any custom MCP app.'}`, null,
+          el('div', { className: 'links' },
+            btn('Open Connected Apps Hub', () => show('apps'), { kind: 'primary mini', k: 'open-apps-hub' })));
+        return [...rt.body, appBanner].filter(Boolean);
       })()
       : factList();
     return [
@@ -1294,27 +1308,369 @@
           link(j.paused ? 'Resume' : 'Pause', () => act(`job:${j.paused ? 'resume' : 'pause'}:${j.id}`), { k: `job:pause:${j.id}`, aria: `${j.paused ? 'Resume' : 'Pause'} ${j.title}` }),
           armed('Remove', 'Confirm', `job:remove:${j.id}`, `job:remove:${j.id}`, `Remove ${j.title}`))))) : el('p', { className: 'empty', textContent: 'No scheduled jobs yet.' }));
   }
-  // Apps and services I use through their MCP servers. They're added by asking me (I find the server, ask before
-  // connecting, and take any key in the chat input); here they're switched off, signed in to or removed.
-  const CONN_STATE = { connected: (x) => `Connected · ${x.toolCount} tool${x.toolCount === 1 ? '' : 's'}`, 'needs-login': () => 'Needs sign-in', 'needs-key': (x) => `Needs a key${x.error ? ` (${x.error.replace(/^needs /, '')})` : ''}`,
-    error: (x) => `Not working: ${x.error ?? 'no answer'}`, off: () => 'Off', connecting: () => 'Connecting…', idle: () => 'Not connected yet' };
+  // ---------------------------------------------------------------- Connected Apps (Complete MCP Connection Pipeline)
+  const CONN_STATE = {
+    connected: (x) => `Connected · ${x.toolCount} tool${x.toolCount === 1 ? '' : 's'}`,
+    'needs-login': () => 'Needs browser sign-in (OAuth)',
+    'needs-key': (x) => `Needs key${x.error ? ` (${x.error.replace(/^needs /, '')})` : ''}`,
+    error: (x) => `Not working: ${x.error ?? 'no answer'}`,
+    off: () => 'Paused',
+    connecting: () => 'Connecting…',
+    idle: () => 'Ready to connect',
+  };
+  const splitCmdArgs = (str) => {
+    const out = [], re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+    let m;
+    while ((m = re.exec(String(str ?? ''))) !== null) out.push(m[1] ?? m[2] ?? m[3]);
+    return out;
+  };
+  const parseKvLines = (text) => {
+    const out = {};
+    for (const line of String(text ?? '').split(/\r?\n/)) {
+      const t = line.trim();
+      if (!t || t.startsWith('#')) continue;
+      const eq = t.indexOf('=');
+      if (eq <= 0) continue;
+      const k = t.slice(0, eq).trim(), v = t.slice(eq + 1).trim();
+      if (k && v) out[k] = v;
+    }
+    return out;
+  };
+  const deriveAppName = (c) => {
+    const clean = String(c.name || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 32);
+    if (clean) return clean;
+    if (c.mode === 'remote' && c.url) {
+      try { return new URL(c.url.trim()).hostname.replace(/^(?:mcp|api|www)\./, '').split('.')[0].replace(/[^a-z0-9_-]+/g, '-').slice(0, 32) || 'remote-app'; } catch {}
+    }
+    if (c.mode === 'local') {
+      const pkg = splitCmdArgs(c.args).find((a) => !a.startsWith('-'))?.split('/').pop()?.replace(/^server-|^mcp-|-mcp$|@.*$/g, '');
+      return (pkg || c.command || 'local-app').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 32) || 'local-app';
+    }
+    return 'custom-app';
+  };
+  const buildCustomPayload = () => {
+    const c = ui.appCustom;
+    const name = deriveAppName(c);
+    const kv = parseKvLines(c.kv);
+    if (c.mode === 'remote') {
+      const headers = { ...kv }, secretHeaders = {};
+      const tok = String(c.token || '').trim();
+      if (c.auth === 'bearer' && tok) secretHeaders.Authorization = /^bearer\s/i.test(tok) ? tok : `Bearer ${tok}`;
+      else if (c.auth === 'api-key' && tok) secretHeaders[String(c.headerName || 'X-API-Key').trim() || 'X-API-Key'] = tok;
+      return {
+        name, url: String(c.url || '').trim(),
+        ...(c.transport !== 'auto' ? { transport: c.transport } : {}),
+        headers, secretHeaders, autoLogin: c.auth === 'oauth',
+      };
+    }
+    return {
+      name, command: String(c.command || '').trim(), args: splitCmdArgs(c.args),
+      env: kv, secretEnv: {},
+    };
+  };
+  const AUTH_LABEL = { oauth: 'OAuth Sign-In', bearer: 'API Token', 'api-key': 'API Key', env: 'API Key', arg: 'Path / URL', none: 'Instant' };
+
   function connectionsTab() {
     const list = state.connections ?? [];
     const { box, nav } = paged('connections', list, (x) => {
       const bad = x.state === 'error' || x.state === 'needs-key' || x.state === 'needs-login';
-      return el('li', { className: 'acct' }, el('div', { className: 'setting' },
-        el('span', { id: `lbl-mcp-${x.name}` }, el('span', { className: 'acct-name' }, x.name, x.state === 'connected' ? el('span', { className: 'led on', role: 'img', 'aria-label': 'Connected', 'data-tip': 'Connected' }) : null),
-          el('small', { className: bad ? 'late' : '', textContent: (CONN_STATE[x.state] ?? CONN_STATE.idle)(x), title: x.where })),
-        el('span', { className: 'row-btns' },
-          x.state === 'needs-login' ? link('Sign in', () => act(`mcp:login:${x.name}`, true), { k: `mcp:login:${x.name}`, aria: `Sign in to ${x.name}` }) : null,
-          armed('Remove', 'Confirm', `mcp:remove:${x.name}`, `mcp:remove:${x.name}`, `Remove the ${x.name} connection and its keys`),
-          el('button', { className: 'px switch', type: 'button', role: 'switch', 'aria-checked': String(!!x.enabled), 'aria-labelledby': `lbl-mcp-${x.name}`, 'data-k': `mcp:sw:${x.name}`,
-            on: { click: () => act(`mcp:${x.enabled ? 'off' : 'on'}:${x.name}`) } }))));
-    }, { label: 'Connections', empty: 'No apps connected yet.' });
+      const inspecting = ui.appInspect === x.name;
+      const editingKeys = ui.appKeys?.name === x.name;
+      const keyFields = [...new Set([...(x.needsKey ?? []), ...(x.secretEnvKeys ?? []), ...(x.secretHeaderKeys ?? [])])];
+      const tools = x.tools ?? [];
+      return el('li', { className: 'acct' },
+        el('div', { className: 'setting' },
+          el('span', { id: `lbl-mcp-${x.name}` },
+            el('span', { className: 'acct-name' }, x.name,
+              x.state === 'connected' ? el('span', { className: 'led on', role: 'img', 'aria-label': 'Connected', 'data-tip': 'Connected' }) : null),
+            el('small', { className: bad ? 'late' : '', textContent: (CONN_STATE[x.state] ?? CONN_STATE.idle)(x), title: x.where }),
+            el('small', { className: 'cmd', textContent: x.where })),
+          el('span', { className: 'row-btns' },
+            x.state === 'needs-login' ? link('Sign in', () => act(`mcp:login:${x.name}`), { k: `mcp:login:${x.name}`, aria: `Sign in to ${x.name}` }) : null,
+            (x.state === 'needs-key' || keyFields.length) ? link(editingKeys ? 'Close keys' : (x.state === 'needs-key' ? 'Add key' : 'Keys'), () => {
+              ui.appKeys = editingKeys ? null : { name: x.name, vals: {} };
+              render(`mcp:keys:${x.name}`);
+            }, { k: `mcp:keys:${x.name}` }) : null,
+            x.state === 'connected' && tools.length ? link(inspecting ? 'Hide tools' : `Tools (${tools.length})`, () => {
+              ui.appInspect = inspecting ? null : x.name;
+              render(`mcp:tools:${x.name}`);
+            }, { k: `mcp:tools:${x.name}` }) : null,
+            x.enabled ? link('Reconnect', () => act(`mcp:reconnect:${x.name}`), { k: `mcp:reconnect:${x.name}` }) : null,
+            armed('Remove', 'Confirm', `mcp:remove:${x.name}`, `mcp:remove:${x.name}`, `Remove the ${x.name} connection and its keys`),
+            el('button', { className: 'px switch', type: 'button', role: 'switch', 'aria-checked': String(!!x.enabled), 'aria-labelledby': `lbl-mcp-${x.name}`, 'data-k': `mcp:sw:${x.name}`,
+              on: { click: () => act(`mcp:${x.enabled ? 'off' : 'on'}:${x.name}`) } }))),
+        editingKeys ? el('div', { className: 'app-setup' },
+          el('p', { className: 'sub', textContent: `Encrypted in ${where()} — never written to mcp.json.` }),
+          ...(keyFields.length ? keyFields : ['Authorization']).map((k) => el('div', { className: 'keyform' },
+            el('span', { className: 'px field' }, el('input', {
+              type: 'password', autocomplete: 'off', spellcheck: false,
+              placeholder: `Paste new value for ${k}`,
+              value: ui.appKeys.vals[k] || '',
+              on: { input: (e) => { ui.appKeys.vals[k] = e.target.value; } },
+            })))),
+          el('div', { className: 'links' },
+            btn('Save & Reconnect', () => {
+              const secretEnv = {}, secretHeaders = {};
+              const hSet = new Set(x.secretHeaderKeys ?? []);
+              for (const [k, v] of Object.entries(ui.appKeys.vals)) {
+                const val = String(v || '').trim();
+                if (!val) continue;
+                if (x.remote || hSet.has(k) || /^authorization$/i.test(k)) {
+                  secretHeaders[k] = /^authorization$/i.test(k) && !/^bearer\s/i.test(val) ? `Bearer ${val}` : val;
+                } else secretEnv[k] = val;
+              }
+              send({ type: 'panel_mcp_keys', name: x.name, secretEnv, secretHeaders });
+              ui.appKeys = null; render();
+            }, { kind: 'primary mini', k: `mcp:savekeys:${x.name}` }),
+            link('Cancel', () => { ui.appKeys = null; render(); }))) : null,
+        inspecting ? el('div', { className: 'tool-drawer' },
+          tools.map((t) => el('div', { className: 'tool-row' },
+            el('div', { className: 'tool-head' },
+              el('span', { className: 'tool-name', textContent: t.name }),
+              el('span', { className: `app-badge ${t.destructive ? 'warn' : t.readOnly ? 'ok' : ''}`, textContent: t.destructive ? 'Ask Always' : t.readOnly ? 'Read-Only' : 'Action' })),
+            t.description ? el('span', { className: 'tool-desc', textContent: t.description }) : null))) : null);
+    }, { label: 'Connected Apps', empty: 'No apps connected yet. Pick one from App Directory or add any custom MCP server!' });
     return {
-      body: [group(null, 'Apps like Linear and Notion I can use for you.', null), el('div', { className: 'group paged' }, box)],
-      foot: foot(btn('Connect an app', () => act('askconnect', true), { k: 'askconnect' }), nav),
+      body: [el('div', { className: 'group paged' }, box)],
+      foot: foot(el('div', { className: 'links' },
+        btn('Browse App Directory', () => { ui.appsTab = 'catalog'; render(); }, { kind: 'primary mini', k: 'apps-go-catalog' }),
+        btn('Connect Custom App', () => { ui.appsTab = 'custom'; render(); }, { kind: 'ghost mini', k: 'apps-go-custom' })), nav),
     };
+  }
+
+  function appDirectoryTab() {
+    const catalog = state.appCatalog ?? [];
+    const connectedNames = new Set((state.connections ?? []).map((c) => c.name));
+    const cats = ['All', ...new Set(catalog.map((a) => a.category))];
+
+    const launchCatalogApp = (app, vals = {}, probeOnly = false) => {
+      const payload = { name: app.id, autoLogin: app.auth === 'oauth' };
+      if (app.mode === 'remote') {
+        payload.url = app.url;
+        if (app.transport) payload.transport = app.transport;
+        if (app.auth === 'bearer' && app.headerKey) {
+          const tok = String(vals[app.headerKey] || '').trim();
+          if (!tok) { note(`Paste your ${app.keyLabel || 'token'} first.`, true); return; }
+          payload.secretHeaders = { [app.headerKey]: /^bearer\s/i.test(tok) ? tok : `Bearer ${tok}` };
+        }
+      } else {
+        payload.command = app.command;
+        payload.args = [...(app.args ?? [])];
+        if (app.auth === 'arg' && app.argPrompt) {
+          const argVal = String(vals.__arg || '').trim();
+          if (!argVal) { note(`Enter ${app.argPrompt.label} first.`, true); return; }
+          payload.args.push(argVal);
+        }
+        if (app.auth === 'env' && app.envKeys) {
+          payload.env = {}; payload.secretEnv = {};
+          for (const ek of app.envKeys) {
+            const v = String(vals[ek.key] || '').trim();
+            if (!v) { note(`Enter ${ek.label || ek.key} first.`, true); return; }
+            if (ek.secret) payload.secretEnv[ek.key] = v; else payload.env[ek.key] = v;
+          }
+        }
+      }
+      send({ type: probeOnly ? 'panel_mcp_probe' : 'panel_mcp_add', ...payload });
+      if (!probeOnly) { ui.appSetup = null; ui.appsTab = 'connected'; render(); }
+    };
+
+    const renderAppCards = () => {
+      const q = ui.appQ.trim().toLowerCase();
+      const shown = catalog.filter((a) => (ui.appCat === 'All' || a.category === ui.appCat)
+        && (!q || `${a.name} ${a.id} ${a.category} ${a.desc}`.toLowerCase().includes(q)));
+      if (!shown.length) return [el('p', { className: 'empty', textContent: `No apps match "${ui.appQ.trim()}". Use the Custom App tab to connect any MCP server!` })];
+      return shown.map((app) => {
+        const isAdded = connectedNames.has(app.id);
+        const isOpen = ui.appSetup?.id === app.id;
+        return el('div', { className: `app-card${isAdded ? ' connected' : ''}` },
+          el('div', { className: 'app-card-top' },
+            el('span', { className: 'app-card-name', textContent: app.name }),
+            el('span', { className: `app-badge ${isAdded ? 'ok' : ''}`, textContent: isAdded ? 'Connected' : (AUTH_LABEL[app.auth] ?? app.mode) })),
+          el('p', { className: 'app-card-desc', textContent: app.desc }),
+          el('div', { className: 'app-card-foot' },
+            el('small', { textContent: app.category }),
+            isAdded ? link('Manage', () => { ui.appsTab = 'connected'; render(); }, { k: `cat-mgr:${app.id}` })
+              : btn(isOpen ? 'Close' : (app.auth === 'none' || app.auth === 'oauth' ? 'Connect' : 'Setup…'), () => {
+                if (app.auth === 'none' || app.auth === 'oauth') { launchCatalogApp(app); return; }
+                ui.appSetup = isOpen ? null : { id: app.id, vals: {} };
+                render(`cat-btn:${app.id}`);
+              }, { kind: isOpen ? 'ghost mini' : 'primary mini', k: `cat-btn:${app.id}` })),
+          isOpen ? el('div', { className: 'app-setup' },
+            app.auth === 'bearer' && app.headerKey ? el('span', { className: 'px field' }, el('input', {
+              type: 'password', autocomplete: 'off', spellcheck: false, placeholder: app.keyLabel || 'Paste API token',
+              value: ui.appSetup.vals[app.headerKey] || '',
+              on: { input: (e) => { ui.appSetup.vals[app.headerKey] = e.target.value; } },
+            })) : null,
+            app.auth === 'arg' && app.argPrompt ? el('div', { className: 'keyform' },
+              el('span', { className: 'px field' }, el('input', {
+                type: 'text', autocomplete: 'off', spellcheck: false, placeholder: app.argPrompt.placeholder,
+                value: ui.appSetup.vals.__arg || '',
+                on: { input: (e) => { ui.appSetup.vals.__arg = e.target.value; } },
+              })),
+              app.argPrompt.folder ? link('Browse…', async () => {
+                const dir = await pickFor(app.argPrompt.label, ui.appSetup.vals.__arg || null);
+                if (dir) { ui.appSetup.vals.__arg = dir; render(); }
+              }) : null) : null,
+            ...(app.auth === 'env' && app.envKeys ? app.envKeys.map((ek) => el('span', { className: 'px field' }, el('input', {
+              type: ek.secret ? 'password' : 'text', autocomplete: 'off', spellcheck: false, placeholder: ek.label || ek.key,
+              value: ui.appSetup.vals[ek.key] || '',
+              on: { input: (e) => { ui.appSetup.vals[ek.key] = e.target.value; } },
+            }))) : []),
+            el('div', { className: 'links' },
+              btn('Test', () => launchCatalogApp(app, ui.appSetup.vals, true), { kind: 'ghost mini', k: `cat-test:${app.id}` }),
+              btn('Connect App', () => launchCatalogApp(app, ui.appSetup.vals, false), { kind: 'primary mini', k: `cat-go:${app.id}` }))) : null);
+      });
+    };
+
+    const pr = state.mcpProbe;
+    return [
+      group('Popular Official Apps (1-Click Connect)', 'Remote OAuth apps sign in directly in your browser. Tokens & API keys are encrypted in your OS key store.', null,
+        picks('App category', cats.map((c) => [c, c]), ui.appCat, (c) => { ui.appCat = c; render(); }, 'app-cat'),
+        el('div', { className: 'keyform' },
+          el('span', { className: 'px field' }, el('input', {
+            type: 'search', id: 'find-apps', placeholder: 'Search apps (Notion, GitHub, Linear, Figma, Playwright, Postgres…)', value: ui.appQ, autocomplete: 'off', spellcheck: false,
+            on: {
+              input: (e) => { ui.appQ = e.target.value; const g = $('app-catalog-grid'); if (g) g.replaceChildren(...renderAppCards()); },
+              keydown: (e) => { if (e.key === 'Escape' && ui.appQ) { e.preventDefault(); e.stopPropagation(); e.target.value = ui.appQ = ''; const g = $('app-catalog-grid'); if (g) g.replaceChildren(...renderAppCards()); } },
+            },
+          })))),
+      pr ? el('div', { className: `mcp-probe-banner ${pr.ok || pr.requiresAuth ? 'ok' : pr.testing ? '' : 'bad'}` },
+        pr.testing ? `Testing ${pr.name}…` : pr.ok ? `✓ ${pr.name} reachable — ${pr.toolCount} tools ready` : pr.requiresAuth ? `✓ ${pr.name} reachable — requires browser OAuth sign-in` : `✕ ${pr.name}: ${pr.error}`) : null,
+      el('div', { className: 'app-grid', id: 'app-catalog-grid' }, renderAppCards()),
+    ];
+  }
+
+  function customAppTab() {
+    const c = ui.appCustom, pr = state.mcpProbe;
+    return [
+      group('Connect Any Custom App (Universal MCP Pipeline)', 'Connect any remote HTTPS / localhost MCP server OR any local CLI / npx / uvx / docker MCP server. All credentials are stored encrypted.', null,
+        picks('Connection type', [['remote', 'Remote Server (URL)'], ['local', 'Local App (Command / Stdio)']], c.mode, (m) => { c.mode = m; render(); }, 'mcp-custom-mode'),
+        el('div', { className: 'app-form' },
+          el('div', { className: 'app-form-row' },
+            el('div', {},
+              el('span', { className: 'app-field-label', textContent: 'App ID / Name' }),
+              el('span', { className: 'px field' }, el('input', {
+                type: 'text', placeholder: 'e.g. my-crm, hubspot, internal-api', value: c.name, maxLength: 32,
+                on: { input: (e) => { c.name = e.target.value; } },
+              }))),
+            c.mode === 'remote' ? el('div', {},
+              el('span', { className: 'app-field-label', textContent: 'Transport' }),
+              el('span', { className: 'px field select' }, el('select', {
+                value: c.transport, on: { change: (e) => { c.transport = e.target.value; } },
+              }, el('option', { value: 'auto', textContent: 'Auto (Streamable HTTP -> SSE)' }), el('option', { value: 'http', textContent: 'Streamable HTTP' }), el('option', { value: 'sse', textContent: 'SSE (Server-Sent Events)' })))) : null),
+          ...(c.mode === 'remote' ? [
+            el('div', {},
+              el('span', { className: 'app-field-label', textContent: 'MCP Server Endpoint URL' }),
+              el('span', { className: 'px field' }, el('input', {
+                type: 'url', placeholder: 'https://mcp.example.com/mcp  (or http://localhost:3000/mcp)', value: c.url,
+                on: { input: (e) => { c.url = e.target.value; } },
+              }))),
+            el('div', {},
+              el('span', { className: 'app-field-label', textContent: 'Authentication' }),
+              picks('Remote Auth', [['oauth', 'OAuth 2.1 (Browser)'], ['bearer', 'Bearer Token'], ['api-key', 'API Key Header'], ['none', 'No Auth']], c.auth, (a) => { c.auth = a; render(); }, 'mcp-custom-auth')),
+            c.auth === 'bearer' || c.auth === 'api-key' ? el('div', { className: 'app-form-row' },
+              c.auth === 'api-key' ? el('div', {},
+                el('span', { className: 'app-field-label', textContent: 'Header Name' }),
+                el('span', { className: 'px field' }, el('input', {
+                  type: 'text', placeholder: 'X-API-Key', value: c.headerName,
+                  on: { input: (e) => { c.headerName = e.target.value; } },
+                }))) : null,
+              el('div', {},
+                el('span', { className: 'app-field-label', textContent: c.auth === 'bearer' ? 'Bearer Token (encrypted)' : 'API Key (encrypted)' }),
+                el('span', { className: 'px field' }, el('input', {
+                  type: 'password', autocomplete: 'off', spellcheck: false, placeholder: 'Paste token or key…', value: c.token,
+                  on: { input: (e) => { c.token = e.target.value; } },
+                })))) : null,
+            el('div', {},
+              el('span', { className: 'app-field-label', textContent: 'Extra Headers (optional, one KEY=VALUE per line)' }),
+              el('textarea', {
+                className: 'mcp-textarea', placeholder: 'X-Workspace-Id=ws_12345', value: c.kv,
+                on: { input: (e) => { c.kv = e.target.value; } },
+              })),
+          ] : [
+            el('div', { className: 'app-form-row' },
+              el('div', {},
+                el('span', { className: 'app-field-label', textContent: 'Command (npx, uvx, docker, executable)' }),
+                el('span', { className: 'px field' }, el('input', {
+                  type: 'text', placeholder: 'npx', value: c.command,
+                  on: { input: (e) => { c.command = e.target.value; } },
+                }))),
+              el('div', {},
+                el('span', { className: 'app-field-label', textContent: 'Arguments' }),
+                el('span', { className: 'px field' }, el('input', {
+                  type: 'text', placeholder: '-y @scope/my-mcp-server --flag value', value: c.args,
+                  on: { input: (e) => { c.args = e.target.value; } },
+                })))),
+            el('div', {},
+              el('span', { className: 'app-field-label', textContent: 'Environment Variables & API Keys (one KEY=VALUE per line — keys auto-encrypted)' }),
+              el('textarea', {
+                className: 'mcp-textarea', placeholder: 'MY_APP_API_KEY=sk_live_...\nMY_REGION=us-east-1', value: c.kv,
+                on: { input: (e) => { c.kv = e.target.value; } },
+              })),
+          ]),
+          pr ? el('div', { className: `mcp-probe-banner ${pr.ok || pr.requiresAuth ? 'ok' : pr.testing ? '' : 'bad'}` },
+            pr.testing ? `Testing ${pr.name}…` : pr.ok ? `✓ Live test succeeded — discovered ${pr.toolCount} tool${pr.toolCount === 1 ? '' : 's'}!` : pr.requiresAuth ? `✓ Server reachable — ready for browser OAuth sign-in when you click Connect App.` : `✕ ${pr.error}`) : null,
+          el('div', { className: 'links' },
+            btn('Test Connection', () => send({ type: 'panel_mcp_probe', ...buildCustomPayload() }), { kind: 'ghost mini', k: 'mcp-custom-test' }),
+            btn('Connect App', () => {
+              const p = buildCustomPayload();
+              if (c.mode === 'remote' && !p.url) { note('Enter the MCP Server Endpoint URL first.', true); return; }
+              if (c.mode === 'local' && !p.command) { note('Enter the command (e.g. npx, uvx, docker) first.', true); return; }
+              send({ type: 'panel_mcp_add', ...p });
+              c.name = ''; c.url = ''; c.token = ''; c.args = ''; c.kv = '';
+              ui.appsTab = 'connected'; render();
+            }, { kind: 'primary mini', k: 'mcp-custom-save' })))),
+    ];
+  }
+
+  function importJsonTab() {
+    const detected = state.appImportable ?? [];
+    const bySource = new Map();
+    for (const item of detected) {
+      if (!bySource.has(item.source)) bySource.set(item.source, { label: item.sourceLabel, items: [] });
+      bySource.get(item.source).items.push(item);
+    }
+    return [
+      group('Auto-Detected Apps on This PC', 'Import connections already configured in Claude Desktop, Cursor, Windsurf, VS Code, or GG Coder. Tokens are migrated into encrypted storage.', detected.length || null,
+        bySource.size ? [...bySource.entries()].map(([src, grp]) => {
+          const pendingCount = grp.items.filter((x) => !x.alreadyAdded).length;
+          return el('div', { className: 'group' },
+            el('div', { className: 'spread' },
+              el('strong', { textContent: `${grp.label} (${grp.items.length})` }),
+              pendingCount ? link(`Import all (${pendingCount})`, () => send({ type: 'panel_mcp_import', source: src, all: true }), { k: `imp-all:${src}` }) : el('small', { textContent: 'All imported' })),
+            el('ul', { className: 'list' }, grp.items.map((x) => el('li', { className: 'item mem' },
+              el('span', { className: 'text' }, x.name, el('small', { className: 'cmd', textContent: x.where })),
+              el('span', { className: 'row-btns' },
+                x.alreadyAdded ? el('span', { className: 'app-badge ok', textContent: 'Connected' })
+                  : link('Import', () => send({ type: 'panel_mcp_import', source: src, name: x.name }), { k: `imp:${src}:${x.name}` }))))));
+        }) : el('p', { className: 'empty', textContent: 'No existing MCP configs detected in Claude Desktop, Cursor, Windsurf, VS Code, or GG Coder.' })),
+      group('Paste Any MCP JSON Config', 'Copy the standard {"mcpServers": {...}} or VS Code {"servers": {...}} snippet from any app\'s documentation and connect in one click.', null,
+        el('textarea', {
+          className: 'mcp-textarea',
+          placeholder: '{\n  "mcpServers": {\n    "my-app": {\n      "url": "https://mcp.example.com/mcp",\n      "headers": { "Authorization": "Bearer YOUR_TOKEN" }\n    }\n  }\n}',
+          value: ui.appJson,
+          on: { input: (e) => { ui.appJson = e.target.value; } },
+        }),
+        el('div', { className: 'links' },
+          btn('Connect from JSON', () => {
+            if (!ui.appJson.trim()) { note('Paste a valid MCP JSON snippet first.', true); return; }
+            send({ type: 'panel_mcp_json', json: ui.appJson });
+            ui.appJson = ''; ui.appsTab = 'connected'; render();
+          }, { kind: 'primary mini', k: 'mcp-json-go' }))),
+    ];
+  }
+
+  function appsPage() {
+    const tabs = [['connected', `Connected (${(state.connections ?? []).length})`], ['catalog', 'App Directory'], ['custom', 'Custom App'], ['import', 'Import / JSON']];
+    const on = tabs.some(([k]) => k === ui.appsTab) ? ui.appsTab : 'connected';
+    const head = el('div', { className: 'mhead' },
+      tabRow('Connected Apps', 'apps-panel', tabs, on, (id) => { ui.appsTab = id; }));
+    if (on === 'connected') {
+      const { body, foot: end } = connectionsTab();
+      return [head, tabPanel('apps-panel', on, ...body), end];
+    }
+    const content = on === 'catalog' ? appDirectoryTab() : on === 'custom' ? customAppTab() : importJsonTab();
+    return [head, tabPanel('apps-panel', on, ...content)];
   }
   // System: Companion & Auto-Rest Timer, Orb Roaming & Mouse Actions, 1 FPS Vision, Human-in-the-Loop Safety, Shortcuts, and Diagnostics.
   function generalPage() {
@@ -1574,7 +1930,7 @@
         link('Skip setup', finish, { k: 'ob-skip' })),
       el('div', { className: 'ob-body' }, ...content),
       el('div', { className: 'ob-foot' },
-        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.3 · 100% Local & Private' }),
+        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.4 · 100% Local & Private' }),
         step < OB_TITLES.length - 1
           ? btn('Continue →', () => go(step + 1), { kind: 'primary', k: 'ob-next' })
           : btn('Launch Catalaize 3.1 →', finish, { kind: 'primary', k: 'ob-finish' })));
@@ -1705,7 +2061,7 @@
   const KIND = { new: 'New', improved: 'Improved', fixed: 'Fixed', removed: 'Removed' };
   function updatesPage() {
     const u = state.update ?? {};
-    const curVer = state.version || '3.1.3';
+    const curVer = state.version || '3.1.4';
     const liveRels = Array.isArray(u.releases) ? u.releases : [];
     const localRels = Array.isArray(news) ? news : [];
     // Merge live GitHub releases with bundled changelog so every version's features are visible online & offline!
@@ -1761,15 +2117,15 @@
     ];
   }
 
-  // ---------------------------------------------------------------- render (Enterprise 7-Section Layout + User Profile + Onboarding)
-  const PANES = { home, appearance: appearancePage, speaking: speakingPage, model: modelPage, memory, general: generalPage, updates: updatesPage, profile: profilePage };
+  // ---------------------------------------------------------------- render (Enterprise 8-Section Layout + User Profile + Onboarding)
+  const PANES = { home, appearance: appearancePage, speaking: speakingPage, model: modelPage, apps: appsPage, memory, general: generalPage, updates: updatesPage, profile: profilePage };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
     try {
       const active = document.activeElement;
-      // Never rebuild under someone typing a key: catch up when they leave the field.
-      if (!focusKey && !animate && active?.tagName === 'INPUT' && (active.closest('.pane') || active.closest('#onboard-shell'))) { deferred = true; return; }
+      // Never rebuild under someone typing into an input/textarea: catch up when they leave the field.
+      if (!focusKey && !animate && (active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA' || active?.tagName === 'SELECT') && (active.closest('.pane') || active.closest('#onboard-shell'))) { deferred = true; return; }
       deferred = false;
       const keep = focusKey ?? active?.dataset?.k ?? (active?.id?.startsWith('key-') ? active.id : null);
       hideTip();
@@ -1802,7 +2158,7 @@
         btn('Reload view', () => render(null, true), { kind: 'primary mini' })));
     }
   }
-  document.addEventListener('focusout', (e) => { if (deferred && e.target.tagName === 'INPUT') setTimeout(() => deferred && render(), 0); });
+  document.addEventListener('focusout', (e) => { if (deferred && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) setTimeout(() => deferred && render(), 0); });
   // The window changes size with the screen it opens on: as many rows as fit there.
   let resizeTimer = 0;
   addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => state && render(), 120); });
@@ -1819,12 +2175,13 @@
   }
 
   // ---------------------------------------------------------------- sidebar and keys
-  const SIDE_TABS = ['home', 'appearance', 'speaking', 'model', 'memory', 'general', 'updates'];
+  const SIDE_TABS = ['home', 'appearance', 'speaking', 'model', 'apps', 'memory', 'general', 'updates'];
   const TABS = Object.keys(PANES);
   const navi = (t) => $(`nav-${t}`);
   function show(name, focus = false) {
-    // Route legacy section aliases seamlessly into the 6-section Enterprise Dashboard.
+    // Route legacy section aliases seamlessly into the 8-section Enterprise Dashboard.
     if (name === 'abilities' || name === 'skills') { ui.mtab = 'skills'; name = 'memory'; }
+    else if (name === 'connections') { ui.appsTab = 'connected'; name = 'apps'; }
     else if (name === 'routines') { ui.mtab = 'routines'; name = 'memory'; }
     else if (name === 'listening') { ui.tabs.speaking = 'listening'; name = 'speaking'; }
     else if (name === 'shortcuts') { ui.tabs.general = 'shortcuts'; name = 'general'; }
@@ -1974,7 +2331,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.1.3', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.1.4', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [
