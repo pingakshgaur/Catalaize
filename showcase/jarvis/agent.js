@@ -167,7 +167,8 @@
     const ORDER = ['materialize', 'crt', 'drop'];
     const forcedVariant = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('enter') : null;
     // ptr: the real cursor whenever it's on this screen (even when it hasn't moved for a while), else null.
-    const presence = { auto: false, idle: 1.5, summonIdle: 4.5, lastActive: 0, summoned: false, working: false, cursor: null, ptr: null, n: 0 };
+    // restTimeoutSec: inactivity seconds before gliding down to hover OVER the bottom-left taskbar (default 5 min = 300s; 0 = Never).
+    const presence = { auto: false, idle: 300, summonIdle: 300, restTimeoutSec: 300, lastActive: 0, summoned: true, working: false, cursor: null, ptr: null, n: 0 };
     let SAFE = R.safe;
     // The visible screen: overlay minus menu bar / Dock / taskbar.
     const bounds = () => ({ l: SAFE.left, t: SAFE.top, r: W - SAFE.right, b: H - SAFE.bottom });
@@ -354,8 +355,12 @@
     // Calm resting perch when asked to go away / keep quiet: bottom-left over the taskbar, or upper-center edge.
     const restPoint = (where) => {
       const S = bounds(), r = k.R;
-      if (where === 'top-center') return [(S.l + S.r) / 2, S.t + r * 1.35];
-      return [S.l + r * 1.45, S.b - r * 1.35];
+      if (where === 'top-center') return [(S.l + S.r) / 2, S.t + r * 1.15];
+      // Bottom-left corner hovering directly OVER the Windows taskbar (overlay is HWND_TOPMOST at full monitor height).
+      const taskbarH = Math.max(40, SAFE.bottom || 48);
+      const y = Math.min(H - Math.max(22, r * 0.52), H - taskbarH * 0.5);
+      const x = Math.max(36, S.l + Math.max(26, r * 1.05));
+      return [x, y];
     };
     // A new request (talking, typing, summoning): wake from any corner perch and dock beside the cursor.
     const comeToCursor = () => {
@@ -901,7 +906,8 @@
         const [x, y] = spot();
         return k.appear(variant ?? entrance(), x, y);
       },
-      // Glide to a calm resting perch (bottom-left over the taskbar, or upper-center edge) when told to go away / keep quiet.
+      // Glide to a calm resting perch (hovering OVER the bottom-left taskbar, or upper-center edge).
+      // While resting, the orb can be dragged or tossed anywhere on screen; ONLY a double-click or Ctrl+Alt wakes it!
       park: (where = 'bottom-left') => {
         const spotId = where === 'top-center' ? 'top-center' : 'bottom-left';
         if (pen.held) penRelease();
@@ -923,9 +929,11 @@
         station.flee = 0;
         presence.lastActive = now;
         face.set('calm', 0.8);
+        R.onOrbState?.(true);
       },
-      // Wake from a corner perch and glide straight back to dock beside the user's cursor.
+      // Wake from the resting perch with a cute springy hop animation + sound and dock straight onto the cursor!
       wakeToCursor: () => {
+        const wasParked = !!station.parked;
         station.parked = null;
         presence.summoned = true;
         presence.lastActive = now;
@@ -933,11 +941,34 @@
           const [x, y] = spot();
           k.appear(entrance(), x, y);
         } else {
-          comeToCursor();
+          const p = presence.ptr ?? presence.cursor;
+          if (p) {
+            const [x, y] = besideCursor(fol.keep && fol.side < 0 ? 'left' : 'right', p);
+            setStation(x, y, p.slice());
+            m.goTo(x, y);
+            station.moving = true;
+            station.rush = true;
+            station.flee = 0;
+            station.quietUntil = now + 4;
+          } else {
+            comeToCursor();
+          }
         }
-        k.sq.kick(3.5);
-        face.set('happy', 0.9);
+        k.sq.kick(5.2);
+        face.set('happy', 1.4);
+        if (wasParked) {
+          k.S('appear');
+          actUntil = now + 2.2;
+          k.startAct?.('wave');
+        }
+        R.onOrbState?.(false);
       },
+      setRestTimeout: (minutes) => {
+        const mins = Number(minutes);
+        presence.restTimeoutSec = Number.isFinite(mins) && mins > 0 ? mins * 60 : 0;
+        presence.lastActive = now;
+      },
+      get parked() { return !!station.parked; },
       // Natural micro-reactions to user clicks/touches and typing anywhere on screen.
       reactClick: (x, y) => {
         if (!visible() || pen.held) return;
@@ -1156,6 +1187,12 @@
       // A bubble is up: emotes keep their gestures but drop icons and particles, so the text stays readable.
       calm: () => !!(b && !b.closing),
       hit: (x, y) => hitBubble(b, x, y),
+      // Only a DOUBLE-CLICK wakes the resting orb back onto the cursor (single click or dragging/tossing never activates it).
+      dblclick: () => {
+        if (station.parked) {
+          api.wakeToCursor();
+        }
+      },
       press: (x, y) => {
         if (!b) return;
         const ch = b.input?.choices;
@@ -1269,12 +1306,19 @@
         const onStage = stage();
         if (presence.auto) {
           const hover = env.mouse?.active && Math.hypot(env.mouse.x - m.x, env.mouse.y - m.y) < k.R * 1.5;
-          // A turn in progress (#83) and a voice still talking both count: an answer moved onto the card has no bubble
-          // left to keep it here, and leaving mid-sentence left nothing on screen to stop it with.
-          const busyNow = b || dying.length || tool || pen.held || station.parked || now < actUntil || m.dragging || m.flung || hover || k.presence === 'in' || R.panel?.working || presence.working || R.voiceOut?.playing();
+          const busyNow = b || dying.length || tool || pen.held || now < actUntil || m.dragging || m.flung || hover || k.presence === 'in' || R.panel?.working || presence.working || R.voiceOut?.playing();
           if (busyNow) presence.lastActive = now;
-          const idleFor = presence.summoned ? presence.summonIdle : presence.idle;
-          if (k.presence === 'shown' && now - presence.lastActive > idleFor) { presence.summoned = false; k.vanish(nextVariant()); }
+          // Never vanish! After the user-configured inactivity timeout (default 5 min; 0 = Never),
+          // glide smoothly down to hover OVER the bottom-left Windows taskbar in Rest mode.
+          if (k.presence === 'shown' && !station.parked && presence.restTimeoutSec > 0 && (now - presence.lastActive) > presence.restTimeoutSec) {
+            api.park('bottom-left');
+          }
+        }
+        // Subtle living particle aura while resting over the taskbar so the orb looks alive & hoverable.
+        if (k.presence === 'shown' && station.parked && !m.dragging && Math.random() < dt * 7) {
+          const a = Math.random() * Math.PI * 2;
+          const dist = k.R * (0.85 + Math.random() * 0.45);
+          k.spawn?.(m.x + Math.cos(a) * dist, m.y + Math.sin(a) * dist, Math.cos(a + 1.3) * 14, -12 - Math.random() * 14, 0, k.L, 0, 1.3);
         }
         if (!onStage) {
           // Bubbles closed by hide() still need to finish dissolving (unseen) so their promises settle.
@@ -1290,10 +1334,12 @@
           if (dock && !station.atDock && !held && !pen.held) { setStation(dock[0], dock[1]); m.goTo(dock[0], dock[1]); station.moving = true; station.atDock = true; }
           else if (!dock && station.atDock) station.atDock = false;
           if (held && !station.held) station.from = [m.x, m.y];
-          // Dropped somewhere new: that's home now, and the cursor gets a moment to move off.
-          // A plain click (press without moving it) isn't a move.
-          if (station.held && !held && station.from && Math.hypot(m.x - station.from[0], m.y - station.from[1]) > k.R * 0.5) {
-            setStation(m.x, m.y); station.quietUntil = now + 2.5; station.moving = false;
+          // Dropped somewhere new: that's home now (if resting, stay resting at the new spot — never auto-wake on drag/drop!).
+          if (station.held && !held && station.from && Math.hypot(m.x - station.from[0], m.y - station.from[1]) > k.R * 0.4) {
+            const wasParked = station.parked;
+            setStation(m.x, m.y, wasParked ? null : station.byCursor);
+            if (wasParked) station.parked = 'custom';
+            station.quietUntil = now + 2.5; station.moving = false;
           }
           station.held = held;
           // A fullscreen game pinned the cursor (host.js): leave the spot beside it or under it, clear of where it's pinned.

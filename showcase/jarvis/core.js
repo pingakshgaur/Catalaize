@@ -614,15 +614,28 @@
       m.dragging = true; m.flung = false; m.grabX = e.clientX - m.x; m.grabY = e.clientY - m.y;
       o.c.grab?.(e.clientX, e.clientY);
     });
+    let lastTap = null;
     const release = (e) => {
       if (!down) return;
       const { o, x, y, t } = down; down = null;
       const c = o.c, m = c.mover;
       m.dragging = false;
-      if (Math.hypot(e.clientX - x, e.clientY - y) < 6 && performance.now() - t < 320) {
-        c.face?.set('happy', 1.6); c.boop?.(e.clientX, e.clientY); m.mode = 'rest'; m.rest = 1.4;
-      } else if (m.speed > 220) m.flung = true;
-      else { m.mode = 'rest'; m.rest = 1; }
+      const nowMs = performance.now();
+      const moved = Math.hypot(e.clientX - x, e.clientY - y);
+      if (moved < 8 && nowMs - t < 350) {
+        const isDbl = lastTap && lastTap.o === o && (nowMs - lastTap.t) < 460 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 20;
+        if (isDbl) {
+          lastTap = null;
+          c.dblclick?.(e.clientX, e.clientY);
+        } else {
+          lastTap = { o, x: e.clientX, y: e.clientY, t: nowMs };
+          c.face?.set('happy', 1.6); c.boop?.(e.clientX, e.clientY); m.mode = 'rest'; m.rest = 1.4;
+        }
+      } else {
+        lastTap = null;
+        if (m.speed > 220) m.flung = true;
+        else { m.mode = 'rest'; m.rest = 1; }
+      }
     };
     const cancelDrag = () => { if (down) down.o.c.mover.dragging = false; down = null; };
     addEventListener('pointerup', release);

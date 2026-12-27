@@ -13,11 +13,11 @@
 }
 /* The window is transparent and so is the page; the frame is its own box (a body background would be
    painted across the whole window), so the panel can switch on and off as its own shape. */
-html, body { height: 100%; background: transparent; }
+html, body { height: 100%; background: var(--bg); }
 .frame {
   height: 100%; display: flex; flex-direction: column; overflow: hidden;
   background:
-    radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.045) 0.9px, transparent 1.3px) 0 0 / 8px 8px,
+    radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.042) 0.9px, transparent 1.3px) 0 0 / 8px 8px,
     var(--bg);
   color: var(--ink);
   border: 1px solid var(--line-hi);
@@ -68,11 +68,25 @@ html, body { height: 100%; background: transparent; }
   100% { opacity: 0; }
 }
 
-/* ---------- header: who, and what it's doing right now ---------- */
-.head { display: flex; align-items: center; gap: 8px; padding: 6px var(--gut) 6px 4px; }
+/* ---------- enterprise titlebar & window controls ---------- */
+.head { display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 8px; user-select: none; background: rgba(16, 16, 20, 0.72); }
 .head-text { min-width: 0; flex: 1; display: grid; }
-/* Jarvis stands on a small LED pad, like the setup guide's. */
-.avatar { flex: none; width: 100px; height: 74px; margin-inline-end: -10px; background: radial-gradient(closest-side, rgba(var(--accent-rgb), 0.14), transparent) 50% 92% / 70% 22% no-repeat; }
+.avatar { flex: none; width: 88px; height: 64px; margin-inline-end: -6px; background: radial-gradient(closest-side, rgba(var(--accent-rgb), 0.16), transparent) 50% 92% / 70% 22% no-repeat; }
+.orb-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px;
+  font: 600 10.5px/1.2 var(--mono); letter-spacing: 0.04em; text-transform: uppercase;
+  border: 1px solid var(--line-hi); background: rgba(255, 255, 255, 0.04); color: var(--ink-2); white-space: nowrap;
+}
+.orb-pill.active { border-color: rgba(var(--accent-rgb), 0.55); color: var(--accent); background: rgba(var(--accent-rgb), 0.08); }
+.orb-pill.resting { border-color: var(--line-hi); color: var(--ink-3); }
+.win-ctrls { display: flex; align-items: center; gap: 4px; flex: none; margin-inline-start: 6px; align-self: flex-start; }
+.win-btn {
+  appearance: none; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); color: var(--ink-2);
+  width: 30px; height: 26px; display: grid; place-items: center; cursor: pointer;
+  font: 700 14px/1 var(--mono); transition: background 110ms, color 110ms, border-color 110ms;
+}
+.win-btn:hover { background: rgba(255, 255, 255, 0.1); color: var(--ink); border-color: var(--line-hi); }
+.win-btn.close:hover { background: #c93b3b; color: #fff; border-color: #e05252; }
 /* Something it says (a new look, an update; not the setup guide's .quip bubble): in the status line's place for a moment, typed in its own font. */
 .head-text .by, .head-text .saying { grid-area: 2 / 1; }
 .saying {
@@ -96,7 +110,7 @@ html, body { height: 100%; background: transparent; }
 .head-quit { flex: none; margin-inline-start: auto; font-size: var(--t-small); }
 
 /* ---------- look tiles: each look, live ---------- */
-.looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(146px, 1fr)); gap: 10px; }
 .looktile {
   appearance: none; border: 0; cursor: pointer; display: grid; justify-items: center; gap: 2px; padding: 6px 4px 8px;
   --bc: var(--line); --fill: var(--panel); color: var(--ink-2);
@@ -108,10 +122,13 @@ html, body { height: 100%; background: transparent; }
 
 /* ---------- About: who made it ---------- */
 
-/* ---------- sidebar: one page per concern ---------- */
+/* ---------- sidebar: enterprise 6-section nav ---------- */
 .split { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--side) minmax(0, 1fr); border-top: 1px dashed var(--line); }
-:root { --side: 148px; }
-.side { display: flex; flex-direction: column; gap: 4px; padding: 12px 10px var(--gut); border-right: 1px dashed var(--line); overflow-y: auto; }
+:root { --side: 196px; }
+.side { display: flex; flex-direction: column; gap: 6px; padding: 14px 12px var(--gut); border-right: 1px dashed var(--line); overflow-y: auto; background: rgba(14, 14, 18, 0.45); }
+.side-foot { margin-top: auto; padding-top: 12px; border-top: 1px dashed var(--line); display: grid; gap: 8px; }
+.side-model { font: 500 10.5px/1.35 var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-foot .head-quit { margin-inline-start: 0; justify-self: start; }
 .nav { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
 /* A page link: quiet text until it's hovered or current; the current one sits in the accent LED frame. */
 .navi {
@@ -162,10 +179,31 @@ html, body { height: 100%; background: transparent; }
 .pfoot-l { min-width: 0; display: flex; align-items: center; }
 .pager { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
 .pnum { min-width: 4.5em; text-align: center; font-size: var(--t-small); line-height: 1.25; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-/* Memory: its two lists as tabs, with Get to know me at the end of the same row. */
-.mhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.tabs { display: flex; gap: 16px; min-width: 0; }
-.mhead .link { flex: none; }
+/* Non-overlapping responsive tab header */
+.mhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; border-bottom: 1px dashed var(--line); padding-bottom: 6px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px 18px; min-width: 0; }
+.mhead .link, .mhead .btn { flex: none; margin-inline-start: auto; }
+
+/* Enterprise Dashboard cards & inline command bar */
+.hero-card {
+  display: grid; gap: 12px; padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.025); border: 1px solid var(--line-hi);
+}
+.hero-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.hero-title { margin: 0; font: 800 15px/1.25 var(--display); letter-spacing: 0.02em; color: var(--ink); }
+.hero-sub { margin: 2px 0 0; font-size: var(--t-small); color: var(--ink-3); }
+.ask-inline { display: flex; gap: 8px; align-items: center; }
+.ask-inline .field { flex: 1; min-width: 0; }
+.quick-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.metric-card {
+  padding: 10px 12px; background: rgba(255, 255, 255, 0.02); border: 1px solid var(--line);
+  display: grid; gap: 3px; min-width: 0;
+}
+.metric-card small { font: 700 10px/1.2 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
+.metric-card strong { font: 700 12.5px/1.3 var(--mono); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.metric-card .accent { color: var(--accent); }
+.loading-pane { padding: 36px 20px; display: grid; gap: 8px; place-items: start; color: var(--ink-2); }
 .tab {
   appearance: none; border: 0; background: none; cursor: pointer; padding: 4px 0 6px; display: flex; align-items: baseline; gap: 8px;
   font: 700 var(--t-body)/1.3 var(--mono); font-stretch: 87.5%; color: var(--ink-3); white-space: nowrap;

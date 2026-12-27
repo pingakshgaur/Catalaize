@@ -368,7 +368,7 @@
       const appear = (variant, x = m.x, y = m.y) => {
         if (pres.state === 'shown' || pres.state === 'in') return false;
         const v = PRES[variant] ? variant : 'materialize';
-        x = clamp(x, R * 1.5, EW - R * 1.5); y = clamp(y, R * 1.6, EH - R * 1.5);
+        x = clamp(x, R * 0.9, EW - R * 0.9); y = clamp(y, R * 0.9, EH - R * 0.45);
         Object.assign(pres, { state: 'in', u: 0, v, tx: x, ty: y, landed: false, launched: false, crouched: false });
         act = null;
         teleport(x, v === 'drop' ? -R * 2.4 : y);
@@ -641,6 +641,7 @@
         get gone() { return pres.state === 'hidden'; },
         hit: (x, y) => !!plug?.hit?.(x, y),
         press: (x, y) => plug?.press?.(x, y),
+        dblclick: (x, y) => plug?.dblclick?.(x, y),
         wheel: (dy) => plug?.wheel?.(dy),
         get form() { return form; },
         // The user's size. While a drawing holds it as its cursor, it changes back to this one when it's let go.

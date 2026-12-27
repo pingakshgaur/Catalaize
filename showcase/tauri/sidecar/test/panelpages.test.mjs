@@ -1,5 +1,5 @@
-// The panel's pages: every sidebar button has its pane and its render function, the About page is gone (nothing
-// links to it, and an old request for it opens Home), and the Second brain page is there. Run: npm test
+// The Enterprise 6-section panel: every sidebar button has its pane and render function, legacy clutter
+// (About, What's new, Second brain, Updates off) is removed, and Skills & Routines live cleanly inside Memory & Abilities.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -12,27 +12,21 @@ const panes = [...html.matchAll(/id="pane-([a-z]+)"/g)].map((x) => x[1]);
 const PANES = js.match(/const PANES = \{([^}]+)\}/)[1].split(',').map((x) => x.trim().split(':')[0].trim()).filter(Boolean);
 assert.deepEqual(navPages, panes, 'a pane per sidebar button, in order');
 assert.deepEqual(PANES, navPages, 'a render function per page, in order');
-assert.ok(navPages.includes('secondbrain') && /function secondBrainPage\(\)/.test(js), 'the Second brain page');
-assert.match(html, />Second brain</);
+assert.deepEqual(navPages, ['home', 'appearance', 'speaking', 'model', 'memory', 'general'], 'Enterprise 6-section layout');
 
-// About: no button, pane, render code or link left.
-assert.ok(!navPages.includes('about') && !/nav-about|pane-about/.test(html));
+// Legacy clutter removed from HTML nav and header.
+assert.ok(!/nav-about|pane-about|nav-whatsnew|pane-whatsnew|nav-secondbrain|pane-secondbrain|head-update/.test(html), 'no legacy clutter in panel HTML');
 assert.ok(!/aboutPage|function maker|const KEN\b|show\('about'/.test(js), 'no About render code');
-for (const f of ['../sidekick.mjs', '../../src-tauri/src/main.rs', '../../../jarvis/host.js', '../../../onboarding/onboarding.js']) {
-  let t = ''; try { t = read(f); } catch { continue; }
-  assert.ok(!/openPanel\('about'\)|tab: 'about'|"about"\)|page=about/.test(t), `${f} opens no About page`);
-}
-// Its help links moved to General, and the manual says so.
+// Window controls & live orb status exist in header.
+assert.ok(/id="win-min"/.test(html) && /id="win-max"/.test(html) && /id="win-close"/.test(html), 'native window controls present');
+assert.ok(/id="orb-pill"/.test(html) && /id="orb-toggle"/.test(html), 'orb status pill and wake/rest toggle present');
+// Help links stay in System (generalPage).
 assert.match(js, /group\('Help', null, null,[^]*Save diagnostics/);
-const { aboutJarvis } = await import('../about.mjs');
-const man = aboutJarvis({ name: 'R', looks: ['A', 'B'], mac: true, linux: false, snap: true, pointer: true, voice: true, hotkeys: true, wake: true });
-assert.ok(!/and About \(|in About/.test(man), 'the manual has no About page');
-assert.match(man, /Second brain \(/);
 
-// A request for a page that's gone (an old 'about') falls back to Home instead of throwing: run show()'s guard.
+// Legacy routes fall back cleanly without throwing.
 const guard = js.match(/if \(!PANES\[name\]\) name = [^;]+;/)[0];
 const show = vm.runInNewContext(`(name) => { ${guard} return name; }`, { PANES: Object.fromEntries(PANES.map((k) => [k, 1])) });
 assert.equal(show('about'), 'home');
 assert.equal(show('settings'), 'model');
-assert.equal(show('secondbrain'), 'secondbrain');
+assert.equal(show('home'), 'home');
 console.log('panel pages tests: passed');

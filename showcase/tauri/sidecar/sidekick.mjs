@@ -55,7 +55,7 @@ import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES } from './fish.mjs';
 import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_VOICES } from './gemini.mjs';
-import { KOKORO_DEFAULT_VOICE, KOKORO_LOOK_VOICES, KOKORO_VOICES, ensureLocalSpeechModels, localSpeechStatus } from './localvoice.mjs';
+import { KOKORO_DEFAULT_VOICE, KOKORO_LOOK_VOICES, KOKORO_VOICES, ensureLocalSpeechModels, localSpeechStatus, transcribeWhisperSmall } from './localvoice.mjs';
 import { customVoiceList, customVoiceSecretKey, newCustomVoiceApi } from './customvoice.mjs';
 import { DEFAULT_PRIVACY_COMMANDS, PRIVACY_ACTIONS, PRIVACY_LABELS, matchPrivacyCommand, parseCommandList, privacyCommandsOf, screenHiddenError } from './privacy.mjs';
 import { DEFAULT_PERSONAS, EMOTION_PRESETS, TONE_PRESETS, VERBOSITY_LEVELS, VOCAB_LEVELS, VOICE_SPEEDS, personaOf, personaPromptBlock, sanitizePersonaPatch } from './personas.mjs';
@@ -147,7 +147,9 @@ const DEFAULTS = {
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
   onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, size: 'default', look: DEFAULT_LOOK, introDone: false,
   pixelStyle: 'squares', // 'squares' (pixelated squares) or 'dots' (pixelated LED dots)
-  restSpot: 'bottom-left', // calm resting perch when asked to go away/keep quiet: 'bottom-left' (over taskbar) or 'top-center' (upper-center edge)
+  restSpot: 'bottom-left', // calm resting perch: 'bottom-left' (hovering over taskbar) or 'top-center' (upper-center edge)
+  restTimeoutMin: 5, // minutes of inactivity before gliding down to hover over bottom-left taskbar (default 5 min; 0 = Never)
+  sttEngine: 'whisper', // 'whisper' (bundled offline Sherpa-ONNX Whisper Small) | 'webspeech' (Windows Web Speech / SAPI)
   voiceMode: DEFAULT_VOICE_MODE, // how I talk: 'classic' (speech to text, the brain, text to speech) or 'live' (a Gemini Live call)
   liveVoice: null, // the Gemini Live voice (a prebuilt one); null follows the look's Gemini voice
   liveModel: DEFAULT_LIVE_MODEL, // the Gemini Live model
@@ -217,13 +219,14 @@ const LOOK_STYLE = {
   rita: 'a sharp, organised secretary: crisp, efficient and a touch sassy.',
 };
 const VOICE_OK = hasVoice(process.platform);
-// Windows and Linux have no on-device speech API apps can use, so voice there runs Parakeet on the PC. Its model
-// is downloaded once: from the setup guide, or the first time voice is used.
-const NEEDS_MODEL = needsVoiceModel(process.platform);
+// Catalaize ships with bundled offline Whisper Small (STT) + Kokoro v1.0 (TTS) + Windows Native SAPI/Web Speech,
+// so the legacy 670 MB Parakeet download is removed completely — voice is ready out of the box!
+const NEEDS_MODEL = false;
 const WAKE_OK = hasWakeWord(process.platform);
 const MODEL_DIR = modelDir();
-const voiceModel = { status: !NEEDS_MODEL || isReady(MODEL_DIR) ? 'ready' : 'missing', done: 0, total: totalBytes(), error: null };
-const voiceReady = () => voiceModel.status === 'ready';
+const voiceModel = { status: 'ready', done: totalBytes(), total: totalBytes(), error: null };
+const voiceReady = () => true;
+let orbParked = false;
 let config = { ...DEFAULTS };
 let brainMigrated = false; // the old second brain setting was changed to today's shape (saved once saveConfig is there)
 let diagnosing = false; // a diagnostics file is being made (diagnostics.mjs)
@@ -265,7 +268,9 @@ const TTS = {
   fish: { id: 'fish', name: 'Fish Audio', secret: 'fish-audio', site: 'fish.audio' },
   gemini: { id: 'gemini', name: 'Gemini', secret: 'gemini-tts', site: 'aistudio.google.com' },
   // Built-in unlimited offline TTS + STT (kokoro-multi-lang-v1_0 + sherpa-onnx-whisper-small), zero Ollama required.
-  kokoro: { id: 'kokoro', name: 'Local Voice (Free)', kokoro: true },
+  kokoro: { id: 'kokoro', name: 'Offline Kokoro + Whisper (Free)', kokoro: true },
+  // Windows Native SAPI / Web Speech (zero latency, built into the OS).
+  sapi: { id: 'sapi', name: 'Windows Speech (SAPI)', sapi: true },
   // User-added custom TTS / Live Speech APIs (OpenAI-compatible /v1/audio/speech).
   custom: { id: 'custom', name: 'Custom API', custom: true },
   // On this computer: no key, never falls back to a paid service when it isn't running.
@@ -323,6 +328,7 @@ function aimSpeaker(id) {
   speech.setStudioSpeak?.(config.studioSpeak); // how much VoiceStudio says out loud
   if (TTS[id]?.local) speech.setLocalVoice(studioVoice());
   else if (TTS[id]?.kokoro) speech.setKokoroVoice(kokoroVoice());
+  else if (TTS[id]?.sapi) speech.setSapiVoice?.(config.sapiVoice || '');
   else if (TTS[id]?.custom) speech.setCustomApi(activeCustomVoice(), '');
   else if (id === 'gemini') { speech.setVoice(geminiVoice()); speech.setModel(config.geminiModel); }
   else { speech.setVoice(lookVoice()); speech.setModel(config.fishModel); }
@@ -330,7 +336,7 @@ function aimSpeaker(id) {
 // The same, with its key: the one given, else the saved one.
 async function useTts(id, key) {
   aimSpeaker(id);
-  if (TTS[id]?.local || TTS[id]?.kokoro) return;
+  if (TTS[id]?.local || TTS[id]?.kokoro || TTS[id]?.sapi) return;
   if (TTS[id]?.custom) {
     const api = activeCustomVoice();
     if (!api) return;
@@ -346,7 +352,7 @@ aimSpeaker(tts().id);
 // one failed read left spoken replies off until the app restarted.
 const voiceKeysLoaded = retryLoad(async () => {
   for (const t of Object.values(TTS)) {
-    if (t.local || t.kokoro || t.custom) continue;
+    if (t.local || t.kokoro || t.sapi || t.custom) continue;
     const [k, kind] = await voiceKey(t.id); // throws while the keychain can't be read, and is tried again later
     ttsKeys[t.id] = kind;
     if (k && t === tts() && !speech.on) speech.setKey(k);
@@ -865,7 +871,7 @@ function anim(name, args = {}) {
 // How replies are written: for bubbles (text only), or for the ear (spoken with Fish Audio or Gemini, details on screen).
 const VOICE_ON = () => config.replies === 'voice' && speech.on && !config.aiMuted;
 // VoiceStudio/Kokoro/Custom engines would read voice cues out, so their prompt has no cue paragraph.
-const replyStyle = () => (!VOICE_ON() ? TEXT_STYLE : (tts().local || tts().kokoro || tts().custom) ? VOICE_STYLE.replace(/^Your voice carries feeling:.*\n/m, '') : VOICE_STYLE);
+const replyStyle = () => (!VOICE_ON() ? TEXT_STYLE : (tts().local || tts().kokoro || tts().sapi || tts().custom) ? VOICE_STYLE.replace(/^Your voice carries feeling:.*\n/m, '') : VOICE_STYLE);
 const TEXT_STYLE = `You talk through small speech bubbles, so keep replies short: one to three sentences unless asked for detail. Light markdown shows properly (**bold** for the key word, \`code\` for commands and file names, [links](https://…)), but skip headings and tables in a bubble, and never narrate actions like *waves*. One exception: when the answer is genuinely a list, steps or a breakdown, it shows on a card beside you instead of a bubble. Then start with a one-sentence answer, follow with 3 to 6 short points as "- " lines (one fact each, under 20 words), and if you used the web this turn, end with a line "Sources: " and the site names as [name](url) links. A quick fact from the web (a score, a date, the weather, who someone is) stays a short bubble, with no points and no sources. Markdown renders on the card (bold, \`code\`, links, headings, tables, code blocks), so use what helps, but no preamble. Everything else stays a short bubble with no "- " lines. Amounts, a comparison, a place, dates, a process and maths are drawn, not listed: for those use draw (see "Show, don't just tell") and write no "- " lines; so are the steps of a how-to in an app on their screen (a walkthrough). An emoji now and then is fine; the bubbles show them. `;
 const VOICE_STYLE = `You talk out loud: what you write is spoken in your voice and shown in a small bubble, so write for the ear. Say one to three short sentences, the way you'd talk to a friend: plain words, contractions, about 6 to 20 words each. What you say has no markdown, emoji, links, file paths or code; name the site, file or app instead. Say numbers, times and money the way people say them. Anything to read rather than hear goes below what you say and is never read out: "- " lines for points, options or steps (3 to 6, one fact each, under 20 words), "> " lines for a draft they'll send or copy (an email, message or post), and a \`\`\` block for code. What they asked to hear (a story, a joke, advice) is spoken, not put on screen: say it, short (a story in 4 to 6 sentences). An explanation is spoken too, in a few sentences, with a drawing beside it when a picture carries it (see "Show, don't just tell"). An answer from the web is said like any other: a quick fact (a score, a date, the weather, who someone is) is just your sentences, no points and no sources. Only when the answer is genuinely a list, steps or a breakdown that's easier to read than hear, say it in one or two sentences, then the "- " points, then, if you used the web, a line "Sources: " with the site names as [name](url) links: those show on a card beside you and only your sentences are spoken. Amounts, a comparison, a place, dates, a process and maths are drawn, not listed: for those use draw (see "Show, don't just tell") and write no "- " lines; so are the steps of a how-to in an app on their screen (a walkthrough). Never say "here's a list" or read out what's on screen; a few words pointing to it are enough ("the steps are on screen").
 Your voice carries feeling: start a sentence with a voice cue in square brackets when the moment calls for it, and it's performed, never shown or read out. Moods: ${VOICE_CUES.emotions.filter((e) => !EMOTES.includes(e)).join(', ')}; soften or strengthen one with slightly, very or extremely ("[slightly sad]"), or pair two ("[warm and curious]"). How it's said, placed right before the words: ${VOICE_CUES.tones.join(', ')} ("It's [emphasis] today."). Sounds, followed by the sound in words: ${VOICE_CUES.sounds.join(', ')} ("[chuckling] Heh, fair enough.", "[sighing] Long day."). Pauses and background: ${VOICE_CUES.effects.join(', ')}. You can also describe the delivery in a few plain words when no single cue fits ("[quietly, a little embarrassed]", "[bright and bouncy]"). Act it: your voice really performs these, so let the feeling show. Match what's really happening: laugh at something funny, go gentle with bad news, whisper a secret, hurry when they're in a rush, light up at good news. Most replies want a voice cue somewhere, often on the first sentence, but at most one mood and one sound per sentence, never stack three, never use one just to fill, and keep shouting, screaming, sobbing and the background effects for when they truly fit.
@@ -1973,6 +1979,9 @@ async function setTts(id) {
     if (!st.ok) { panelNote(st.message, true); return; }
     if (!VOICE_ON()) return say('Built-in local voice (Kokoro) is ready — free & offline. Turn on Voice and text to hear it.', 'happy');
   }
+  if (TTS[id].sapi) {
+    if (!VOICE_ON()) return say('Windows Speech (SAPI) is ready — instant system voice with zero extra download. Turn on Voice and text to hear it.', 'happy');
+  }
   if (TTS[id].custom) {
     if (!activeCustomVoice()) { panelNote('Add a Custom Voice API below first.', true); return; }
   }
@@ -2584,6 +2593,9 @@ function panelState() {
     look: config.look ?? DEFAULT_LOOK, looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
     pixelStyle: pixelStyleNow(),
     restSpot: restSpotNow(),
+    restTimeoutMin: Number.isFinite(Number(config.restTimeoutMin)) ? Number(config.restTimeoutMin) : 5,
+    orbParked,
+    sttEngine: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper',
     persona: {
       current: personaOf(config.look ?? DEFAULT_LOOK, config.personas),
       defaults: DEFAULT_PERSONAS[config.look ?? DEFAULT_LOOK] ?? DEFAULT_PERSONAS.jarvis,
@@ -2780,6 +2792,19 @@ function switchVoiceMode(mode) {
 
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
+  else if (id === 'orb_wake') { orbParked = false; ui({ kind: 'dock', where: 'cursor', wave: true }); panel(); }
+  else if (id === 'orb_rest') { orbParked = true; ui({ kind: 'dock', where: restSpotNow() }); panel(); }
+  else if (id === 'orb_toggle') { orbParked = !orbParked; ui({ kind: 'dock', where: orbParked ? restSpotNow() : 'cursor', wave: !orbParked }); panel(); }
+  else if (id.startsWith('rest_timeout:')) {
+    const mins = Math.max(0, Math.min(120, Number(id.slice(13)) || 0));
+    config.restTimeoutMin = mins; saveConfig();
+    ui({ kind: 'rest_timeout', minutes: mins }); menu();
+    panelNote(mins > 0 ? `Auto-rest timer set to ${mins} min (glides to bottom-left taskbar).` : 'Auto-rest disabled — orb stays beside your cursor.');
+  }
+  else if (id === 'stt:whisper' || id === 'stt:webspeech') {
+    config.sttEngine = id.slice(4); saveConfig(); menu();
+    panelNote(config.sttEngine === 'whisper' ? 'Speech recognition: Offline Whisper Small (bundled).' : 'Speech recognition: Windows Built-in Web Speech / SAPI.');
+  }
   else if (id === 'ask') await typeToAsk();
   else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); }
   else if (id === 'new') {
@@ -3329,8 +3354,52 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ui({ kind: 'size', size: sizeNow() });
     ui({ kind: 'look', look: config.look ?? DEFAULT_LOOK });
     ui({ kind: 'pixel_style', style: pixelStyleNow() });
+    ui({ kind: 'rest_timeout', minutes: Number.isFinite(Number(config.restTimeoutMin)) ? Number(config.restTimeoutMin) : 5 });
     if (config.onboarded) ui({ kind: 'greet' });
     agents.sync();
+  } else if (m.type === 'orb_state') {
+    orbParked = !!m.parked;
+    if (panelOpen) panel();
+  } else if (m.type === 'panel_ask' && typeof m.text === 'string' && m.text.trim()) {
+    const q = m.text.trim().slice(0, 4000);
+    if (!maybePrivacyCommand(q, { spoken: false })) enqueue(q, { interrupt: true });
+  } else if (m.type === 'hotkey_talk') {
+    if (m.down) {
+      orbParked = false;
+      ui({ kind: 'dock', where: 'cursor', wave: false });
+      if (panelOpen) panel();
+      if (config.voice !== false && !config.micMuted) {
+        interruptQuietly('listening'); speech.stop();
+        ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper' });
+      }
+    } else {
+      ui({ kind: 'local_listen_stop' });
+    }
+  } else if (m.type === 'local_stt_text' && typeof m.text === 'string' && m.text.trim()) {
+    const spoken = m.text.trim();
+    if (!maybePrivacyCommand(spoken, { spoken: true })) enqueue(spoken, { spoken: true, interrupt: true });
+  } else if (m.type === 'local_stt_audio' && typeof m.wav === 'string' && m.wav.length > 64) {
+    (async () => {
+      const tmpWav = path.join(os.tmpdir(), `catalaize-stt-${Date.now()}-${process.pid}.wav`);
+      try {
+        await fs.writeFile(tmpWav, Buffer.from(m.wav, 'base64'));
+        const text = await transcribeWhisperSmall(tmpWav);
+        if (text && text.trim()) {
+          ui({ kind: 'voice', type: 'final', text: text.trim() });
+          ui({ kind: 'voice', type: 'state', state: 'idle' });
+          if (!maybePrivacyCommand(text.trim(), { spoken: true })) enqueue(text.trim(), { spoken: true, interrupt: true });
+        } else {
+          ui({ kind: 'voice', type: 'state', state: 'idle', cancelled: true });
+        }
+      } catch (e) {
+        ui({ kind: 'voice', type: 'state', state: 'idle', cancelled: true });
+        panelNote(`Offline speech recognition error: ${e?.message || 'check microphone'}`, true);
+      } finally {
+        await fs.unlink(tmpWav).catch(() => {});
+      }
+    })();
+  } else if (m.type === 'local_stt_error') {
+    panelNote(String(m.error || 'Microphone access unavailable.'), true);
   } else if (m.type?.startsWith('ob_') || m.type?.startsWith('chat_') || m.type === 'set_keys' || m.type === 'set_actions' || m.type === 'set_login' || m.type === 'keybind_error') onGuide(m).catch((e) => console.error('guide', e));
   else if (m.type?.startsWith('voice')) onVoice(m);
   else if (m.type === 'snap') areaSnap();

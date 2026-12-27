@@ -208,54 +208,46 @@
   const geminiPrice = (c) => `About $${(c.per10s * 120).toFixed(2)} per 100 replies, billed to your Google AI Studio account (it has a free tier).`;
   const where = () => (state?.os === 'mac' ? 'your Keychain' : state?.os === 'win' ? 'Windows, encrypted for your account' : state?.os === 'linux' ? 'your keyring' : 'this computer');
 
-  // ---------------------------------------------------------------- header
+  // ---------------------------------------------------------------- header & window controls
+  $('win-min')?.addEventListener('click', () => invoke('panel_minimize').catch(() => {}));
+  $('win-max')?.addEventListener('click', () => invoke('panel_toggle_maximize').catch(() => {}));
+  $('win-close')?.addEventListener('click', () => hide());
+  $('orb-toggle')?.addEventListener('click', () => act('orb_toggle'));
+
   function head() {
     const s = state.status;
     $('led').className = `led${s.state === 'ready' ? ' on' : s.state === 'busy' ? ' busy' : ''}`;
     const now = $('now');
-    now.replaceChildren(el('b', { textContent: s.text }), state.model ? ` · ${state.model.name}` : s.state === 'off' ? ' · Sign in on the Model page' : '');
+    now.replaceChildren(el('b', { textContent: s.text }), state.model ? ` · ${state.model.name}` : s.state === 'off' ? ' · Sign in on AI Models' : '');
     now.title = now.textContent;
     $('ver').textContent = `v${state.version}`;
-    updateButton();
+    const by = $('by');
+    if (by) by.textContent = `${state.name || 'JARVIS'} · ${state.model ? state.model.name : 'Connect a model in AI Models'}`;
+    const pill = $('orb-pill');
+    const tog = $('orb-toggle');
+    if (pill) {
+      const parked = !!state.orbParked;
+      pill.textContent = parked ? 'Resting on taskbar' : 'Active on cursor';
+      pill.className = `orb-pill ${parked ? 'resting' : 'active'}`;
+    }
+    if (tog) tog.textContent = state.orbParked ? 'Wake orb' : 'Rest orb';
+    const sm = $('side-model');
+    if (sm) sm.textContent = state.model ? `${state.model.name}` : 'No model selected';
     react();
-    // The sidebar marks a page that needs you: no account to answer with.
     mark('model', s.state === 'off' ? 'not signed in' : null);
   }
-  // One button for updates, updated in place (not rebuilt) so it keeps focus: Check for updates, then Update to x
-  // (it downloads, installs and restarts), then Done. "Up to date" shows for a few seconds after a check.
-  const FRESH = 6000;
-  let freshTimer = 0;
-  function updateButton() {
-    const u = state.update, b = $('head-update'), v = u.available;
-    const fresh = u.result?.ok && Date.now() - (u.result.at ?? 0) < FRESH;
-    const [label, aria, kind, off] =
-      u.done ? ['Done', `Catalaize ${u.done} is installed. Restarting`, 'ghost', true]
-      : u.installing ? ['Updating…', `Installing Catalaize ${v}`, 'ghost', true]
-      : v ? (u.page ? [`Get ${v}`, `Open the download page for Catalaize ${v}`, 'primary', false] : [`Update to ${v}`, `Install Catalaize ${v} and restart`, 'primary', false])
-      : u.checking ? ['Checking…', 'Checking for updates', 'ghost', true]
-      : u.result?.off ? ['Updates off', 'Updates are off in this build', 'ghost', true]
-      : fresh ? ['Up to date', `Catalaize ${state.version} is up to date`, 'ghost', true]
-      : u.result ? ['Check again', "Couldn't check for updates. Check again", 'ghost', false]
-      : ['Check for updates', 'Check for updates', 'ghost', false];
-    b.hidden = false; b.textContent = label; b.disabled = off;
-    b.className = `px btn mini ${kind}`;
-    b.setAttribute('aria-label', aria);
-    b.title = u.result && !u.result.ok && !v && !u.checking ? u.result.error ?? "Couldn't check for updates." : '';
-    clearTimeout(freshTimer);
-    if (fresh) freshTimer = setTimeout(() => state && updateButton(), FRESH - (Date.now() - u.result.at) + 50);
-  }
-  $('head-update').addEventListener('click', () => act(state?.update?.available ? 'install_update' : 'update'));
-  // Quit asks first: the first press turns it into Confirm for 4 s, the second quits.
+  // Quit asks first: the first press turns it into Confirm for 4 s, the second cleanly kills everything and exits.
   const quitB = $('head-quit');
   let quitTimer = 0;
-  const unarmQuit = () => { clearTimeout(quitTimer); quitB.setAttribute('aria-pressed', 'false'); quitB.setAttribute('aria-label', 'Quit Catalaize'); };
-  quitB.addEventListener('click', () => {
-    if (quitB.getAttribute('aria-pressed') === 'true') { unarmQuit(); act('quit'); return; }
+  const unarmQuit = () => { clearTimeout(quitTimer); quitB?.setAttribute('aria-pressed', 'false'); quitB?.setAttribute('aria-label', 'Quit Catalaize'); };
+  quitB?.addEventListener('click', () => {
+    if (quitB.getAttribute('aria-pressed') === 'true') { unarmQuit(); invoke('panel_quit').catch(() => act('quit')); return; }
     quitB.setAttribute('aria-pressed', 'true'); quitB.setAttribute('aria-label', 'Confirm: quit Catalaize');
     quitTimer = setTimeout(unarmQuit, 4000);
   });
   function mark(page, why) {
     const b = $(`nav-${page}`);
+    if (!b) return;
     b.classList.toggle('flag', !!why);
     let sr = b.querySelector('.sr-only');
     if (why && !sr) b.append(sr = el('span', { className: 'sr-only' }));
@@ -358,21 +350,47 @@
     seen.look = state.look; seen.update = state.update.available;
   }
 
-  // ---------------------------------------------------------------- Home
+  // ---------------------------------------------------------------- Dashboard (Home)
   function home() {
-    const u = state.update;
-    const mac = state.os === 'mac';
+    const pr = state.privacy ?? {};
+    const restMins = Number(state.restTimeoutMin ?? 5);
+    const voiceLabel = TTS_NAMES[state.tts] ?? 'Offline Kokoro (Free)';
+    const sttLabel = state.sttEngine === 'webspeech' ? 'Windows Web Speech' : 'Offline Whisper Small';
+    const sendAsk = () => {
+      const inp = $('dash-ask');
+      const text = (inp?.value || '').trim();
+      if (!text) return inp?.focus();
+      inp.value = '';
+      inp.blur();
+      send({ type: 'panel_ask', text });
+    };
     return [
-      el('div', { className: 'group' },
-        el('h2', { className: 'sr-only', textContent: 'Actions' }),
-        el('div', { className: 'actions' },
-          // askKeys: the type-to-ask shortcut (a tap of two modifier keys), so it can be learnt from the button.
-          btn('Ask', () => act('ask', true), { kind: u.available ? 'ghost' : 'primary', k: 'ask', disabled: state.busy,
-            aria: state.askKeys ? `Ask ${state.name}, or tap ${state.askKeys} anywhere` : `Ask ${state.name}`, title: state.askKeys ? `Or tap ${state.askKeys} anywhere` : null }),
-          btn('Show list', () => act('list', true), { k: 'list' }),
-          state.snap ?? mac ? btn('Ask about an area', () => act('snap', true), { k: 'snap' }) : null,
-          state.busy ? btn('Stop', () => act('stop'), { k: 'stop' }) : btn('New chat', () => act('new'), { k: 'new', disabled: !state.canNew, aria: 'Start a new conversation' }),
-          mac ? null : btn(`Show ${state.name}`, () => act('show', true), { k: 'show' }))),
+      el('div', { className: 'hero-card' },
+        el('div', { className: 'hero-top' },
+          el('div', {},
+            el('h2', { className: 'hero-title', textContent: `${state.name} Command Deck` }),
+            el('p', { className: 'hero-sub', textContent: state.orbParked ? 'Resting over taskbar · Double-click orb or press Ctrl + Alt to wake.' : 'Active on your cursor · Press Ctrl + Alt anytime to talk.' })),
+          el('div', { className: 'quick-row' },
+            btn(state.orbParked ? 'Wake orb' : 'Rest orb', () => act('orb_toggle'), { kind: 'ghost mini', k: 'dash-orb' }),
+            btn(pr.micMuted ? 'Unmute mic' : 'Mute mic', () => act('privacy:mic'), { kind: 'ghost mini', k: 'dash-mic' }),
+            btn(pr.screenHidden ? 'Show screen' : 'Hide screen', () => act('privacy:screen'), { kind: 'ghost mini', k: 'dash-scr' }),
+            state.busy ? btn('Stop', () => act('stop'), { kind: 'ghost mini', k: 'stop' }) : btn('New chat', () => act('new'), { kind: 'ghost mini', k: 'new', disabled: !state.canNew }))),
+        el('div', { className: 'ask-inline' },
+          el('span', { className: 'px field' }, el('input', {
+            id: 'dash-ask', type: 'text', placeholder: `Ask ${state.name} anything… (Enter to send)`, autocomplete: 'off', spellcheck: false, maxLength: 4000,
+            on: { keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); sendAsk(); } } },
+          })),
+          btn('Send', sendAsk, { kind: 'primary', k: 'dash-send', disabled: state.busy })),
+        el('div', { className: 'quick-row' },
+          btn('Show commitments', () => act('list'), { kind: 'ghost mini', k: 'list' }),
+          state.snap ? btn('Ask about screen area', () => act('snap', true), { kind: 'ghost mini', k: 'snap' }) : null,
+          btn('Switch avatar', () => show('appearance'), { kind: 'ghost mini', k: 'go-avatars' }),
+          btn('Voice settings', () => show('speaking'), { kind: 'ghost mini', k: 'go-voice' }))),
+      el('div', { className: 'metrics-grid' },
+        el('div', { className: 'metric-card' }, el('small', { textContent: 'Active Brain' }), el('strong', { className: state.model ? 'accent' : '', textContent: state.model ? state.model.name : 'Not connected' })),
+        el('div', { className: 'metric-card' }, el('small', { textContent: 'Speech Engine' }), el('strong', { textContent: `${voiceLabel} · ${sttLabel}` })),
+        el('div', { className: 'metric-card' }, el('small', { textContent: 'Auto-Rest Timer' }), el('strong', { textContent: restMins > 0 ? `${restMins} min → Taskbar` : 'Never auto-rest' })),
+        el('div', { className: 'metric-card' }, el('small', { textContent: 'Today' }), el('strong', { textContent: state.usage ? `${state.usage.requests} req · ${tokens(state.usage.tokens)} tok` : 'Ready' }))),
       recentList(),
     ].flat();
   }
@@ -437,15 +455,21 @@
     return changed;
   }
 
-  // ---------------------------------------------------------------- Memory
-  // Three tabs: What I remember, Commitments, and Self-Evolution (how Catalaize adapts to you every day).
+  // ---------------------------------------------------------------- Memory & Abilities (Skills + Routines)
+  // Non-overlapping responsive tabs: Remembered, Commitments, Evolution, Skills, Routines.
   function memory() {
-    const on = ui.mtab === 'commits' ? 'commits' : ui.mtab === 'evolution' ? 'evolution' : 'facts';
+    const valid = ['facts', 'commits', 'evolution', 'skills', 'routines'];
+    const on = valid.includes(ui.mtab) ? ui.mtab : 'facts';
+    const content = on === 'commits' ? commitList()
+      : on === 'evolution' ? evolutionList()
+      : on === 'skills' ? (() => { const r = skillsTab(); return [...r.body, r.foot]; })()
+      : on === 'routines' ? (() => { const r = routinesTab(); return [...r.body, r.foot]; })()
+      : factList();
     return [
       el('div', { className: 'mhead' },
-        tabRow('Memory', 'mem-panel', [['facts', 'What I remember'], ['commits', 'Commitments'], ['evolution', 'Evolution']], on, (id) => { ui.mtab = id; }),
-        link('Get to know me', () => act('intro', true), { k: 'intro', disabled: state.intro })),
-      ...(on === 'commits' ? commitList() : on === 'evolution' ? evolutionList() : factList()),
+        tabRow('Memory & Abilities', 'mem-panel', [['facts', 'Remembered'], ['commits', 'Commitments'], ['evolution', 'Evolution'], ['skills', 'Skills'], ['routines', 'Routines']], on, (id) => { ui.mtab = id; }),
+        btn('Get to know me', () => act('intro', true), { kind: 'ghost mini', k: 'intro', disabled: state.intro })),
+      ...content,
     ];
   }
   function evolutionList() {
@@ -874,7 +898,7 @@
       ) : null,
     ];
   }
-  const TTS_NAMES = { kokoro: 'Local (Free)', custom: 'Custom API', fish: 'Fish Audio', gemini: 'Gemini', voicestudio: 'VoiceStudio' };
+  const TTS_NAMES = { kokoro: 'Offline Kokoro (Free)', sapi: 'Windows Speech (SAPI)', custom: 'Custom API', fish: 'Fish Audio', gemini: 'Gemini', voicestudio: 'VoiceStudio' };
   function kokoroRows() {
     const k = state.kokoro ?? { ok: false, voices: [], voice: 'bm_george', message: 'Built-in offline speech (Kokoro v1.0 + Whisper Small).' };
     const dl = k.download?.status === 'downloading';
@@ -934,67 +958,100 @@
     ];
   }
   function speakingPage() {
-    // The service that speaks: Local Free (Kokoro + Whisper Small, no Ollama), Custom API, Fish Audio, Gemini, or VoiceStudio.
-    const tts = TTS_NAMES[state.tts] ? state.tts : 'fish', T = TTS_NAMES[tts];
-    const local = tts === 'voicestudio', kokoro = tts === 'kokoro', custom = tts === 'custom';
-    const hasKey = local || kokoro || (custom ? !!(state.customVoiceApis?.length) : !!state[`${tts}Key`]);
-    // Gemini can speak with the key the AI already has (the Model page), until the voice gets one of its own.
+    const vtabs = [['engine', 'Speech Engine'], ['listening', 'Listening & Wake'], ['privacy', 'Privacy Commands']];
+    const vt = pageTab('speaking', vtabs);
+    const head = el('div', { className: 'mhead' }, tabRow('Voice & Speech', 'voice-panel', vtabs, vt, (id) => { ui.tabs.speaking = id; }));
+    if (vt === 'privacy') return [head, tabPanel('voice-panel', vt, privacyTab())];
+    if (vt === 'listening') {
+      const v = state.voice;
+      if (!v) return [head, tabPanel('voice-panel', vt, [group('Listening', 'Voice input is handled locally via your microphone.', null)])];
+      const needs = (hint) => (v.on ? hint : 'Needs Voice control on');
+      return [head, tabPanel('voice-panel', vt, [
+        group('Voice Input & Recognition', 'Speak hands-free or press Ctrl + Alt to wake and talk immediately — zero extra downloads.', null,
+          toggle('Voice control', 'Press Ctrl + Alt anywhere to wake the orb onto your cursor and speak.', v.on, () => act('voice'), 'voice'),
+          el('p', { className: 'sub', textContent: 'Speech Recognition (STT) Engine' }),
+          picks('STT Engine', [['whisper', 'Offline Whisper Small (Bundled)'], ['webspeech', 'Windows Web Speech / SAPI']], state.sttEngine ?? 'whisper', (x) => act(`stt:${x}`), 'stt-engine',
+            { whisper: 'Runs 100% offline using bundled sherpa-onnx-whisper-small (zero Ollama, zero downloads).', webspeech: 'Uses Windows built-in Web Speech / SAPI recognition.' }),
+          micPicker(v),
+          v.mac ? toggle('Mute Mac while talking', 'Other sounds go quiet while you talk', v.mute, () => act('mutetalk'), 'mutetalk') : null,
+          v.mac && v.on ? speakPicker(v) : null),
+        group('Hands-Free & Wake Word', 'Wake word strictly listens for your active AI avatar name (never "Catalaize").', null,
+          toggle('Auto-listen', needs(v.listenEvery ? 'Mic opens after every spoken reply.' : 'Mic opens when I ask you something.'), v.autoListen, () => act('autolisten'), 'autolisten'),
+          v.autoListen && v.listenChoices ? el('div', { className: 'reveal', 'data-anim': 'listen-more' },
+            toggle('After every reply', needs('Not just questions, so you can keep talking.'), v.listenEvery, () => act('listenevery'), 'listenevery'),
+            el('p', { className: 'sub', textContent: 'Mic waits for you' }),
+            picks('Mic waits for you', v.listenChoices.map((s) => [String(s), `${s} s`]), String(v.listenSecs), (x) => act(`listensecs:${x}`), 'listensecs')) : null,
+          toggle('Listen after reminders', needs('Mic opens after a reminder, so you can say “snooze 10 minutes”.'), v.snoozeListen, () => act('snoozelisten'), 'snoozelisten'),
+          v.wake ? toggle('Wake word', needs(`Say “Hey ${v.wakeName || state.name}” to talk. Mic stays on.`), v.wakeWord, () => act('wakeword'), 'wakeword') : null,
+          v.wake ? el('div', { className: 'setting' }, el('span', {}, 'Wake word name', el('small', { textContent: `Hey ${v.wakeName || state.name}` })),
+            link('Change', () => act('wakename'), { k: 'wakename', aria: 'Change the wake word name' })) : null),
+      ])];
+    }
+    const tts = TTS_NAMES[state.tts] ? state.tts : 'kokoro', T = TTS_NAMES[tts];
+    const local = tts === 'voicestudio', kokoro = tts === 'kokoro', sapi = tts === 'sapi', custom = tts === 'custom';
+    const hasKey = local || kokoro || sapi || (custom ? !!(state.customVoiceApis?.length) : !!state[`${tts}Key`]);
     const shared = tts === 'gemini' && hasKey && !!state.geminiShared;
     return [
-      group('Voice mode', 'How I talk with you.', null,
-        picks('Voice mode', [['classic', 'Classic'], ['live', 'Live']], state.voiceMode ?? 'classic', (x) => act(`voicemode_${x}`), 'voicemode',
-          { classic: 'I listen, think, then speak, one sentence at a time.', live: 'A hands-free Gemini Live call: talk over me any time.' })),
-      group('Spoken replies', 'Hear me as well as read me.', null,
-        picks('Replies', [['text', 'Text only'], ['voice', 'Voice and text']], state.replies, (x) => {
-          if (x === 'voice' && !hasKey) {
-            if (custom) { ui.vaddOpen = true; render('cv-add-btn'); note('Add a Custom Voice API below to hear me talk.'); return; }
-            ui.key = tts; render(`key-${tts}`); note(`Add a ${T} key to hear me talk.`); return;
-          }
-          act(`replies:${x}`);
-        }, 'replies', { text: 'I answer in writing only.', voice: `I say my answers out loud too, in the voice below${hasKey ? '' : `. Needs a ${T} key`}.` }),
-        el('p', { className: 'sub', textContent: 'Voice provider' }),
-        picks('Voice provider', Object.entries(TTS_NAMES), tts, (x) => {
-          if ((x === 'fish' || x === 'gemini') && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); }
-          if (x === 'custom' && !(state.customVoiceApis?.length)) { ui.vaddOpen = true; }
-          act(`tts:${x}`);
-        }, 'tts', {
-          kokoro: 'Built-in free & unlimited offline TTS + STT (kokoro-multi-lang-v1_0 + sherpa-onnx-whisper-small). Runs with zero Ollama and <100ms latency.',
-          custom: 'Use your own API key and endpoint for custom TTS or Live Speech providers with multiple voice switching.',
-          fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.',
-          gemini: "Google's voices: pick one of 30. Billed to your Google AI Studio account.",
-          voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there. Nothing leaves your computer.',
-        }),
-        kokoro ? el('div', { className: 'reveal', 'data-anim': 'kokoro' }, kokoroRows()) : null,
-        custom ? el('div', { className: 'reveal', 'data-anim': 'custom-voice' }, customVoiceRows()) : null,
-        local ? el('div', { className: 'reveal', 'data-anim': 'studio' }, studioRows()) : null,
-        local ? el('div', { className: 'reveal', 'data-anim': 'studio-speak' },
-          el('p', { className: 'sub', textContent: 'How much it speaks' }),
-          picks('How much it speaks', [['short', 'Short'], ['medium', 'Medium'], ['full', 'Everything']], state.voice?.studioSpeak ?? 'short', (x) => act(`studiospeak_${x}`), 'studiospeak'),
-          el('p', { className: 'why wrap', textContent: 'VoiceStudio is slow. The full answer always shows as text.' })) : null,
-        tts === 'gemini' && hasKey && state.geminiVoices?.length ? el('div', { className: 'reveal', 'data-anim': 'gemini-voice' },
-          el('p', { className: 'sub', textContent: `Voice for ${state.name}` }),
-          el('span', { className: 'px field select' },
-            el('select', { 'aria-label': 'Gemini voice', 'data-k': 'geminivoice', on: { change: (e) => act(`geminivoice:${e.target.value}`) } },
-              state.geminiVoices.map((g) => el('option', { value: g.id, textContent: `${g.id} · ${g.style}`, selected: g.id === state.geminiVoice })))),
-        ) : null,
-        tts === 'gemini' && hasKey && state.geminiModels?.length ? el('div', { className: 'reveal', 'data-anim': 'gemini-model' },
-          el('p', { className: 'sub', textContent: 'Voice model' }),
-          picks('Voice model', state.geminiModels.map((c) => [c.id, c.name]), state.geminiModel, (x) => act(`geminimodel:${x}`), 'geminimodel',
-            Object.fromEntries(state.geminiModels.map((c) => [c.id, `${GEMINI_WHY_LONG[c.id] ?? ''} ${geminiPrice(c)}`.trim()]))),
-          el('p', { className: 'why', textContent: GEMINI_WHY[state.geminiModel] ?? '' }),
-        ) : null,
-        tts === 'fish' && state.replies === 'voice' && state.fishModels?.length ? el('div', { className: 'reveal', 'data-anim': 'fish-model' },
-          el('p', { className: 'sub', textContent: 'Voice model' }),
-          picks('Voice model', state.fishModels.map((c) => [c.id, c.name]), state.fishModel, (x) => act(`fishmodel:${x}`), 'fishmodel',
-            Object.fromEntries(state.fishModels.map((c) => [c.id, `${WHY_LONG[c.id] ?? ''} ${price(c)}`.trim()]))),
-          el('p', { className: `why${state.fishFree ? ' late' : ''}`, textContent: state.fishFree ? "No credit left, so it's on Fish's free tier" : WHY[state.fishModel] ?? '' }),
-        ) : null,
-        local || kokoro || custom ? null : el('div', { className: 'setting' },
-          el('span', {}, `${T} key`, el('small', { textContent: shared ? 'Shared with the Model page' : hasKey ? `Saved in ${where()}` : 'Needed for spoken replies' })),
-          el('span', { className: 'row-btns' },
-            link(ui.key === tts ? 'Cancel' : shared ? 'Use another' : hasKey ? 'Change' : 'Add', () => toggleKey(tts), { k: `addkey:${tts}`, aria: hasKey ? `Change the ${T} key` : `Add a ${T} key` }),
-            hasKey && !shared && ui.key !== tts ? armed('Remove', 'Confirm', `${tts}key-remove`, `${tts}key_remove`, `Remove the ${T} key`) : null)),
-        local || kokoro || custom ? null : keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key }))),
+      head,
+      tabPanel('voice-panel', vt, [
+        group('Voice mode', 'How I talk with you.', null,
+          picks('Voice mode', [['classic', 'Classic'], ['live', 'Live']], state.voiceMode ?? 'classic', (x) => act(`voicemode_${x}`), 'voicemode',
+            { classic: 'I listen, think, then speak, one sentence at a time.', live: 'A hands-free Gemini Live call: talk over me any time.' })),
+        group('Spoken replies', 'Switch freely between bundled offline Kokoro, Windows Speech (SAPI), Custom APIs, or cloud voices.', null,
+          picks('Replies', [['text', 'Text only'], ['voice', 'Voice and text']], state.replies, (x) => {
+            if (x === 'voice' && !hasKey) {
+              if (custom) { ui.vaddOpen = true; render('cv-add-btn'); note('Add a Custom Voice API below to hear me talk.'); return; }
+              ui.key = tts; render(`key-${tts}`); note(`Add a ${T} key to hear me talk.`); return;
+            }
+            act(`replies:${x}`);
+          }, 'replies', { text: 'I answer in writing only.', voice: `I say my answers out loud too, in the voice below${hasKey ? '' : `. Needs a ${T} key`}.` }),
+          el('p', { className: 'sub', textContent: 'Voice provider' }),
+          picks('Voice provider', Object.entries(TTS_NAMES), tts, (x) => {
+            if ((x === 'fish' || x === 'gemini') && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); }
+            if (x === 'custom' && !(state.customVoiceApis?.length)) { ui.vaddOpen = true; }
+            act(`tts:${x}`);
+          }, 'tts', {
+            kokoro: 'Built-in free & unlimited offline TTS + STT (kokoro-multi-lang-v1_0 + sherpa-onnx-whisper-small). Zero Ollama, <100ms latency.',
+            sapi: 'Windows built-in Speech Synthesis (SAPI / Web Speech) — instant system voice with zero extra download or API key.',
+            custom: 'Use your own API key and endpoint for custom TTS or Live Speech providers with multiple voice switching.',
+            fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.',
+            gemini: "Google's voices: pick one of 30. Billed to your Google AI Studio account.",
+            voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there.',
+          }),
+          kokoro ? el('div', { className: 'reveal', 'data-anim': 'kokoro' }, kokoroRows()) : null,
+          sapi ? el('div', { className: 'reveal', 'data-anim': 'sapi' },
+            el('div', { className: 'setting' }, el('span', {}, 'Windows Speech (SAPI / Web Speech)', el('small', { className: 'ok', textContent: 'Ready · Instant OS voices, zero API cost, zero extra downloads' })))) : null,
+          custom ? el('div', { className: 'reveal', 'data-anim': 'custom-voice' }, customVoiceRows()) : null,
+          local ? el('div', { className: 'reveal', 'data-anim': 'studio' }, studioRows()) : null,
+          local ? el('div', { className: 'reveal', 'data-anim': 'studio-speak' },
+            el('p', { className: 'sub', textContent: 'How much it speaks' }),
+            picks('How much it speaks', [['short', 'Short'], ['medium', 'Medium'], ['full', 'Everything']], state.voice?.studioSpeak ?? 'short', (x) => act(`studiospeak_${x}`), 'studiospeak'),
+            el('p', { className: 'why wrap', textContent: 'VoiceStudio is slow. The full answer always shows as text.' })) : null,
+          tts === 'gemini' && hasKey && state.geminiVoices?.length ? el('div', { className: 'reveal', 'data-anim': 'gemini-voice' },
+            el('p', { className: 'sub', textContent: `Voice for ${state.name}` }),
+            el('span', { className: 'px field select' },
+              el('select', { 'aria-label': 'Gemini voice', 'data-k': 'geminivoice', on: { change: (e) => act(`geminivoice:${e.target.value}`) } },
+                state.geminiVoices.map((g) => el('option', { value: g.id, textContent: `${g.id} · ${g.style}`, selected: g.id === state.geminiVoice })))),
+          ) : null,
+          tts === 'gemini' && hasKey && state.geminiModels?.length ? el('div', { className: 'reveal', 'data-anim': 'gemini-model' },
+            el('p', { className: 'sub', textContent: 'Voice model' }),
+            picks('Voice model', state.geminiModels.map((c) => [c.id, c.name]), state.geminiModel, (x) => act(`geminimodel:${x}`), 'geminimodel',
+              Object.fromEntries(state.geminiModels.map((c) => [c.id, `${GEMINI_WHY_LONG[c.id] ?? ''} ${geminiPrice(c)}`.trim()]))),
+            el('p', { className: 'why', textContent: GEMINI_WHY[state.geminiModel] ?? '' }),
+          ) : null,
+          tts === 'fish' && state.replies === 'voice' && state.fishModels?.length ? el('div', { className: 'reveal', 'data-anim': 'fish-model' },
+            el('p', { className: 'sub', textContent: 'Voice model' }),
+            picks('Voice model', state.fishModels.map((c) => [c.id, c.name]), state.fishModel, (x) => act(`fishmodel:${x}`), 'fishmodel',
+              Object.fromEntries(state.fishModels.map((c) => [c.id, `${WHY_LONG[c.id] ?? ''} ${price(c)}`.trim()]))),
+            el('p', { className: `why${state.fishFree ? ' late' : ''}`, textContent: state.fishFree ? "No credit left, so it's on Fish's free tier" : WHY[state.fishModel] ?? '' }),
+          ) : null,
+          local || kokoro || sapi || custom ? null : el('div', { className: 'setting' },
+            el('span', {}, `${T} key`, el('small', { textContent: shared ? 'Shared with AI Models' : hasKey ? `Saved in ${where()}` : 'Needed for spoken replies' })),
+            el('span', { className: 'row-btns' },
+              link(ui.key === tts ? 'Cancel' : shared ? 'Use another' : hasKey ? 'Change' : 'Add', () => toggleKey(tts), { k: `addkey:${tts}`, aria: hasKey ? `Change the ${T} key` : `Add a ${T} key` }),
+              hasKey && !shared && ui.key !== tts ? armed('Remove', 'Confirm', `${tts}key-remove`, `${tts}key_remove`, `Remove the ${T} key`) : null)),
+          local || kokoro || sapi || custom ? null : keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key }))),
+      ]),
     ];
   }
   // Which mic I listen on (from #59, by overspend1): automatic (the system's default, or on a Mac the built-in mic while
@@ -1170,32 +1227,39 @@
       foot: foot(btn('Connect an app', () => act('askconnect', true), { k: 'askconnect' }), nav),
     };
   }
-  // What I may do, and when I start.
+  // System: Companion & Auto-Rest Timer, 1 FPS Vision, Human-in-the-Loop Safety, Shortcuts, and Diagnostics.
   function generalPage() {
+    const stabs = [['system', 'Companion & Safety'], ['shortcuts', 'Shortcuts & Help']];
+    const st = pageTab('general', stabs);
+    const head = el('div', { className: 'mhead' }, tabRow('System', 'sys-panel', stabs, st, (id) => { ui.tabs.general = id; }));
+    if (st === 'shortcuts') {
+      return [head, tabPanel('sys-panel', st, [
+        ...shortcutsPage(),
+        group('Help', null, null,
+          el('div', { className: 'links' },
+            link('Setup guide', () => act('setup', true), { k: 'setup' }),
+            link('Show logs', () => act('logs'), { k: 'logs' }),
+            link('Save diagnostics', () => act('diagnostics'), { k: 'diagnostics', aria: 'Save a diagnostics file to send when something goes wrong' }),
+            state.problem ? link('Copy last error', copyProblem, { k: 'copy-problem' }) : null)),
+      ])];
+    }
+    const restMins = String(Number.isFinite(Number(state.restTimeoutMin)) ? Number(state.restTimeoutMin) : 5);
     return [
-      group('General', 'What I may do, and when I start.', null,
-        toggle('Sound effects', null, state.sound, () => act('sound'), 'sound'),
-        state.notch != null ? group('Where I appear', 'Beside your cursor, or from the top of the screen.', null,
-          picks('Where I appear', [['off', 'Beside the cursor'], ['drop', 'Capsule'], ...(state.notchReal ? [['spread', 'Notch']] : [])], state.notch, (x) => act(`notch_${x}`), 'notch',
-            { off: 'Everything beside your cursor, as usual.', spread: 'Everything in the notch, widening sideways.', drop: state.notchReal ? 'Everything in a capsule that drops from the notch.' : 'Everything in a capsule at the top of the screen.' })) : null,
-        state.gameMode != null ? toggle('Game mode', 'In a fullscreen game, I move to a panel at the edge of the screen.', state.gameMode, () => act('gamemode'), 'gamemode') : null,
-        toggle('Allow file edits and commands', 'Operate keyboard, mouse, apps, files & commands on voice command', state.actions, () => act('actions'), 'actions'),
-        toggle('1 FPS screen vision (Skydive mode)', 'Continuously sees screen at 1 FPS in RAM for instant context (skips password managers & hidden screens; critical decisions always ask your approval).', !!state.vision?.on, () => act('livevision'), 'livevision'),
-        state.actions ? toggle('Skip routine Allow prompts', 'Skips routine confirmations. Critical financial, account, publishing & security decisions ALWAYS ask you first.', state.skipAllow, () => act('skipallow'), 'skipallow') : null,
-        state.learnSkills != null ? toggle('Learn skills', 'After a long task that worked, I keep the how-to for next time.', state.learnSkills, () => act('learnskills'), 'learnskills') : null,
-        state.login ? toggle('Open at login', null, state.login.on, () => act('login'), 'login') : null,
-        state.sync ? el('div', { className: 'setting' },
-          el('span', {}, 'Sync memory', el('small', { title: state.sync.dir, textContent: !state.sync.dir ? 'Share reminders and memory with your other computer' : state.sync.error ? `Not syncing: ${state.sync.error}` : `Via ${state.sync.dir.split(/[\\/]/).filter(Boolean).pop()}${state.sync.at ? ` · ${new Date(state.sync.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}` })),
-          state.sync.dir ? [state.sync.paused ? link('Sync anyway', () => act('syncallow'), { k: 'syncallow', danger: true, aria: 'Sync anyway, removing those items on every computer' }) : null,
-            link('Stop', () => act('syncstop'), { k: 'syncstop', aria: 'Stop syncing memory' })] : link('Set up', () => act('syncsetup'), { k: 'syncsetup', aria: 'Set up memory sync' })) : null),
-      // Help (it was on the About page): the setup guide, the logs and a diagnostics file to send.
-      group('Help', null, null,
-        el('div', { className: 'links' },
-          link('Setup guide', () => act('setup', true), { k: 'setup' }),
-          link('Show logs', () => act('logs'), { k: 'logs' }),
-          link('Save diagnostics', () => act('diagnostics'), { k: 'diagnostics', aria: 'Save a diagnostics file to send when something goes wrong' }),
-          // Only once there is one: the latest error anyone saw, in full, for pasting into a report.
-          state.problem ? link('Copy last error', copyProblem, { k: 'copy-problem' }) : null)),
+      head,
+      tabPanel('sys-panel', st, [
+        group('Companion Presence & Auto-Rest', 'Your AI orb stays on your cursor while active, then glides down to hover over the bottom-left taskbar. Drag it anywhere; double-click or press Ctrl + Alt to wake.', null,
+          el('p', { className: 'sub', textContent: 'Auto-rest inactivity timer' }),
+          picks('Auto-rest timer', [['5', '5 min'], ['10', '10 min'], ['15', '15 min'], ['30', '30 min'], ['0', 'Never']], restMins, (x) => act(`rest_timeout:${x}`), 'rest-timeout',
+            { '5': 'Glides over the bottom-left taskbar after 5 minutes idle (default).', '10': 'Glides to rest after 10 minutes idle.', '15': 'Glides to rest after 15 minutes idle.', '30': 'Glides to rest after 30 minutes idle.', '0': 'Stays beside your cursor permanently until you tell it to rest.' }),
+          toggle('Sound effects', 'Play subtle UI and wake-up audio cues.', state.sound, () => act('sound'), 'sound'),
+          state.gameMode != null ? toggle('Game mode', 'In a fullscreen game, move to a calm panel at the screen edge.', state.gameMode, () => act('gamemode'), 'gamemode') : null,
+          state.login ? toggle('Open at login', 'Launch Catalaize automatically when you sign in to Windows.', state.login.on, () => act('login'), 'login') : null),
+        group('Vision & Autonomous Safety (Human-in-the-Loop)', 'Grant full PC operation speed while keeping you in charge of critical decisions.', null,
+          toggle('Allow file edits and commands', 'Operate keyboard, mouse, apps, files & commands on voice command.', state.actions, () => act('actions'), 'actions'),
+          toggle('1 FPS screen vision (Skydive mode)', 'Continuously sees screen at 1 FPS in RAM for instant context (skips password managers & hidden screens; critical decisions always ask your approval).', !!state.vision?.on, () => act('livevision'), 'livevision'),
+          state.actions ? toggle('Skip routine Allow prompts', 'Skips routine confirmations. Critical financial, account, publishing & security decisions ALWAYS ask you first.', state.skipAllow, () => act('skipallow'), 'skipallow') : null,
+          state.learnSkills != null ? toggle('Learn skills', 'After a long task that worked, keep the how-to for next time.', state.learnSkills, () => act('learnskills'), 'learnskills') : null),
+      ]),
     ];
   }
   // ---------------------------------------------------------------- Second brain
@@ -1353,8 +1417,8 @@
     ];
   }
 
-  // ---------------------------------------------------------------- render
-  const PANES = { home, memory, abilities: abilitiesPage, model: modelPage, appearance: appearancePage, speaking: speakingPage, listening: listeningPage, shortcuts: shortcutsPage, general: generalPage, secondbrain: secondBrainPage, whatsnew: whatsNewPage };
+  // ---------------------------------------------------------------- render (Enterprise 6-Section Layout)
+  const PANES = { home, appearance: appearancePage, speaking: speakingPage, model: modelPage, memory, general: generalPage };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
@@ -1407,8 +1471,11 @@
   const TABS = Object.keys(PANES);
   const navi = (t) => $(`nav-${t}`);
   function show(name, focus = false) {
-    // Pages that became Abilities tabs (and Memory's old Skills tab) open that tab.
-    if (ABILITY_TABS.some(([id]) => id === name)) { ui.tabs.abilities = name; name = 'abilities'; }
+    // Route legacy section aliases seamlessly into the 6-section Enterprise Dashboard.
+    if (name === 'abilities' || name === 'skills') { ui.mtab = 'skills'; name = 'memory'; }
+    else if (name === 'routines') { ui.mtab = 'routines'; name = 'memory'; }
+    else if (name === 'listening') { ui.tabs.speaking = 'listening'; name = 'speaking'; }
+    else if (name === 'shortcuts') { ui.tabs.general = 'shortcuts'; name = 'general'; }
     if (!PANES[name]) name = name === 'settings' ? 'model' : 'home';
     const changed = name !== tab;
     if (!changed && !focus) return;
@@ -1522,6 +1589,21 @@
       note(m.ok ? 'Copied. Paste it into a new custom shortcut.' : "Couldn't copy it. Select the command and copy it instead.", !m.ok);
     }
   };
+  // Render an immediate loading state and retry panel_open until the sidecar delivers initial state so
+  // relaunching Catalaize NEVER shows a blank right pane.
+  function renderLoading() {
+    if (state) return;
+    const p = $(`pane-${tab}`);
+    if (p) p.replaceChildren(el('div', { className: 'loading-pane' },
+      el('h2', { textContent: 'Starting Catalaize…' }),
+      el('p', { className: 'empty', textContent: 'Connecting to your AI companion engine. This takes a moment.' }),
+      btn('Retry connection', () => send({ type: 'panel_open' }), { kind: 'ghost mini', k: 'retry-conn' })));
+  }
+  renderLoading();
+  const bootPoll = setInterval(() => {
+    if (state) { clearInterval(bootPoll); return; }
+    send({ type: 'panel_open' });
+  }, 450);
   send({ type: 'panel_open' });
   // The first show: the window was made hidden, so the switch-on is played here (main.rs's call may land
   // before this script has run).
@@ -1573,7 +1655,7 @@
         { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
         { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
       name: 'JARVIS', look: 'jarvis', looks: [['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
-      pixelStyle: 'squares',
+      pixelStyle: 'squares', restSpot: 'bottom-left', restTimeoutMin: 5, orbParked: false, sttEngine: 'whisper',
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
       // ?tts=gemini: Gemini as the voice, its key saved.
@@ -1712,6 +1794,10 @@
       }
       if (id.startsWith('size:')) { s.size = id.slice(5); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id.startsWith('pixelstyle:')) { s.pixelStyle = id.slice(11) === 'dots' ? 'dots' : 'squares'; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'orb_toggle') { s.orbParked = !s.orbParked; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('rest_timeout:')) { s.restTimeoutMin = Number(id.slice(13)) || 0; setTimeout(() => { window.__panel({ kind: 'state', state: s }); window.__panel({ kind: 'note', text: s.restTimeoutMin ? `Auto-rest timer set to ${s.restTimeoutMin} min.` : 'Auto-rest disabled.' }); }, 60); }
+      if (id === 'stt:whisper' || id === 'stt:webspeech') { s.sttEngine = id.slice(4); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (args.msg?.type === 'panel_ask') { s.recent = [{ kind: 'ask', text: args.msg.text, at: Date.now() }, ...s.recent]; setTimeout(() => { window.__panel({ kind: 'state', state: s }); window.__panel({ kind: 'note', text: `Sent to ${s.name}.` }); }, 80); }
       if (id.startsWith('tts:')) { s.tts = id.slice(4); s.studio = s.tts === 'voicestudio' ? STUDIO[q.get('studio')] ?? STUDIO.on : null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id.startsWith('kokorovoice:') && s.kokoro) { s.kokoro.voice = id.slice(12); setTimeout(() => window.__panel({ kind: 'state', state: s }), 80); }
       if (id.startsWith('customvoice:pick:')) { s.customVoiceId = id.slice(17); setTimeout(() => window.__panel({ kind: 'state', state: s }), 80); }

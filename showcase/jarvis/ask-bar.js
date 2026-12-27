@@ -54,11 +54,11 @@
   document.head.appendChild(style);
 
   let el = null, ta = null, on = false, draft = '', pick = false, at = [0, 0], size = [320, 38], cursor = null, openedAt = 0, cb = {};
-  const bounds = () => { const S = R.safe ?? { top: 0, right: 0, bottom: 0, left: 0 }; return { l: S.left + 8, t: S.top + 8, r: innerWidth - S.right - 8, b: innerHeight - S.bottom - 8 }; };
+  const bounds = () => { const S = R.safe ?? { top: 0, right: 0, bottom: 0, left: 0 }; return { l: S.left + 12, t: S.top + 12, r: Math.max(400, innerWidth - S.right - 12), b: Math.max(200, innerHeight - S.bottom - 12) }; };
   const put = (p) => { at = p; el.style.transform = `translate(${p[0]}px, ${p[1]}px)`; };
   const over = (x, y) => x >= at[0] && x <= at[0] + size[0] && y >= at[1] && y <= at[1] + size[1];
-  // It holds still while the cursor is on it (so it can be clicked); else it's beside the cursor.
-  const held = () => !cursor || over(cursor[0], cursor[1]);
+  // Once open & placed (or while hovered/typing), stay stationary so the box never chases the user awkwardly.
+  const held = () => !cursor || over(cursor[0], cursor[1]) || (ta && ta.value.length > 0) || (performance.now() - openedAt > 250);
   const follow = () => { if (!held()) put(R.askBarPlace(cursor, size, bounds())); };
   // One line, growing to five as you type (then it scrolls).
   const fit = () => {
@@ -66,10 +66,13 @@
     const full = ta.scrollHeight;
     ta.style.height = `${Math.max(LINE, Math.min(full, LINE * LINES))}px`;
     ta.style.overflowY = full > LINE * LINES ? 'auto' : 'hidden';
-    size = [el.offsetWidth, el.offsetHeight];
-    // Taller now: beside the cursor still, or (held still) kept on screen where it is.
+    // Guard against unstyled/full-width measurements ever pinning the bar to x=0.
+    const w = el.offsetWidth > 0 && el.offsetWidth <= 420 ? el.offsetWidth : 340;
+    const h = el.offsetHeight > 0 && el.offsetHeight <= 240 ? el.offsetHeight : 40;
+    size = [w, h];
     const B = bounds();
-    if (held()) put([Math.max(B.l, Math.min(at[0], B.r - size[0])), Math.max(B.t, Math.min(at[1], B.b - size[1]))]);
+    if (at[0] < -1e4) put(R.askBarPlace(cursor, size, B));
+    else if (held()) put([Math.max(B.l, Math.min(at[0], B.r - size[0])), Math.max(B.t, Math.min(at[1], B.b - size[1]))]);
     else follow();
   };
   const build = () => {
@@ -78,6 +81,9 @@
     const mark = document.createElement('span'); mark.className = 'ab-mark'; mark.setAttribute('aria-hidden', 'true');
     ta = document.createElement('textarea'); ta.className = 'ab-text'; ta.rows = 1; ta.dir = 'auto'; // typing Arabic or Hebrew runs right to left
     ta.autocomplete = 'off'; ta.spellcheck = false; ta.setAttribute('autocapitalize', 'off'); ta.setAttribute('enterkeyhint', 'send');
+    const closeBtn = document.createElement('button'); closeBtn.type = 'button'; closeBtn.className = 'ab-close';
+    closeBtn.textContent = '×'; closeBtn.setAttribute('aria-label', 'Close');
+    closeBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); cb.onLeft?.(); });
     ta.addEventListener('input', fit);
     ta.addEventListener('keydown', (e) => { if (on) cb.onKey?.(e); });
     let blurRetried = false;
@@ -91,8 +97,8 @@
     });
     el.addEventListener('focusin', () => { blurRetried = false; });
     // A click anywhere on it takes the keys back (the overlay has to be made the key window first: the host does it).
-    el.addEventListener('pointerdown', (e) => { if (e.target !== ta) e.preventDefault(); cb.onPress?.(); });
-    inner.append(mark, ta);
+    el.addEventListener('pointerdown', (e) => { if (e.target !== ta && e.target !== closeBtn) e.preventDefault(); if (e.target !== closeBtn) cb.onPress?.(); });
+    inner.append(mark, ta, closeBtn);
     el.append(inner);
     document.body.append(el);
   };

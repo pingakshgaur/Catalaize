@@ -34,10 +34,30 @@ fn sidecar_script(app: &AppHandle) -> Option<PathBuf> {
 
 // Set once the app is quitting: the sidecar then exits on purpose and must not be restarted.
 pub(crate) static QUITTING: AtomicBool = AtomicBool::new(false);
+// Current sidecar PID so clean_exit can terminate it immediately on Windows without leaving zombies.
+static SIDECAR_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 // Bumped per spawn, so a process replaced by a manual restart doesn't trigger an automatic one.
 static GENERATION: AtomicUsize = AtomicUsize::new(0);
 static CRASHES: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
 const BACKOFF_SECS: [u64; 3] = [1, 3, 10];
+
+/// Immediately terminates the running sidecar process tree (called on Quit so relaunching never collides).
+pub(crate) fn kill_sidecar() {
+    let pid = SIDECAR_PID.swap(0, Ordering::SeqCst);
+    if pid == 0 {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("taskkill");
+        hide_console(&mut cmd);
+        let _ = cmd.args(["/PID", &pid.to_string(), "/T", "/F"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+    #[cfg(unix)]
+    {
+        let _ = Command::new("/bin/kill").args(["-TERM", &pid.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+}
 
 pub(crate) fn spawn_sidecar(app: &AppHandle) {
     let Some(node) = find_node() else {
@@ -81,6 +101,7 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
     *app.state::<Sidecar>().0.lock().unwrap() = child.stdin.take();
     let stdout = child.stdout.take().expect("piped stdout");
     let pid = child.id();
+    SIDECAR_PID.store(pid, Ordering::SeqCst);
     let app = app.clone();
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -91,6 +112,7 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
         end_orphans(pid, child.wait().ok());
         // Only clear the active stdin slot if no newer generation has replaced us.
         if GENERATION.load(Ordering::SeqCst) == generation {
+            let _ = SIDECAR_PID.compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst);
             *app.state::<Sidecar>().0.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         if QUITTING.load(Ordering::SeqCst) || GENERATION.load(Ordering::SeqCst) != generation {

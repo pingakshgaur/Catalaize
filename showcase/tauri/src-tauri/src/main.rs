@@ -37,14 +37,10 @@ static SIDEKICK_OVERLAY: Mutex<Option<String>> = Mutex::new(None);
 static ONBOARDING: AtomicBool = AtomicBool::new(false);
 const ONBOARDING_LABEL: &str = "onboarding";
 const PANEL_LABEL: &str = "panel";
-/// When the panel last hid because it lost focus: a click on the icon that caused it mustn't reopen it.
-static PANEL_BLURRED: Mutex<Option<Instant>> = Mutex::new(None);
 /// Counts opens, so a close that's still playing its animation can tell it was opened again and stay up.
 static PANEL_GEN: AtomicUsize = AtomicUsize::new(0);
 /// The close animation is playing (the window is still on screen, but on its way out).
 static PANEL_CLOSING: AtomicBool = AtomicBool::new(false);
-/// How long the panel's close animation runs (panel.css: --shut).
-const PANEL_SHUT_MS: u64 = 150;
 /// The panel sits above the icon (a taskbar at the bottom), so it opens from its bottom edge.
 static PANEL_FROM_BOTTOM: AtomicBool = AtomicBool::new(false);
 
@@ -84,6 +80,8 @@ static TYPING: AtomicBool = AtomicBool::new(false);
 static INK_WAIT: AtomicBool = AtomicBool::new(false);
 /// The type-to-ask pair as tap.rs bits (0: none, as on Wayland): a quick tap of it opens the text field by the cursor.
 static WRITE_CHORD: AtomicU8 = AtomicU8::new(0);
+/// The wake-and-talk modifier chord (default Ctrl + Alt) watched natively in pump_cursor, independent of Parakeet.
+static TALK_CHORD_MASK: AtomicU8 = AtomicU8::new(tap::CONTROL | tap::OPTION);
 /// The cursor is over something clickable in an overlay (a card, its buttons): a click there is on Jarvis, not the app below.
 pub(crate) static OVERLAY_HOT: AtomicBool = AtomicBool::new(false);
 
@@ -248,6 +246,36 @@ fn exclude_from_capture(w: &WebviewWindow) {
     // WDA_EXCLUDEFROMCAPTURE (Windows 10 2004 and later).
     if let Ok(h) = w.hwnd() {
         unsafe { SetWindowDisplayAffinity(h.0 as isize, 0x11) };
+    }
+}
+
+/// Windows: re-asserts HWND_TOPMOST on an overlay window so the floating AI orb stays above every normal window,
+/// browser, video player, Catalaize Dashboard, AND hovers directly OVER the Windows taskbar.
+#[cfg(target_os = "windows")]
+fn assert_topmost(w: &WebviewWindow) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    }
+    const HWND_TOPMOST: isize = -1;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    if let Ok(h) = w.hwnd() {
+        unsafe { SetWindowPos(h.0 as isize, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE) };
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn assert_topmost(_w: &WebviewWindow) {}
+
+/// Keeps all floating AI overlay windows strictly above every app, dashboard, and taskbar.
+fn ensure_overlays_topmost(app: &AppHandle) {
+    for (label, w) in app.webview_windows() {
+        if is_overlay(&label) {
+            let _ = w.set_always_on_top(true);
+            assert_topmost(&w);
+        }
     }
 }
 
@@ -598,7 +626,47 @@ fn relaunch(app: AppHandle) {
     app.restart();
 }
 
-/// The panel's Esc, or an action that happens somewhere else (asking, the setup guide).
+/// Minimizes the Dashboard window cleanly to the OS taskbar.
+#[tauri::command]
+fn panel_minimize(app: AppHandle) {
+    if let Some(w) = app.get_webview_window(PANEL_LABEL) {
+        let _ = w.minimize();
+    }
+}
+
+/// Toggles Maximize / Restore on the Dashboard window.
+#[tauri::command]
+fn panel_toggle_maximize(app: AppHandle) {
+    if let Some(w) = app.get_webview_window(PANEL_LABEL) {
+        if w.is_maximized().unwrap_or(false) {
+            let _ = w.unmaximize();
+        } else {
+            let _ = w.maximize();
+        }
+    }
+}
+
+/// Clean full shutdown: tears down sidecar, helpers, and every overlay/dashboard window before exiting.
+fn clean_exit(app: &AppHandle) {
+    sidecar::QUITTING.store(true, Ordering::SeqCst);
+    stop_voice(app);
+    stop_perm_guide(app);
+    if let Ok(mut g) = app.state::<Sidecar>().0.lock() {
+        *g = None;
+    }
+    sidecar::kill_sidecar();
+    for (_, w) in app.webview_windows() {
+        let _ = w.destroy();
+    }
+    app.exit(0);
+}
+
+#[tauri::command]
+fn panel_quit(app: AppHandle) {
+    clean_exit(&app);
+}
+
+/// Hides the Dashboard cleanly to the system tray (the floating AI orb remains active).
 #[tauri::command]
 fn panel_hide(app: AppHandle) {
     hide_panel(&app, "panel");
@@ -706,188 +774,96 @@ fn tray_image() -> tauri::image::Image<'static> {
     tauri::image::Image::new_owned(rgba, n as u32, n as u32)
 }
 
-// ---------- panel ----------
+// ---------- enterprise dashboard window ----------
 
-// Wide enough for the sidebar beside a page as roomy as the old one-column panel.
-const PANEL_W: f64 = 560.0;
-const PANEL_H: f64 = 560.0;
+const PANEL_W: f64 = 960.0;
+const PANEL_H: f64 = 650.0;
 
-/// Plays the panel's close animation, then hides it (unless it was opened again meanwhile). why: what closed it,
-/// for the log (blur, icon, esc, panel).
+/// Hides the Dashboard window cleanly to the system tray (keeps the floating AI orb alive).
 pub(crate) fn hide_panel(app: &AppHandle, why: &'static str) {
     let Some(w) = app.get_webview_window(PANEL_LABEL) else { return };
-    if !w.is_visible().unwrap_or(false) || PANEL_CLOSING.swap(true, Ordering::SeqCst) {
+    if !w.is_visible().unwrap_or(false) {
         return;
     }
-    let gen = PANEL_GEN.load(Ordering::SeqCst);
-    let _ = w.eval("window.__panelShut&&__panelShut()");
-    let app = app.clone();
-    thread::spawn(move || {
-        // A little past the animation, so its last frame has drawn before the window goes.
-        thread::sleep(Duration::from_millis(PANEL_SHUT_MS + 40));
-        let app2 = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if PANEL_GEN.load(Ordering::SeqCst) != gen {
-                return;
-            }
-            PANEL_CLOSING.store(false, Ordering::SeqCst);
-            if let Some(w) = app2.get_webview_window(PANEL_LABEL) {
-                let _ = w.hide();
-            }
-            to_sidecar(&app2, &json!({ "type": "panel_closed", "why": why }));
-        });
-    });
+    PANEL_CLOSING.store(false, Ordering::SeqCst);
+    let _ = w.hide();
+    to_sidecar(app, &json!({ "type": "panel_closed", "why": why }));
 }
 
-/// Opens the panel by the icon (or closes it if it's open). `toggle`: false from the menu's Open Panel, which
-/// only opens. The icon's rect comes with a click; from the menu, it's asked for.
-fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
+/// Opens (or focuses / unminimizes) the Catalaize Enterprise Dashboard window.
+/// Unlike a transient tray popup, this is a proper taskbar-docked desktop window that stays open when
+/// clicking outside it, can be minimized to the taskbar, resized, maximized, or closed to the tray —
+/// and stays BELOW the HWND_TOPMOST floating AI orb overlay at all times.
+fn show_panel(app: &AppHandle, _rect: Option<tauri::Rect>, toggle: bool) {
     let existing = app.get_webview_window(PANEL_LABEL);
     if let Some(w) = &existing {
-        if w.is_visible().unwrap_or(false) {
-            // On its way out: a toggle lets it go, an open cancels closing and re-opens cleanly below.
-            let closing = PANEL_CLOSING.load(Ordering::SeqCst);
-            if toggle || !closing {
-                if toggle && !closing {
-                    hide_panel(app, "icon");
-                }
-                return;
-            }
+        let visible = w.is_visible().unwrap_or(false);
+        let minimized = w.is_minimized().unwrap_or(false);
+        let focused = w.is_focused().unwrap_or(false);
+        if toggle && visible && !minimized && focused {
+            let _ = w.minimize();
+            return;
         }
-    }
-    // The click that took focus away (and so hid it) is the same one asking to toggle: leave it closed.
-    if toggle && PANEL_BLURRED.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(400)) {
+        if minimized {
+            let _ = w.unminimize();
+        }
+        PANEL_GEN.fetch_add(1, Ordering::SeqCst);
+        PANEL_CLOSING.store(false, Ordering::SeqCst);
+        let _ = w.eval(panel_open_js());
+        let _ = w.show();
+        let _ = w.set_focus();
+        activate_window(app, PANEL_LABEL);
+        ensure_overlays_topmost(app);
+        to_sidecar(app, &json!({ "type": "panel_open" }));
         return;
     }
-    let w = match existing {
-        Some(w) => w,
-        None => {
-            let b = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("panel/index.html".into()))
-                .title("Catalaize")
-                .inner_size(PANEL_W, PANEL_H)
-                .resizable(false)
-                .maximizable(false)
-                .minimizable(false)
-                .decorations(false)
-                // macOS: the first click acts even while another app is active, instead of only activating Jarvis.
-                .accept_first_mouse(true)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .visible_on_all_workspaces(true)
-                // Transparent, so it opens and closes as its own shape (panel.css draws the frame).
-                // No native shadow: macOS works it out from the drawn pixels and would trail the animation.
-                .transparent(true)
-                .shadow(false)
-                .visible(false);
-            match b.build() {
-                Ok(w) => {
-                    #[cfg(target_os = "macos")]
-                    over_fullscreen(&w);
-                    let app2 = app.clone();
-                    w.on_window_event(move |e| {
-                        if let tauri::WindowEvent::Focused(false) = e {
-                            *PANEL_BLURRED.lock().unwrap() = Some(Instant::now());
-                            hide_panel(&app2, "blur");
-                        }
-                    });
-                    w
+    let b = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("panel/index.html".into()))
+        .title("Catalaize")
+        .inner_size(PANEL_W, PANEL_H)
+        .min_inner_size(760.0, 520.0)
+        .resizable(true)
+        .maximizable(true)
+        .minimizable(true)
+        .decorations(false)
+        .center()
+        .accept_first_mouse(true)
+        .always_on_top(false)
+        .skip_taskbar(false)
+        .transparent(false)
+        .shadow(true)
+        .background_color(tauri::window::Color(20, 20, 24, 255))
+        .visible(false);
+    let w = match b.build() {
+        Ok(w) => {
+            let app2 = app.clone();
+            w.on_window_event(move |e| match e {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    // Close button hides to the system tray so the floating AI companion stays alive.
+                    api.prevent_close();
+                    hide_panel(&app2, "close");
                 }
-                Err(e) => {
-                    eprintln!("panel failed to open: {e}");
-                    return;
+                tauri::WindowEvent::Focused(true) => {
+                    // Keep the floating AI orb strictly above the Dashboard when the Dashboard takes focus.
+                    ensure_overlays_topmost(&app2);
                 }
-            }
+                _ => {}
+            });
+            w
+        }
+        Err(e) => {
+            eprintln!("panel failed to open: {e}");
+            return;
         }
     };
-    let rect = rect.or_else(|| app.tray_by_id("jarvis").and_then(|t| t.rect().ok().flatten()));
-    PANEL_FROM_BOTTOM.store(place_panel(app, &w, rect), Ordering::SeqCst);
+    PANEL_FROM_BOTTOM.store(false, Ordering::SeqCst);
     PANEL_GEN.fetch_add(1, Ordering::SeqCst);
     PANEL_CLOSING.store(false, Ordering::SeqCst);
     let _ = w.eval(panel_open_js());
     let _ = w.show();
     let _ = w.set_focus();
     activate_window(app, PANEL_LABEL);
+    ensure_overlays_topmost(app);
     to_sidecar(app, &json!({ "type": "panel_open" }));
-}
-
-/// Right under the icon in the menu bar (macOS, or a taskbar at the top), right above it in a taskbar at the
-/// bottom (Windows), kept inside the screen's usable area. True when it's above the icon.
-fn place_panel(app: &AppHandle, w: &WebviewWindow, rect: Option<tauri::Rect>) -> bool {
-    let icon = rect.map(|r| {
-        let p = r.position.to_physical::<f64>(1.0);
-        let z = r.size.to_physical::<f64>(1.0);
-        (p.x, p.y, z.width, z.height)
-    });
-    // The icon is in pixels of its own screen; the lookup takes pixels on Windows and points on macOS.
-    let k = tray_scale(app);
-    let monitor = match icon {
-        Some((x, y, iw, ih)) => app.monitor_from_point((x + iw / 2.0) / k, (y + ih / 2.0) / k).ok().flatten(),
-        None => None,
-    }
-    .or_else(|| app.primary_monitor().ok().flatten());
-    let Some(m) = monitor else { return false };
-    let s = m.scale_factor();
-    let wa = m.work_area();
-    let (ax, ay, aw, ah) = (wa.position.x as f64, wa.position.y as f64, wa.size.width as f64, wa.size.height as f64);
-    let gap = 6.0 * s;
-    let margin = 8.0 * s;
-    let h = (PANEL_H * s).min(ah - 2.0 * margin);
-    let pw = PANEL_W * s;
-    set_panel_size(w, pw, h, s);
-    let (cx, y, above) = match icon {
-        Some((x, y, iw, ih)) if y + ih / 2.0 < ay + ah / 2.0 => (x + iw / 2.0, (y + ih).max(ay) + gap, false),
-        Some((x, y, iw, _)) => (x + iw / 2.0, y.min(ay + ah) - h - gap, true),
-        None => (ax + aw - pw / 2.0 - margin, ay + gap, false),
-    };
-    let x = (cx - pw / 2.0).clamp(ax + margin, (ax + aw - pw - margin).max(ax + margin));
-    let y = y.clamp(ay + margin.min(gap), (ay + ah - h - margin).max(ay));
-    set_panel_position(w, x, y, s);
-    above
-}
-
-// macOS converts physical sizes with the scale of the screen the window is on now, not the one it's going to,
-// so with mixed 1x/2x screens the panel came out half (or twice) its size. Its global space is in points.
-#[cfg(target_os = "macos")]
-fn set_panel_size(w: &WebviewWindow, pw: f64, h: f64, s: f64) {
-    let _ = w.set_size(tauri::LogicalSize::new(pw.round() / s, h.round() / s));
-}
-#[cfg(target_os = "macos")]
-fn set_panel_position(w: &WebviewWindow, x: f64, y: f64, s: f64) {
-    let _ = w.set_position(tauri::LogicalPosition::new(x.round() / s, y.round() / s));
-}
-// The scale of the screen the menu bar icon is on (1 when it can't be read). Looked up in pixels, an icon on a
-// Retina screen matched the screen to its right, or none at all.
-#[cfg(target_os = "macos")]
-fn tray_scale(app: &AppHandle) -> f64 {
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::msg_send;
-    let read = |t: &tauri::tray::TrayIcon| {
-        t.with_inner_tray_icon(|t| unsafe {
-            let item = t.ns_status_item()?;
-            let button: *mut AnyObject = msg_send![Retained::as_ptr(&item) as *mut AnyObject, button];
-            if button.is_null() { return None; }
-            let win: *mut AnyObject = msg_send![button, window];
-            if win.is_null() { return None; }
-            let k: f64 = msg_send![win, backingScaleFactor];
-            Some(k)
-        })
-        .ok()
-        .flatten()
-    };
-    app.tray_by_id("jarvis").and_then(|t| read(&t)).filter(|k| *k > 0.0).unwrap_or(1.0)
-}
-#[cfg(not(target_os = "macos"))]
-fn tray_scale(_app: &AppHandle) -> f64 {
-    1.0
-}
-#[cfg(not(target_os = "macos"))]
-fn set_panel_size(w: &WebviewWindow, pw: f64, h: f64, _s: f64) {
-    let _ = w.set_size(tauri::PhysicalSize::new(pw.round() as u32, h.round() as u32));
-}
-#[cfg(not(target_os = "macos"))]
-fn set_panel_position(w: &WebviewWindow, x: f64, y: f64, _s: f64) {
-    let _ = w.set_position(tauri::PhysicalPosition::new(x.round() as i32, y.round() as i32));
 }
 
 // ---------- setup guide window ----------
@@ -1066,10 +1042,17 @@ fn move_sidekick_to_monitor(app: &AppHandle, mon: &tauri::Monitor) {
         let _ = w.set_position(mon.position().to_logical::<f64>(s));
         let _ = w.set_size(mon.size().to_logical::<f64>(s));
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
         let _ = w.set_position(*mon.position());
-        // A pixel short, as when it was made (build_overlays).
+        // Full monitor height on Windows so the resting orb can hover directly OVER the bottom-left taskbar.
+        let _ = w.set_size(tauri::PhysicalSize::new(mon.size().width, mon.size().height));
+        assert_topmost(&w);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = w.set_position(*mon.position());
+        // A pixel short on Linux so GNOME doesn't hide its top bar.
         let _ = w.set_size(tauri::PhysicalSize::new(mon.size().width, mon.size().height.saturating_sub(1)));
     }
     let _ = w.eval(safe_js(mon));
@@ -1143,7 +1126,7 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
         // draws a strip by an auto-hidden taskbar, #58).
         #[cfg(target_os = "linux")]
         let init = format!("{init}window.JARVIS_LINUX={:?};", linux::session().name());
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
         let size = tauri::LogicalSize::new(size.width, size.height - 1.0);
         let label = format!("overlay-{gen}-{i}");
         if mine.iter().any(|id| id == "\"sidekick\"") {
@@ -1175,7 +1158,12 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
             .build()?;
         // Windows and Linux: the builder converts logical units with the primary screen's scale, so a secondary
         // monitor with another DPI came out misplaced or mis-sized. Put it in this monitor's own physical pixels.
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            let _ = w.set_position(*mon.position());
+            let _ = w.set_size(tauri::PhysicalSize::new(mon.size().width, mon.size().height));
+        }
+        #[cfg(target_os = "linux")]
         {
             let _ = w.set_position(*mon.position());
             let _ = w.set_size(tauri::PhysicalSize::new(mon.size().width, mon.size().height.saturating_sub(1)));
@@ -1190,7 +1178,10 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
         #[cfg(target_os = "macos")]
         over_fullscreen(&w);
         #[cfg(target_os = "windows")]
-        exclude_from_capture(&w);
+        {
+            exclude_from_capture(&w);
+            assert_topmost(&w);
+        }
     }
     Ok(())
 }
@@ -1472,6 +1463,9 @@ fn watch_screens(app: AppHandle) {
                 if let Err(e) = build_overlays(&app2) {
                     eprintln!("[overlays] couldn't build them: {e}");
                 }
+            } else {
+                // Re-assert HWND_TOPMOST periodically so the AI orb never slips behind newly focused apps or the taskbar.
+                ensure_overlays_topmost(&app2);
             }
         });
     });
@@ -1489,6 +1483,8 @@ fn pump_cursor(app: AppHandle) {
     let mut sent: std::collections::HashMap<String, (f64, f64)> = std::collections::HashMap::new();
     let mut last_raw = (f64::NAN, f64::NAN);
     let mut was_down = false;
+    let mut talk_held = false;
+    let mut talk_spoiled = false;
     let mut tap = tap::Tap::new();
     thread::spawn(move || loop {
         // A steady 8 ms beat (sleep alone drifts and bunches samples up).
@@ -1503,10 +1499,38 @@ fn pump_cursor(app: AppHandle) {
             return;
         }
         n = n.wrapping_add(1);
+        let mods = mods_down();
+        // Native global Talk & Wake chord (default Ctrl + Alt): works even without Parakeet/voice-win so
+        // pressing Ctrl+Alt ALWAYS wakes the resting AI orb onto the cursor and activates voice listening.
+        let talk_mask = TALK_CHORD_MASK.load(Ordering::Relaxed);
+        if talk_mask != 0 && !ONBOARDING.load(Ordering::Relaxed) {
+            let exact = mods == talk_mask;
+            let extra = (mods & !talk_mask) != 0;
+            if !talk_held {
+                if mods == 0 {
+                    talk_spoiled = false;
+                } else if extra {
+                    talk_spoiled = true;
+                } else if exact && !talk_spoiled && !other_input_down() {
+                    talk_held = true;
+                    to_overlays(&app, &json!({ "kind": "dock", "where": "cursor", "wave": false }));
+                    to_sidecar(&app, &json!({ "type": "hotkey_talk", "down": true }));
+                }
+            } else if !exact {
+                talk_held = false;
+                if extra {
+                    talk_spoiled = true;
+                }
+                to_sidecar(&app, &json!({ "type": "hotkey_talk", "down": false }));
+            }
+        } else {
+            talk_held = false;
+            talk_spoiled = false;
+        }
         // The type-to-ask shortcut: a quick tap of its two modifier keys. Not while the setup guide is open (its
         // Shortcuts step is where the pair is picked, and its chat has a field of its own).
         let chord = WRITE_CHORD.load(Ordering::Relaxed);
-        if chord != 0 && tap.step(chord, mods_down(), other_input_down, start.elapsed().as_millis() as u64) && !ONBOARDING.load(Ordering::Relaxed) {
+        if chord != 0 && tap.step(chord, mods, other_input_down, start.elapsed().as_millis() as u64) && !ONBOARDING.load(Ordering::Relaxed) {
             to_sidecar(&app, &json!({ "type": "write_tap" }));
         }
         // A drawing waits for a click: report each press (where, when) to the overlays, which check it hit the mark.
@@ -1825,6 +1849,11 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
             if let Some(items) = msg.get("items").and_then(Value::as_array) {
                 set_menu(app, items);
             }
+            // If the Dashboard window is already open when the sidecar finishes booting or restarts,
+            // immediately request fresh state so the right pane never stays blank.
+            if app.get_webview_window(PANEL_LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) {
+                to_sidecar(app, &json!({ "type": "panel_open" }));
+            }
         }
         Some("ui") => {
             if let Some(m) = msg.get("msg") {
@@ -1843,7 +1872,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         }
         // A drawing is on a window (or isn't any more): the voice helper reports clicks there that change the screen.
         Some("watch_clicks") => to_voice(app, &json!({ "cmd": "watch_clicks", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
-        Some("quit") => app.exit(0),
+        Some("quit") => clean_exit(app),
         Some("onboard") => {
             if let Some(m) = msg.get("msg") {
                 to_onboarding(app, m);
@@ -1863,6 +1892,9 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
                 let mods: Vec<String> = mods.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
                 if mods.len() == 2 {
                     *app.state::<TalkChord>().0.lock().unwrap() = mods.clone();
+                    if let Some(m) = tap::mask(&mods) {
+                        TALK_CHORD_MASK.store(m, Ordering::Relaxed);
+                    }
                     to_voice(app, &json!({ "cmd": "chord", "mods": mods }));
                 }
             }
@@ -1997,9 +2029,9 @@ fn main() {
         .manage(HighlightChord(Mutex::new(vec!["control".into(), "command".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window])
+        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, panel_minimize, panel_toggle_maximize, panel_quit, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window])
         .on_menu_event(|app, e| match e.id.as_ref() {
-            "quit" => app.exit(0),
+            "quit" => clean_exit(app),
             "restart" => spawn_sidecar(app),
             id => to_sidecar(app, &json!({ "type": "menu", "id": id })),
         })
@@ -2051,6 +2083,9 @@ fn main() {
             #[cfg(target_os = "macos")]
             fullscreen::watch(app.handle().clone());
             spawn_sidecar(app.handle());
+            // Open the Enterprise Dashboard cleanly on launch so clicking the desktop icon immediately shows Catalaize.
+            #[cfg(any(windows, target_os = "linux"))]
+            show_panel(app.handle(), None, false);
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -2063,6 +2098,7 @@ fn main() {
                 if let Ok(mut g) = app.state::<Sidecar>().0.lock() {
                     *g = None;
                 }
+                sidecar::kill_sidecar();
             }
         });
 }

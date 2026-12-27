@@ -581,10 +581,30 @@
       else { handsBusy = !!m.on; if (handsBusy) setHot(false); else hand?.end(); }
       return;
     }
+    if (m.kind === 'rest_timeout') {
+      getAgent()?.setRestTimeout?.(m.minutes);
+      return;
+    }
     if (m.kind === 'dock') {
       const a = getAgent();
       if (m.where === 'cursor') { a?.wakeToCursor?.(); if (m.wave) a?.act?.('wave'); }
       else a?.park?.(m.where === 'top-center' ? 'top-center' : 'bottom-left');
+      return;
+    }
+    if (m.kind === 'local_listen_start') {
+      startLocalMic(m.mode || 'whisper');
+      return;
+    }
+    if (m.kind === 'local_listen_stop') {
+      stopLocalMic();
+      return;
+    }
+    if (m.kind === 'sapi_speak') {
+      speakBrowserSapi(m.text, m.rate, m.pitch, m.voice);
+      return;
+    }
+    if (m.kind === 'sapi_stop') {
+      try { window.speechSynthesis?.cancel(); } catch {}
       return;
     }
     if (m.kind === 'greet') { getAgent().act('wave'); return; }
@@ -641,13 +661,124 @@
     if (on !== escUp) { escUp = on; invoke('esc_watch', { on }).catch(() => { escUp = null; }); }
   }, 150);
 
-  // Start hidden in auto mode and tell the brain we're listening. It replies with the sound setting,
-  // and a greeting wave unless the setup guide is about to open.
+  // ---------- built-in zero-download local mic capture (Offline Whisper Small + Windows Web Speech / SAPI) ----------
+  let micRec = null;
+  function encodeWav16k(chunks, srcRate) {
+    const total = chunks.reduce((n, c) => n + c.length, 0);
+    const merged = new Float32Array(total);
+    let off = 0;
+    for (const c of chunks) { merged.set(c, off); off += c.length; }
+    const ratio = srcRate / 16000;
+    const outLen = Math.max(1, Math.floor(merged.length / ratio));
+    const buf = new ArrayBuffer(44 + outLen * 2);
+    const dv = new DataView(buf);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); dv.setUint32(4, 36 + outLen * 2, true); str(8, 'WAVE');
+    str(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+    str(36, 'data'); dv.setUint32(40, outLen * 2, true);
+    for (let i = 0; i < outLen; i++) {
+      const s = Math.max(-1, Math.min(1, merged[Math.min(merged.length - 1, Math.floor(i * ratio))]));
+      dv.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  async function startLocalMic(mode = 'whisper') {
+    if (micRec) return;
+    const a = getAgent();
+    if (a?.parked) a.wakeToCursor();
+    else if (a && !a.visible) a.show({ summoned: true });
+    onVoice({ type: 'state', state: 'listening', mode: 'hold' });
+    // Option A: Windows Web Speech API when explicitly selected.
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (mode === 'webspeech' && SR) {
+      const sr = new SR();
+      sr.continuous = false; sr.interimResults = true; sr.lang = navigator.language || 'en-US';
+      let finalText = '';
+      sr.onresult = (ev) => {
+        let interim = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const t = ev.results[i][0]?.transcript || '';
+          if (ev.results[i].isFinal) finalText += t;
+          else interim += t;
+        }
+        onVoice({ type: 'partial', text: (finalText + interim).trim() });
+      };
+      sr.onend = () => {
+        const text = finalText.trim();
+        micRec = null;
+        if (text) { onVoice({ type: 'final', text }); send({ type: 'local_stt_text', text }); }
+        onVoice({ type: 'state', state: 'idle', cancelled: !text });
+      };
+      sr.onerror = () => { micRec = null; onVoice({ type: 'state', state: 'idle', cancelled: true }); };
+      micRec = { stop: () => { try { sr.stop(); } catch {} } };
+      try { sr.start(); return; } catch { micRec = null; }
+    }
+    // Option B (Default): Record 16 kHz WAV from mic and send to sidecar's bundled offline sherpa-onnx-whisper-small!
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = ctx.createMediaStreamSource(stream);
+      const proc = ctx.createScriptProcessor(4096, 1, 1);
+      const chunks = [];
+      proc.onaudioprocess = (ev) => {
+        const d = ev.inputBuffer.getChannelData(0);
+        chunks.push(new Float32Array(d));
+        let sum = 0; for (let i = 0; i < d.length; i += 8) sum += d[i] * d[i];
+        onVoice({ type: 'level', v: Math.min(1, Math.sqrt(sum / (d.length / 8)) * 5) });
+      };
+      src.connect(proc); proc.connect(ctx.destination);
+      micRec = {
+        stop: () => {
+          micRec = null;
+          try { proc.disconnect(); src.disconnect(); stream.getTracks().forEach((t) => t.stop()); } catch {}
+          const rate = ctx.sampleRate || 48000;
+          try { ctx.close(); } catch {}
+          if (chunks.length > 1) {
+            onVoice({ type: 'state', state: 'processing' });
+            const wav = encodeWav16k(chunks, rate);
+            send({ type: 'local_stt_audio', wav });
+          } else {
+            onVoice({ type: 'state', state: 'idle', cancelled: true });
+          }
+        },
+      };
+    } catch (e) {
+      micRec = null;
+      onVoice({ type: 'state', state: 'idle', cancelled: true });
+      send({ type: 'local_stt_error', error: e?.message || 'Microphone access unavailable' });
+    }
+  }
+  function stopLocalMic() {
+    if (micRec) micRec.stop();
+  }
+  function speakBrowserSapi(text, rate = 1, pitch = 1, voiceName = '') {
+    try {
+      if (!window.speechSynthesis || !text) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(String(text));
+      u.rate = Math.max(0.6, Math.min(1.6, Number(rate) || 1));
+      u.pitch = Math.max(0.6, Math.min(1.5, Number(pitch) || 1));
+      if (voiceName) {
+        const hit = window.speechSynthesis.getVoices().find((v) => v.name.toLowerCase().includes(String(voiceName).toLowerCase()));
+        if (hit) u.voice = hit;
+      }
+      window.speechSynthesis.speak(u);
+    } catch {}
+  }
+
+  Jarvis.onOrbState = (parked) => send({ type: 'orb_state', parked: !!parked });
+
+  // Start ACTIVE on screen beside the cursor and tell the brain we're listening.
+  // Never vanishes after 5–10s — glides smoothly down to hover OVER the bottom-left taskbar after the user's Rest Timer.
   const ready = () => {
     const a = getAgent();
     if (!a) return setTimeout(ready, 150);
     a.setAuto(true);
-    a.hide({ instant: true });
+    a.show({ summoned: true });
     send({ type: 'ui_ready' });
   };
   ready();

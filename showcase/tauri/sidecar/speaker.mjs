@@ -159,12 +159,14 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
   function stopAll() {
     if (current) { current.abort(); current = null; }
     emit({ kind: 'speech', stop: true });
+    if (sapiOn) emit({ kind: 'sapi_stop' });
   }
 
   // VoiceStudio: on while picked (it needs no key); local is its last check ({ ok, reason, message, engine, voices, … }).
   let localOn = false, localVoice = null, local = null, studioMode = 'short';
-  // Built-in Kokoro offline TTS (free, unlimited, no Ollama) and user-added Custom TTS APIs.
+  // Built-in Kokoro offline TTS (free, unlimited, no Ollama), Windows Native SAPI/Web Speech, and Custom TTS APIs.
   let kokoroOn = false, kokoroVoice = KOKORO_DEFAULT_VOICE, kokoro = null;
+  let sapiOn = false, sapiVoice = '';
   let customOn = false, customApi = null, customKey = '';
   let lastReq = -Infinity, lastReply = -Infinity; // VoiceStudio: when its last request went out, and its last real reply
   let warmTimer = null, pinging = null; // the keep-warm schedule (null: off); the throwaway request in flight
@@ -372,10 +374,43 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     return w.v;
   }
 
+  function startSapi() {
+    stopAll();
+    const id = `s${++seq}`, buf = [];
+    let done = false;
+    const flush = () => {
+      const text = buf.join(' ').replace(/\[[^\]]*\]\s*/g, '').trim();
+      buf.length = 0;
+      if (text) emit({ kind: 'sapi_speak', id, text, voice: sapiVoice });
+    };
+    const me = {
+      id,
+      say(s) { if (!done && s) buf.push(String(s)); },
+      beat() { return false; },
+      end() {
+        if (done) return;
+        done = true;
+        flush();
+        emit({ kind: 'speech', id, end: true });
+        if (current === me) current = null;
+      },
+      abort() {
+        if (done) return;
+        done = true;
+        buf.length = 0;
+        emit({ kind: 'sapi_stop' });
+        if (current === me) current = null;
+      },
+    };
+    current = me;
+    return me;
+  }
+
   /** A new reply's voice, its socket opening now. say(sentence) as they come, then end(). */
   function start() {
     if (localOn) return startLocal();
     if (kokoroOn) return startKokoro();
+    if (sapiOn) return startSapi();
     if (customOn) return startCustom();
     if (!key) return null;
     stopAll();
@@ -459,7 +494,7 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
   }
 
   return {
-    setKey(k) { if (localOn || kokoroOn) return; if (customOn) { customKey = k || ''; return; } if ((k || null) !== key) { checking = null; beats = new Map(); dropPrewarm(); if (!k) stopAll(); } key = k || null; if (key) check(); },
+    setKey(k) { if (localOn || kokoroOn || sapiOn) return; if (customOn) { customKey = k || ''; return; } if ((k || null) !== key) { checking = null; beats = new Map(); dropPrewarm(); if (!k) stopAll(); } key = k || null; if (key) check(); },
     // The user's pick. Beats are remade in it; with no credit it stays on the free tier until there is some.
     setModel(m) {
       if (!P.models.includes(m) || m === P.freeModel || m === pref) return;
@@ -485,33 +520,42 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
       dropPrewarm(); // a socket opened for the old service is never used for the new one
       if (id === 'voicestudio') {
         if (localOn) return;
-        if (key || kokoroOn || customOn) stopAll();
-        localOn = true; kokoroOn = false; customOn = false; key = null; checking = null; warming = null; beats = new Map();
+        if (key || kokoroOn || sapiOn || customOn) stopAll();
+        localOn = true; kokoroOn = false; sapiOn = false; customOn = false; key = null; checking = null; warming = null; beats = new Map();
         checkLocal();
         return;
       }
       if (id === 'kokoro') {
         if (kokoroOn) return;
         stopWarm();
-        if (key || localOn || customOn) stopAll();
-        localOn = false; kokoroOn = true; customOn = false; key = null; checking = null; warming = null; beats = new Map();
+        if (key || localOn || sapiOn || customOn) stopAll();
+        localOn = false; kokoroOn = true; sapiOn = false; customOn = false; key = null; checking = null; warming = null; beats = new Map();
         checkKokoro();
+        return;
+      }
+      if (id === 'sapi') {
+        if (sapiOn) return;
+        stopWarm();
+        if (key || localOn || kokoroOn || customOn) stopAll();
+        localOn = false; kokoroOn = false; sapiOn = true; customOn = false; key = null; checking = null; warming = null; beats = new Map();
         return;
       }
       if (id === 'custom') {
         if (customOn) return;
         stopWarm();
-        if (key || localOn || kokoroOn) stopAll();
-        localOn = false; kokoroOn = false; customOn = true; key = null; checking = null; warming = null; beats = new Map();
+        if (key || localOn || kokoroOn || sapiOn) stopAll();
+        localOn = false; kokoroOn = false; sapiOn = false; customOn = true; key = null; checking = null; warming = null; beats = new Map();
         return;
       }
-      if (!p || (p === P && !localOn && !kokoroOn && !customOn)) return;
+      if (!p || (p === P && !localOn && !kokoroOn && !sapiOn && !customOn)) return;
       stopWarm();
-      if (key || localOn || kokoroOn || customOn) stopAll(); // nothing can be playing without a key or local voice
-      localOn = false; kokoroOn = false; customOn = false; P = p; key = null; checking = null; warming = null; beats = new Map();
+      if (key || localOn || kokoroOn || sapiOn || customOn) stopAll(); // nothing can be playing without a key or local voice
+      localOn = false; kokoroOn = false; sapiOn = false; customOn = false; P = p; key = null; checking = null; warming = null; beats = new Map();
       voice = p.defaultVoice; pref = p.pick ?? p.models[0]; model = pref;
     },
-    get provider() { return localOn ? 'voicestudio' : kokoroOn ? 'kokoro' : customOn ? 'custom' : P.id; },
+    get provider() { return localOn ? 'voicestudio' : kokoroOn ? 'kokoro' : sapiOn ? 'sapi' : customOn ? 'custom' : P.id; },
+    setSapiVoice(v) { sapiVoice = typeof v === 'string' ? v : ''; },
+    get sapiVoice() { return sapiVoice; },
     setKokoroVoice(v) { kokoroVoice = typeof v === 'string' && v ? v : KOKORO_DEFAULT_VOICE; },
     get kokoroVoice() { return kokoroVoice; },
     get kokoro() { return kokoro ?? checkKokoro(); },
@@ -531,7 +575,7 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     checkLocal,
     get ready() { return beats.size + beatPhrases.filter((p) => !beats.has(p) && shipped()?.has(p)).length; },
     get model() { return model; },
-    get on() { return localOn || kokoroOn || (customOn && !!customApi) || !!key; },
+    get on() { return localOn || kokoroOn || sapiOn || (customOn && !!customApi) || !!key; },
     check,
     start,
     prewarm,
