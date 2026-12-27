@@ -42,6 +42,9 @@ fetch_tar() {
 
 fetch_tar "kokoro-multi-lang-v1_0" "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2"
 fetch_tar "sherpa-onnx-whisper-small" "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-small.tar.bz2"
+# Keep only the fast int8 Whisper Small weights (localvoice.mjs uses small-encoder.int8.onnx + small-decoder.int8.onnx);
+# removing the unused ~950 MB fp32 copies cuts the installer size in half with zero accuracy or speed loss.
+rm -f "$OUT/sherpa-onnx-whisper-small/small-encoder.onnx" "$OUT/sherpa-onnx-whisper-small/small-decoder.onnx"
 
 BIN_URL=""
 case "$TRIPLE" in

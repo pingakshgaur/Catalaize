@@ -666,7 +666,17 @@ export function classifyCommand(cmd, home, { exists, cwd: start = null, own = nu
 
 const RUNNABLE = /\.(app|command|sh|bash|zsh|tool|terminal|scpt|scptd|applescript|workflow|action|pkg|mpkg|dmg|jar|py|rb|pl|js|mjs|exe|bat|cmd|ps1|msi|vbs|vbe|jse|wsf|wsh|hta|scr|com|pif|cpl|lnk|url|reg|inf|msc|msix|chm|shortcut|mobileconfig|kext|plugin|prefPane|saver|desktop|appimage|deb|rpm|run|flatpakref|flatpak|snap)\/?$/i;
 // Where installed apps live: opening one there just starts it. Linux lists them as .desktop files.
-const APP_DIRS = ['/Applications/', '/System/Applications/', '/System/Library/CoreServices/', '/usr/share/applications/', '/usr/local/share/applications/', '/var/lib/flatpak/exports/share/applications/', '/var/lib/snapd/desktop/applications/'];
+// On macOS Sonoma/Sequoia, /Applications/Safari.app is a firmlink into /System/Volumes/Preboot/Cryptexes/App/System/Applications/.
+const APP_DIRS = [
+  '/Applications/',
+  '/System/Applications/',
+  '/System/Volumes/Preboot/Cryptexes/App/System/Applications/',
+  '/System/Library/CoreServices/',
+  '/usr/share/applications/',
+  '/usr/local/share/applications/',
+  '/var/lib/flatpak/exports/share/applications/',
+  '/var/lib/snapd/desktop/applications/',
+];
 
 /** open: websites and mail, documents and folders, and apps by name. Not scripts, installers or odd links. */
 export function checkOpen(target, home, { executable = false } = {}) {
