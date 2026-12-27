@@ -4,36 +4,36 @@
       "version": "3.1.3",
       "date": "2026-12-27",
       "items": [
-        { "kind": "new", "title": "Pokeball sleep shell & snore animation", "text": "Putting the orb to sleep glides it to the bottom-left above the taskbar inside a color-matched capsule shell with silent floating Z snores, popping open when woken." },
-        { "kind": "new", "title": "Center-bottom wake dock & hovering label", "text": "Pressing your Talk hotkey or waking the orb pins it cleanly to the bottom-center above the taskbar with an animated floating status & live speech label." },
-        { "kind": "new", "title": "Icon-Switch Right-Click Orb Dock + SFX Mute", "text": "Compact 5-icon switch dock on right-click to cycle Wake/Sleep, Orb Size (S/M/L/Cursor), Mic Mute, SFX Mute, and Screen Privacy." },
-        { "kind": "new", "title": "Custom Hotkeys for Every Action", "text": "Customize Talk, Type to Me, Show/Hide, Area Ask, and Your List with any modifier + key combo." },
-        { "kind": "new", "title": "Past Updates Tab & Live Auto-Updater", "text": "Checks GitHub Releases automatically, surfaces 1-click Update EXE installs, and displays the full version changelog." },
-        { "kind": "fixed", "title": "Removed 670 MB voice download & fixed Memory & Abilities", "text": "Eliminated the legacy 670 MB Parakeet download prompt on Ctrl+Alt, fixed the Skills tab error, and removed the unused Get to Know Me button." }
+        { "kind": "new", "title": "Pokeball sleep shell & snores", "text": "Sleeping orb glides to bottom-left in a capsule shell with silent Z snores." },
+        { "kind": "new", "title": "Center-bottom wake & label", "text": "Waking the orb pins it bottom-center above taskbar with an animated status label." },
+        { "kind": "new", "title": "Icon-switch right-click dock", "text": "Right-click cycles Wake/Sleep, Orb Size, Mic, SFX Mute, and Screen Privacy." },
+        { "kind": "new", "title": "Custom hotkeys for all actions", "text": "Customize Talk, Type to Me, Show/Hide, Area Ask, and Your List with any key combo." },
+        { "kind": "new", "title": "Past Updates & live updater", "text": "Checks GitHub Releases, installs Update EXEs in one click, and shows past updates." },
+        { "kind": "fixed", "title": "No 670 MB voice download", "text": "Removed legacy Parakeet download prompt, fixed Skills tab, and removed unused button." }
       ]
     },
     {
       "version": "3.1.2",
       "date": "2026-12-27",
       "items": [
-        { "kind": "new", "title": "NVIDIA NIM & Universal Brain API Keys", "text": "Auto-detects nvapi-* (NVIDIA NIM), Groq, Gemini, Claude, OpenRouter, xAI, and any custom OpenAI-compatible API key with 12s cloud timeouts and in-place key updates." },
-        { "kind": "new", "title": "Lightweight 24 MB Windows Update EXE", "text": "Updates Catalaize in-place in seconds while preserving offline speech models, settings, and API keys." }
+        { "kind": "new", "title": "NVIDIA NIM & universal keys", "text": "Auto-detects nvapi-*, Groq, Gemini, Claude, OpenRouter, xAI, and custom endpoints." },
+        { "kind": "new", "title": "Lightweight 24 MB update EXE", "text": "Updates Catalaize in-place while keeping your speech models, settings, and keys." }
       ]
     },
     {
       "version": "3.1.1",
       "date": "2026-12-27",
       "items": [
-        { "kind": "new", "title": "Full 68-SFX Synthesized Soundscape", "text": "Added 26 newly synthesized Web Audio SFX for typing key-chunks, ascending x2..x7+ click combos, roaming, wake/sleep, size morphs, 3D holograms, and UI navigation." }
+        { "kind": "new", "title": "Full 68-SFX audio soundscape", "text": "Added 26 synthesized SFX for typing, click combos, roaming, morphs, and UI." }
       ]
     },
     {
       "version": "3.1.0",
       "date": "2026-12-27",
       "items": [
-        { "kind": "new", "title": "8-Step Onboarding Wizard & [User Name] Profile Center", "text": "Guided first-run setup, local account profile button in titlebar, and 8 master feature switches." },
-        { "kind": "new", "title": "Autonomous Roaming Orb, 4 Orb Sizes & Reactive Animations", "text": "Freely roaming orb with Small/Default/Large/Cursor sizes, typing pixel key-chunks, and x2..x7+ spam-click combo animations." },
-        { "kind": "fixed", "title": "Fixed startup hang & aspect-ratio locked Dashboard", "text": "Resolved the logLine crash with tts='kokoro', removed the Maximize button, and locked Dashboard aspect ratio across 1080p/2K/4K." }
+        { "kind": "new", "title": "Onboarding & User Profile", "text": "Added 8-step setup wizard, profile center in titlebar, and 8 feature switches." },
+        { "kind": "new", "title": "Roaming orb & 4 orb sizes", "text": "Autonomous orb with Small/Default/Large/Cursor sizes, key chunks, and click combos." },
+        { "kind": "fixed", "title": "Startup fix & locked layout", "text": "Fixed startup crash with Kokoro TTS and locked Dashboard aspect ratio on all screens." }
       ]
     },
     {
@@ -506,13 +506,6 @@
       "items": [
         { "kind": "improved", "title": "Replies start sooner", "text": "I cut the wait before Roamies starts talking, and gave each voice more variety." },
         { "kind": "improved", "title": "Photo cards fit", "text": "Photo cards now size themselves to the picture." }
-      ]
-    },
-    {
-      "version": "0.1.22",
-      "date": "2026-11-08",
-      "items": [
-        { "kind": "fixed", "title": "Stop really stops", "text": "After you hit Stop, leftover tool labels no longer hang around." }
       ]
     }
   ]

@@ -2799,9 +2799,8 @@ const liveTalk = () => MAC && voiceModeOf(config) === 'live';
 const voiceConfig = () => {
   // On Windows, Catalaize uses its built-in Offline Whisper Small + Windows Web Speech / SAPI directly
   // via native hotkeys (zero 670 MB legacy Parakeet download!). Keep legacy voice helper disabled on win32.
-  const useLegacyHelper = process.platform !== 'win32' && VOICE_OK && (liveTalk() || (config.voice && voiceReady()));
-  const payload = { type: 'voice_config', enabled: useLegacyHelper, mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !config.micMuted && !!config.wakeWord, wakeName: wakeName(config), lang: MAC ? speechLangId() : 'auto', live: voiceModeOf(config) === 'live' };
-  if (config.micMuted) payload.enabled = false;
+  const payload = { type: 'voice_config', enabled: VOICE_OK && (liveTalk() || (config.voice && voiceReady())), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !config.micMuted && !!config.wakeWord, wakeName: wakeName(config), lang: MAC ? speechLangId() : 'auto', live: voiceModeOf(config) === 'live' };
+  if (process.platform === 'win32' || config.micMuted) payload.enabled = false;
   send(payload);
   // The native listening pill beside the cursor stays hidden while the notch capsule is where I appear.
   send({ type: 'pill', on: notchMode() === 'off' });
