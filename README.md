@@ -91,6 +91,6 @@ cd Catalaize/showcase/tauri
 JARVIS_BUNDLE_LOCAL_SPEECH=1 ./build.sh
 ```
 
-## License
+## License & Docs
 
-Licensed under [AGPL-3.0](LICENSE). See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for privacy and security guarantees.
+Licensed under [AGPL-3.0](LICENSE). See [PRIVACY.md](PRIVACY.md), [SECURITY.md](SECURITY.md), and starter configs ([classic](docs/settings.classic.example.json) · [live](docs/settings.live.example.json)).
