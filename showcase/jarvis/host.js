@@ -599,7 +599,7 @@
       return;
     }
     if (m.kind === 'orb_feedback') {
-      getAgent()?.showFeedback?.(m.kindTag);
+      getAgent()?.showFeedback?.(m.kindTag || m.text);
       return;
     }
     if (m.kind === 'dock') {
@@ -790,11 +790,11 @@
   // ---------- Orb Mouse Actions (Middle-Click Mute / Right-Click Quick Menu or Direct Action) ----------
   const orbActions = { rightClick: 'menu', middleClick: 'mute' };
   let orbMenuEl = null, orbMenuRect = null;
-  function closeOrbMenu() {
-    if (orbMenuEl) { orbMenuEl.remove(); orbMenuEl = null; orbMenuRect = null; }
+  function closeOrbMenu(silent = false) {
+    if (orbMenuEl) { orbMenuEl.remove(); orbMenuEl = null; orbMenuRect = null; if (!silent) Jarvis.sfx?.play('menu_close'); }
   }
   function openOrbMenu(x, y) {
-    closeOrbMenu();
+    closeOrbMenu(true);
     const a = getAgent();
     const parked = !!a?.parked;
     const items = [
@@ -813,7 +813,8 @@
       b.type = 'button'; b.className = 'orb-mi'; b.textContent = label;
       b.addEventListener('pointerdown', (e) => {
         e.preventDefault(); e.stopPropagation();
-        closeOrbMenu();
+        Jarvis.sfx?.play('menu_pick');
+        closeOrbMenu(true);
         send({ type: 'orb_action', action: actId });
       });
       el.appendChild(b);
@@ -825,6 +826,7 @@
     el.style.transform = `translate(${Math.round(mx)}px, ${Math.round(my)}px)`;
     orbMenuEl = el;
     orbMenuRect = [mx, my, mw, mh];
+    Jarvis.sfx?.play('menu_open');
   }
   document.addEventListener('pointerdown', (e) => {
     if (orbMenuEl && !orbMenuEl.contains(e.target)) closeOrbMenu();

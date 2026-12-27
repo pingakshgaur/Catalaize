@@ -649,13 +649,31 @@
         wheel: (dy) => plug?.wheel?.(dy),
         get form() { return form; },
         // The user's size. While a drawing holds it as its cursor, it changes back to this one when it's let go.
-        setForm(f) { userForm = normForm(f); if (!plug?.ghost?.()) swapForm(userForm); },
+        setForm(f) {
+          const next = normForm(f), changed = next !== userForm;
+          userForm = next;
+          if (!plug?.ghost?.()) swapForm(userForm);
+          if (changed && pres.state === 'shown') S(`size_${userForm}`);
+        },
         ghost: () => !!plug?.ghost?.(),
         morph,
         get look() { return look; },
-        setLook(l) { const prev = look; look = pickLook(l); syncPalette(look); jst.spin = 0; jst.tail = null; if (lastEnv && form === 'large' && (prev === 'jarvis') !== (look === 'jarvis')) self.resize(lastEnv); },
+        setLook(l) {
+          const prev = look, next = pickLook(l);
+          look = next; syncPalette(look); jst.spin = 0; jst.tail = null;
+          if (lastEnv && form === 'large' && (prev === 'jarvis') !== (look === 'jarvis')) self.resize(lastEnv);
+          if (next !== prev && pres.state === 'shown') {
+            const PITCH = { jarvis: 1.0, ultren: 0.86, glayos: 0.94, sarah: 1.16, adrian: 0.92, rita: 1.08 };
+            S('look_switch', PITCH[next] ?? 1);
+          }
+        },
         get pixelStyle() { return pixelStyle; },
-        setPixelStyle(s) { pixelStyle = s === 'dots' ? 'dots' : 'squares'; },
+        setPixelStyle(s) {
+          const next = s === 'dots' ? 'dots' : 'squares';
+          const changed = next !== pixelStyle;
+          pixelStyle = next;
+          if (changed && pres.state === 'shown') S(pixelStyle === 'dots' ? 'style_dots' : 'style_squares');
+        },
         resize(env) {
           lastEnv = env;
           const S = Jarvis.unit(env);

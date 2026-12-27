@@ -1069,6 +1069,7 @@
         station.flee = 0;
         presence.lastActive = now;
         face.set('calm', 0.8);
+        k.S('park_sleep');
         R.onOrbState?.(true);
       },
       // Wake from the resting perch with a cute springy hop animation + expanding ring + sound!
@@ -1102,31 +1103,37 @@
         face.set('happy', 1.4);
         spawnRing(m.x, m.y, k.R * 2.8, 0.6);
         if (wasParked) {
-          k.S('appear');
+          k.S('wake_hop');
           actUntil = now + 2.2;
           k.startAct?.('wave');
+        } else {
+          k.S('ring_pulse');
         }
         R.onOrbState?.(false);
       },
       setRoamMode: (mode) => {
-        roam.mode = mode === 'cursor' ? 'cursor' : 'autonomous';
+        const next = mode === 'cursor' ? 'cursor' : 'autonomous';
+        const changed = roam.mode !== next;
+        roam.mode = next;
         if (roam.mode === 'autonomous') {
           station.byCursor = null; fol.on = false; m.drive = null;
           roam.nextAt = now + 1.2;
         }
+        if (changed) k.S('badge_mode');
       },
       showFeedback: (tag) => {
         const MAP = {
-          muted: { text: 'MIC MUTED', color: '240,104,104' },
-          unmuted: { text: 'MIC ACTIVE', color: null },
-          live: { text: 'LIVE VOICE', color: null },
-          text: { text: 'TEXT ONLY', color: '180,180,196' },
+          muted: { text: 'MIC MUTED', color: '240,104,104', sfx: 'badge_off' },
+          unmuted: { text: 'MIC ACTIVE', color: null, sfx: 'badge_on' },
+          live: { text: 'LIVE VOICE', color: null, sfx: 'badge_mode' },
+          text: { text: 'TEXT ONLY', color: '180,180,196', sfx: 'badge_mode' },
         };
-        const f = MAP[tag];
+        const f = MAP[tag] ?? (typeof tag === 'string' && tag.trim() ? { text: tag.trim().slice(0, 24), color: null, sfx: 'badge_mode' } : null);
         if (!f) return;
         fx.badge = { text: f.text, color: f.color, age: 0, life: 1.45 };
         spawnRing(m.x, m.y, k.R * 2.5, 0.55, f.color);
         k.sq.kick(3.2);
+        k.S(f.sfx);
       },
       setRestTimeout: (minutes) => {
         const mins = Number(minutes);
@@ -1150,6 +1157,8 @@
           cb.active = true;
           cb.pop = 1;
           k.sq.kick(Math.min(7.5, 2.2 + cb.count * 0.55));
+          k.S('combo', cb.count);
+          if (cb.count === 5 || cb.count === 8 || (cb.count >= 10 && cb.count % 5 === 0)) k.S('combo_max');
           if (cb.count >= 5) {
             face.set('surprised', 0.9);
             spawnRing(m.x, m.y, k.R * (2.2 + Math.min(1.4, cb.count * 0.12)), 0.5, cb.count >= 8 ? '255,248,180' : null);
@@ -1165,6 +1174,7 @@
           }
         } else {
           k.sq.kick(1.4);
+          k.S('clickpulse');
         }
       },
       // Subtle pixel typing key-chunk burst whenever the user types anywhere on the laptop!
@@ -1173,6 +1183,7 @@
         presence.lastActive = now;
         typedAt = now;
         k.sq.kick(1.0);
+        k.S('keychunk', 0.92 + Math.random() * 0.22);
         spawnKeyChunk();
         if (Math.random() < 0.35) spawnKeyChunk();
       },
@@ -1390,6 +1401,7 @@
         } else {
           k.sq.kick(4.2);
           spawnRing(m.x, m.y, k.R * 2.4, 0.5);
+          k.S('ring_pulse');
           R.onOrbMouse?.('dblclick', m.x, m.y);
         }
       },
@@ -1542,6 +1554,7 @@
             setStation(m.x, m.y, wasParked ? null : station.byCursor);
             if (wasParked) station.parked = 'custom';
             station.quietUntil = now + 2.5; station.moving = false;
+            k.S('land');
           }
           station.held = held;
           // A fullscreen game pinned the cursor (host.js): leave the spot beside it or under it, clear of where it's pinned.
@@ -1560,6 +1573,7 @@
               setStation(tx, ty, null);
               m.goTo(tx, ty);
               station.moving = true; station.rush = false;
+              k.S('roam_glide');
               roam.nextAt = now + 4.2 + Math.random() * 5.0;
             }
           }

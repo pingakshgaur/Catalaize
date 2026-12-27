@@ -125,15 +125,16 @@
   // The tab picked on a page: the one kept from before when it's still offered, else the first.
   const pageTab = (page, tabs, first = tabs[0][0]) => (tabs.some(([id]) => id === ui.tabs[page]) ? ui.tabs[page] : first);
   const tabPanel = (id, on, ...kids) => el('div', { className: 'tabpanel', role: 'tabpanel', id, 'aria-labelledby': `tab-${on}` }, ...kids);
+  const playSfx = (name, arg) => { if (state?.sound !== false) window.Jarvis?.sfx?.play?.(name, arg); };
   const toggle = (label, hint, on, onflip, k) => el('div', { className: 'setting' },
     el('span', { id: `lbl-${k}` }, label, hint ? el('small', { textContent: hint, className: hint.length > 52 ? 'wrap' : '' }) : null), // a long hint wraps instead of running off the row
-    el('button', { className: 'px switch', type: 'button', role: 'switch', 'aria-checked': String(!!on), 'aria-labelledby': `lbl-${k}`, 'data-k': k, on: { click: onflip } }));
+    el('button', { className: 'px switch', type: 'button', role: 'switch', 'aria-checked': String(!!on), 'aria-labelledby': `lbl-${k}`, 'data-k': k, on: { click: () => { playSfx(on ? 'badge_off' : 'badge_on'); onflip(); } } }));
   // tips: { value: text } shown in a tooltip on hover or keyboard focus, and read out as the option's description.
   const picks = (label, list, value, pick, k, tips = null) => el('div', { className: 'picks', role: 'radiogroup', 'aria-label': label },
     list.map(([v, text]) => el('button', {
       className: 'px chord', type: 'button', role: 'radio', 'aria-checked': String(v === value), tabIndex: v === value ? 0 : -1, 'data-k': `${k}:${v}`,
       'data-tip': tips?.[v] ?? null, 'aria-describedby': tips?.[v] ? `tip-${k}-${v}` : null,
-      on: { click: () => v !== value && pick(v) },
+      on: { click: () => { if (v !== value) { playSfx('menu_pick'); pick(v); } } },
     }, el('span', { className: 'px cap', textContent: text }), tips?.[v] ? el('span', { className: 'sr-only', id: `tip-${k}-${v}`, textContent: tips[v] }) : null)));
 
   // ---- tooltip: one box, by whatever has a data-tip under the pointer or keyboard focus ----
@@ -240,6 +241,7 @@
     if (ptxt) ptxt.textContent = pname;
     if (pdot) { pdot.textContent = pname.slice(0, 1).toUpperCase(); pdot.style.background = prof.color || 'var(--accent)'; }
     if (pbtn) pbtn.classList.toggle('active', tab === 'profile');
+    if (window.Jarvis?.sfx) window.Jarvis.sfx.enabled = state.sound !== false;
     react();
     mark('model', s.state === 'off' ? 'not signed in' : null);
   }
@@ -1363,8 +1365,13 @@
 
     const step = Math.max(0, Math.min(OB_TITLES.length - 1, ui.obStep | 0));
     const d = ensureProfDraft();
-    const go = (n) => { ui.obStep = Math.max(0, Math.min(OB_TITLES.length - 1, n)); renderOnboarding(); };
+    const go = (n) => {
+      const next = Math.max(0, Math.min(OB_TITLES.length - 1, n));
+      if (next !== ui.obStep) playSfx(next > ui.obStep ? 'step_next' : 'step_back');
+      ui.obStep = next; renderOnboarding();
+    };
     const finish = () => {
+      playSfx('launch_fanfare');
       send({ type: 'panel_onboard_complete', profile: { ...d } });
       ui.profDraft = null;
       if (state) state.onboarded = true;
@@ -1480,7 +1487,7 @@
         link('Skip setup', finish, { k: 'ob-skip' })),
       el('div', { className: 'ob-body' }, ...content),
       el('div', { className: 'ob-foot' },
-        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.0 · 100% Local & Private' }),
+        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.1 · 100% Local & Private' }),
         step < OB_TITLES.length - 1
           ? btn('Continue →', () => go(step + 1), { kind: 'primary', k: 'ob-next' })
           : btn('Launch Catalaize 3.1 →', finish, { kind: 'primary', k: 'ob-finish' })));
@@ -1720,6 +1727,7 @@
       $(`pane-${t}`).hidden = t !== name;
     }
     $('pane-' + name).closest('.body').scrollTop = 0;
+    if (changed) playSfx('tab_switch');
     render(null, changed);
     const t = navi(name);
     if (t && changed) { t.classList.remove('ping'); void t.offsetWidth; t.classList.add('ping'); }
@@ -1785,6 +1793,7 @@
   window.__panelOpen = (fromBottom = false) => {
     body.classList.remove('shut', 'shutting', 'opening');
     startLoop();
+    playSfx('crt_on');
     // Jarvis switches on with the panel, and waves if it's been a while.
     if (avatar) { avatar.kit.vanish(null, true); setTimeout(() => { avatar.appear(); if (Date.now() - seen.opened > 10 * 60e3) setTimeout(() => avatar.act('wave'), 500); seen.opened = Date.now(); }, REDUCED.matches ? 0 : 120); }
     body.classList.toggle('from-bottom', !!fromBottom);
@@ -1794,6 +1803,7 @@
     render(null, true);
   };
   window.__panelShut = () => {
+    playSfx('crt_off');
     disarm(); ui.key = null; unarmQuit();
     body.classList.remove('opening');
     if (REDUCED.matches) { body.classList.add('shut'); return; }
@@ -1849,7 +1859,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.1.0', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.1.1', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [
