@@ -399,7 +399,7 @@ const keys = () => {
 };
 const sortMods = (m) => [...m].sort((a, b) => MOD_ORDER.indexOf(a) - MOD_ORDER.indexOf(b));
 const talkSymbols = () => (process.platform === 'darwin' ? sortMods(keys().talk).map((m) => MOD_SYMBOL[m]).join('') : talkWords());
-const talkWords = () => sortMods(keys().talk).map((m) => MOD_WORD[m]).join('+');
+const talkWords = () => (keys().talkKey ? keyWords(keys().talkKey) : sortMods(keys().talk).map((m) => MOD_WORD[m]).join('+'));
 const pairWords = (pair) => sortMods(pair).map((m) => MOD_WORD[m]).join('+');
 const pairSymbols = (pair) => (process.platform === 'darwin' ? sortMods(pair).map((m) => MOD_SYMBOL[m]).join('') : pairWords(pair));
 // The highlight pair as words ('' when off), and the Shortcuts page's row for it: why it moved off ⌃⌘, or is off.
@@ -413,8 +413,8 @@ function highlightKeys() {
   return { value: h ? sortMods(h).join('+') : null, words: h ? pairWords(h) : null, note };
 }
 // The type-to-ask pair; '' when its tap is off.
-const writeWords = () => (keys().write ? pairWords(keys().write) : '');
-const writeSymbols = () => (keys().write ? pairSymbols(keys().write) : '');
+const writeWords = () => (keys().writeKey ? keyWords(keys().writeKey) : keys().write ? pairWords(keys().write) : '');
+const writeSymbols = () => (keys().writeKey ? keyWords(keys().writeKey) : keys().write ? pairSymbols(keys().write) : '');
 const validTalk = (t) => Array.isArray(t) && t.length === 2 && new Set(t).size === 2 && t.every((m) => MOD_ORDER.includes(m));
 // Accelerators look like "Control+Alt+KeyS": at least one of Control/Alt/Command, then one key code.
 const validSummon = (a) => typeof a === 'string' && /^((Control|Alt|Shift|Command)\+)+[A-Za-z0-9]+$/.test(a) && /(Control|Alt|Command)\+/.test(a);
@@ -427,20 +427,31 @@ function applyKeys(m) {
     if (!validTalk(m.talk)) return 'Pick two different modifier keys.';
     if (samePair(m.talk, now.write)) next.write = now.talk;
     next.talk = m.talk;
+    next.talkKey = null;
+  }
+  if (m.talkKey !== undefined) {
+    if (m.talkKey && !validSummon(m.talkKey)) return 'Use at least one of Control, Alt or Win/Cmd, plus a key.';
+    if (m.talkKey && ['summon', 'snap', 'list', 'writeKey'].some((o) => m.talkKey === next[o])) return 'That shortcut is already used for something else here.';
+    next.talkKey = m.talkKey || null;
   }
   if (m.write !== undefined) {
     if (m.write !== 'off' && !writeChords(process.platform).some((c) => samePair(c, m.write))) return 'Pick one of the pairs shown.';
     if (m.write !== 'off' && samePair(m.write, next.talk)) {
-      // With the tap off there's no pair to swap talk onto.
       if (!now.write) return 'Those are your talk keys. Pick another pair.';
       next.talk = now.write;
     }
     next.write = m.write === 'off' ? null : m.write;
+    next.writeKey = null;
+  }
+  if (m.writeKey !== undefined) {
+    if (m.writeKey && !validSummon(m.writeKey)) return 'Use at least one of Control, Alt or Win/Cmd, plus a key.';
+    if (m.writeKey && ['summon', 'snap', 'list', 'talkKey'].some((o) => m.writeKey === next[o])) return 'That shortcut is already used for something else here.';
+    next.writeKey = m.writeKey || null;
   }
   for (const which of ['summon', 'snap', 'list']) {
     if (m[which] === undefined) continue;
     if (!validSummon(m[which])) return 'Use at least one of Control, Option or Command, plus a key.';
-    if (['summon', 'snap', 'list'].some((o) => o !== which && m[which] === next[o])) return 'That shortcut is already used for something else here.';
+    if (['summon', 'snap', 'list', 'talkKey', 'writeKey'].some((o) => o !== which && m[which] === next[o])) return 'That shortcut is already used for something else here.';
     next[which] = m[which];
   }
   keysBefore = now;
@@ -2278,16 +2289,88 @@ function setLogin(on) { login.asked = true; send({ type: 'login_item', on }); }
 
 // The app checks the signed feed and installs (Rust: update()); this side decides what to say and offers the menu item.
 // page: this copy can't replace itself (Linux, installed from a .deb or .rpm), so "install" opens the download page.
-const update = { available: null, told: null, manual: false, installing: false, checking: false, result: null, page: false, done: null };
-function checkUpdates(manual = false) {
+const update = { available: null, told: null, manual: false, installing: false, checking: false, result: null, page: false, done: null, downloadUrl: null, releaseUrl: null, releases: [] };
+function isNewerVer(a, b) {
+  const pa = String(a ?? '').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+  const pb = String(b ?? '').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
+}
+async function checkUpdates(manual = false) {
   update.manual = manual;
   if (manual) { update.checking = true; update.result = null; panel(); }
-  send({ type: 'update', install: false });
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 8000);
+    const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases?per_page=15`, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Catalaize/${VERSION}` },
+      signal: ctl.signal,
+    }).finally(() => clearTimeout(t));
+    if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
+    const list = await res.json();
+    const published = (Array.isArray(list) ? list : []).filter((r) => r && !r.draft);
+    update.releases = published.map((r) => {
+      const assets = Array.isArray(r.assets) ? r.assets : [];
+      const winUpd = assets.find((a) => /windows.*update\.exe$/i.test(a.name));
+      const winSetup = assets.find((a) => /windows.*setup\.exe$/i.test(a.name));
+      const macDmg = assets.find((a) => /macos.*\.dmg$/i.test(a.name));
+      const linApp = assets.find((a) => /linux.*\.AppImage$/i.test(a.name));
+      const pick = process.platform === 'win32' ? (winUpd || winSetup) : process.platform === 'darwin' ? macDmg : linApp;
+      return {
+        version: String(r.tag_name ?? '').replace(/^v/i, ''),
+        name: String(r.name || r.tag_name || ''),
+        date: String(r.published_at || r.created_at || '').slice(0, 10),
+        url: String(r.html_url || `https://github.com/${UPDATE_REPO}/releases`),
+        downloadUrl: pick?.browser_download_url || String(r.html_url || ''),
+        downloadName: pick?.name || '',
+        sizeMb: pick?.size ? Math.round((pick.size / 1048576) * 10) / 10 : null,
+        notes: String(r.body || '').slice(0, 4000),
+      };
+    });
+    const newest = update.releases[0];
+    update.checking = false;
+    if (newest && isNewerVer(newest.version, VERSION)) {
+      update.available = newest.version;
+      update.downloadUrl = newest.downloadUrl;
+      update.releaseUrl = newest.url;
+      update.result = { ok: true, at: Date.now() };
+      menu();
+      if (manual) panelNote(`Catalaize v${newest.version} is available! Click Download & Install in Past Updates.`);
+    } else {
+      update.available = null;
+      update.result = { ok: true, at: Date.now() };
+      panel();
+      if (manual) panelNote(`You're up to date (v${VERSION}).`);
+    }
+  } catch (e) {
+    update.checking = false;
+    update.result = { ok: false, error: `Couldn't check GitHub releases (${String(e?.message ?? e).slice(0, 80)}).` };
+    panel();
+    if (manual) panelNote(update.result.error, true);
+  }
 }
-function installUpdate() {
+async function installUpdate() {
   if (update.installing) return;
-  update.installing = true; menu();
-  send({ type: 'update', install: true });
+  const targetUrl = update.downloadUrl || update.releaseUrl || `https://github.com/${UPDATE_REPO}/releases/latest`;
+  if (process.platform === 'win32' && /\.exe$/i.test(targetUrl)) {
+    update.installing = true; panel();
+    panelNote(`Downloading Catalaize v${update.available || 'latest'} update…`);
+    try {
+      const res = await fetch(targetUrl, { headers: { 'User-Agent': `Catalaize/${VERSION}` } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      const out = path.join(os.tmpdir(), `Catalaize-update-${Date.now()}.exe`);
+      await fs.writeFile(out, buf);
+      update.installing = false; panel();
+      panelNote('Launching Catalaize Updater…');
+      await winOpen(out);
+      return;
+    } catch (e) {
+      update.installing = false; panel();
+      panelNote(`Direct download failed (${e?.message ?? e}); opening release page…`, true);
+    }
+  }
+  openUrl(update.releaseUrl || `https://github.com/${UPDATE_REPO}/releases/latest`);
 }
 function onUpdateStatus(m) {
   logLine('update_status', { state: String(m.state ?? ''), ...(m.version ? { version: String(m.version) } : {}), manual: !!update.manual });
@@ -2614,12 +2697,12 @@ function panelState() {
     askKeys: HOTKEYS_OK ? writeSymbols() || null : null,
     // The Shortcuts page: the talk pairs, and the other shortcuts as people on this computer say them.
     shortcuts: HOTKEYS_OK ? {
-      talk: VOICE_OK ? { value: sortMods(keys().talk).join('+'), pairs: talkChords(process.platform).map((c) => [sortMods(c).join('+'), pairWords(c)]) } : null,
+      talk: VOICE_OK ? { value: keys().talkKey ? 'custom' : sortMods(keys().talk).join('+'), custom: keys().talkKey ? keyWords(keys().talkKey) : null, pairs: talkChords(process.platform).map((c) => [sortMods(c).join('+'), pairWords(c)]) } : null,
       keys: ['summon', ...(SNAP_OK ? ['snap'] : []), 'list'].map((w) => ({ id: w, words: keyWords(keys()[w]) })),
       highlight: MAC ? highlightKeys() : null,
     } : null,
-    // The Shortcuts page's type-to-ask pick: the pairs talk isn't using, or off.
-    writeKeys: HOTKEYS_OK ? { value: keys().write ? sortMods(keys().write).join('+') : 'off',
+    // The Shortcuts page's type-to-ask pick: custom hotkey, modifier pair, or off.
+    writeKeys: HOTKEYS_OK ? { value: keys().writeKey ? 'custom' : keys().write ? sortMods(keys().write).join('+') : 'off', custom: keys().writeKey ? keyWords(keys().writeKey) : null,
       pairs: writeChords(process.platform).filter((c) => !samePair(c, keys().talk)).map((c) => [sortMods(c).join('+'), pairWords(c)]) } : null,
     model: current ? { provider: config.provider, id: config.model, name: current.name, providerLabel: PROVIDER_LABELS[config.provider] ?? config.provider } : null,
     providers: MENU_PROVIDERS.map((p) => {
@@ -2698,7 +2781,7 @@ function panelState() {
     } : null,
     sound: !!config.sound, actions: !!config.allowActions, skipAllow: !!config.skipAllow, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', codex: { ...codexState, models: codexModels(codexState) }, crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewRunnable, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, secondBrain: brainState(), gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
-    update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
+    update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done, releases: update.releases, repo: UPDATE_REPO },
     intro: !!intro,
     // The latest error anyone saw, for Copy last error.
     problem: lastProblem ? { code: lastProblem.code, at: lastProblem.at } : null,
@@ -2714,12 +2797,25 @@ let langInfo = null; // what the voice helper settled on for it: { id, engine, o
 // speech model (in Live the helper has no takes; its wake word opens a call, live_wake).
 const liveTalk = () => MAC && voiceModeOf(config) === 'live';
 const voiceConfig = () => {
-  const payload = { type: 'voice_config', enabled: VOICE_OK && (liveTalk() || (config.voice && voiceReady())), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !config.micMuted && !!config.wakeWord, wakeName: wakeName(config), lang: MAC ? speechLangId() : 'auto', live: voiceModeOf(config) === 'live', ...(NEEDS_MODEL ? { model: MODEL_DIR } : {}) };
+  // On Windows, Catalaize uses its built-in Offline Whisper Small + Windows Web Speech / SAPI directly
+  // via native hotkeys (zero 670 MB legacy Parakeet download!). Keep legacy voice helper disabled on win32.
+  const useLegacyHelper = process.platform !== 'win32' && VOICE_OK && (liveTalk() || (config.voice && voiceReady()));
+  const payload = { type: 'voice_config', enabled: useLegacyHelper, mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !config.micMuted && !!config.wakeWord, wakeName: wakeName(config), lang: MAC ? speechLangId() : 'auto', live: voiceModeOf(config) === 'live' };
   if (config.micMuted) payload.enabled = false;
   send(payload);
   // The native listening pill beside the cursor stays hidden while the notch capsule is where I appear.
   send({ type: 'pill', on: notchMode() === 'off' });
 };
+// Broadcast live orb HUD state to the desktop overlay so the Right-Click Icon-Switch Menu always matches live state.
+const syncOrbHud = () => ui({
+  kind: 'orb_hud_state',
+  parked: !!orbParked,
+  size: sizeNow(),
+  sfxOn: config.sound !== false,
+  micMuted: !!config.micMuted,
+  screenHidden: !!config.screenHidden,
+  liveVoice: config.replies === 'voice',
+});
 
 // Progress goes to the setup guide often and to the tray menu now and then.
 let modelShownAt = 0, modelMenuAt = 0;
@@ -2731,31 +2827,8 @@ function modelUpdate(force) {
   ob({ kind: 'voice_model', status, done, total, error, size: sizeLabel() });
   if (force || now - modelMenuAt > 3000) { modelMenuAt = now; menu(); }
 }
-async function getVoiceModel() {
-  if (!NEEDS_MODEL || voiceReady() || voiceModel.status === 'downloading') return;
-  Object.assign(voiceModel, { status: 'downloading', error: null });
-  logLine('voice_model', { phase: 'start', dir: MODEL_DIR });
-  modelUpdate(true);
-  try {
-    await downloadModel(MODEL_DIR, { onProgress: ({ done, total }) => { voiceModel.done = done; voiceModel.total = total; modelUpdate(false); } });
-    voiceModel.status = 'ready';
-    logLine('voice_model', { phase: 'ready' });
-    voiceConfig();
-    if (!onboarding && config.voice) say(`My voice is ready. ${talkHow()} to talk to me.`, 'happy');
-  } catch (e) {
-    voiceModel.status = 'error';
-    // Short: it's one line in the setup guide's row.
-    voiceModel.error = e.code === 'disk' ? `Not enough disk space (needs ${sizeLabel()}).` : e.code === 'checksum' ? 'Download was damaged. Try again.' : 'Download failed. Check your internet.';
-    logLine('voice_model', { phase: 'error', code: e.code, message: String(e.message ?? e).slice(0, 200) });
-    if (!onboarding) say(`I couldn't download my voice. ${voiceModel.error}`, 'concerned');
-  }
-  modelUpdate(true);
-}
-const startVoiceDownload = () => {
-  if (voiceModel.status === 'downloading') return say(`Still downloading my voice: ${Math.floor((voiceModel.done / voiceModel.total) * 100)}% done.`, 'happy');
-  say(`Downloading my voice (${sizeLabel()}, just this once). I'll tell you when it's ready.`, 'happy');
-  getVoiceModel();
-};
+async function getVoiceModel() { /* Legacy 670 MB Parakeet download removed — Catalaize uses bundled Whisper Small + Web Speech / SAPI. */ }
+const startVoiceDownload = () => { /* Legacy 670 MB download removed completely. */ };
 const PRIVACY = { microphone: 'Privacy_Microphone', speech: 'Privacy_SpeechRecognition' };
 // The mics the voice helper last listed (asked whenever the panel opens), and the pick sent to it ('' is automatic).
 let mics = { list: [], auto: '' };
@@ -2780,7 +2853,7 @@ function onVoice(m) {
       return liveCall.fail(m.reason === 'permission' ? 'mic_permission' : 'mic', m.reason);
     }
     if (m.code === 'nothing_heard' && snap) { snap.waitingVoice = false; return; }
-    if (m.code === 'model_missing') startVoiceDownload();
+    if (m.code === 'model_missing') return; // Legacy 670 MB Parakeet download removed.
     else if (m.code === 'permission' && !MAC) {
       say('Windows is blocking the microphone. In the Privacy settings I just opened, turn on microphone access and "Let desktop apps access your microphone".', 'concerned');
       openUrl('ms-settings:privacy-microphone');
@@ -2980,6 +3053,8 @@ async function onMenu(id, via) {
   else if (id.startsWith('shortcut:') && HOTKEYS_OK) {
     const [, which, accel] = id.split(':');
     if (['summon', 'snap', 'list'].includes(which)) keysFromPanel({ [which]: accel });
+    else if (which === 'talk') keysFromPanel({ talkKey: accel === 'off' ? null : accel });
+    else if (which === 'write') keysFromPanel({ writeKey: accel === 'off' ? null : accel });
   } else if (id.startsWith('login:')) oauthLogin(id.slice(6));
   else if (id.startsWith('key:')) apiKeyLogin(id.slice(4));
   else if (id.startsWith('signout:')) signOut(id.slice(8));
@@ -3456,22 +3531,27 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (m.action === 'toggle_mute') {
       config.micMuted = !config.micMuted; config.aiMuted = config.micMuted;
       if (config.aiMuted) speech.stop();
-      saveConfig(); voiceConfig(); menu();
+      saveConfig(); voiceConfig(); syncOrbHud(); menu();
       ui({ kind: 'orb_feedback', kindTag: config.micMuted ? 'muted' : 'unmuted' });
+    } else if (m.action === 'toggle_sfx') {
+      config.sound = !config.sound;
+      saveConfig(); ui({ kind: 'sound', on: config.sound }); syncOrbHud(); menu();
+      ui({ kind: 'orb_feedback', text: config.sound ? 'SFX ON' : 'SFX MUTED' });
     } else if (m.action === 'toggle_mode') {
       const next = config.replies === 'voice' ? 'text' : 'voice';
-      config.replies = next; saveConfig(); menu();
+      config.replies = next; saveConfig(); syncOrbHud(); menu();
       ui({ kind: 'orb_feedback', kindTag: next === 'voice' ? 'live' : 'text' });
     } else if (m.action === 'sleep') {
-      orbParked = true; ui({ kind: 'dock', where: restSpotNow() }); panel();
+      orbParked = true; ui({ kind: 'dock', where: 'bottom-left' }); syncOrbHud(); panel();
     } else if (m.action === 'wake') {
-      orbParked = false; ui({ kind: 'dock', where: 'cursor', wave: true }); panel();
+      orbParked = false; ui({ kind: 'dock', where: 'center-bottom', wave: true }); syncOrbHud(); panel();
     } else if (m.action === 'toggle_screen') {
-      config.screenHidden = !config.screenHidden; saveConfig(); menu();
+      config.screenHidden = !config.screenHidden; saveConfig(); syncOrbHud(); menu();
+      ui({ kind: 'orb_feedback', text: config.screenHidden ? 'SCREEN HIDDEN' : 'SCREEN VISIBLE' });
     } else if (m.action === 'cycle_size') {
       const idx = Math.max(0, SIZES.findIndex(([id]) => id === sizeNow()));
       const [nextId, nextLabel] = SIZES[(idx + 1) % SIZES.length];
-      config.size = nextId; saveConfig(); ui({ kind: 'size', size: nextId });
+      config.size = nextId; saveConfig(); ui({ kind: 'size', size: nextId }); syncOrbHud();
       ui({ kind: 'orb_feedback', text: `SIZE: ${nextLabel.toUpperCase()}` });
       menu();
     } else if (m.action === 'open_dashboard') {
@@ -3525,24 +3605,29 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ui({ kind: 'rest_timeout', minutes: Number.isFinite(Number(config.restTimeoutMin)) ? Number(config.restTimeoutMin) : 5 });
     ui({ kind: 'roam_mode', mode: config.roamMode === 'cursor' ? 'cursor' : 'autonomous' });
     ui({ kind: 'orb_actions', actions: config.orbActions || { rightClick: 'menu', middleClick: 'mute' } });
+    syncOrbHud();
     if (config.onboarded) ui({ kind: 'greet' });
     agents.sync();
   } else if (m.type === 'orb_state') {
     orbParked = !!m.parked;
+    syncOrbHud();
     if (panelOpen) panel();
   } else if (m.type === 'panel_ask' && typeof m.text === 'string' && m.text.trim()) {
     const q = m.text.trim().slice(0, 4000);
     if (!maybePrivacyCommand(q, { spoken: false })) enqueue(q, { interrupt: true });
   } else if (m.type === 'hotkey_talk') {
-    if (m.down) {
-      orbParked = false;
-      ui({ kind: 'dock', where: 'cursor', wave: false });
+    const startListen = m.toggle ? !voiceBusy : !!m.down;
+    if (startListen) {
+      orbParked = false; voiceBusy = true;
+      ui({ kind: 'dock', where: 'center-bottom', label: 'LISTENING…', wave: false });
+      syncOrbHud();
       if (panelOpen) panel();
       if (config.voice !== false && !config.micMuted) {
         interruptQuietly('listening'); speech.stop();
         ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper' });
       }
     } else {
+      voiceBusy = false;
       ui({ kind: 'local_listen_stop' });
     }
   } else if (m.type === 'local_stt_text' && typeof m.text === 'string' && m.text.trim()) {

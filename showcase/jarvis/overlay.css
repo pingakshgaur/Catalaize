@@ -96,35 +96,73 @@
 }
 .ab-close:hover { color: var(--ink); }
 
-/* Orb right-click pixel quick-action menu */
+/* Orb right-click pixel Icon-Switch quick-action dock */
 .orb-menu {
   position: fixed;
   left: 0;
   top: 0;
   z-index: 20;
-  min-width: 215px;
-  padding: 6px;
+  width: 282px;
+  padding: 8px;
   display: grid;
-  gap: 3px;
-  background: rgba(18, 18, 22, 0.97);
+  gap: 7px;
+  background: rgba(16, 16, 22, 0.97);
   border: 2px solid var(--accent, #ffd644);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.7);
   pointer-events: auto;
 }
+.orb-icons {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.14);
+}
+.orb-ico {
+  appearance: none;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 7px 3px 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #b4b4c2;
+  cursor: pointer;
+  transition: background 100ms, border-color 100ms, color 100ms, transform 80ms;
+}
+.orb-ico:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: var(--accent, #ffd644);
+  color: #fff;
+  transform: translateY(-1px);
+}
+.orb-ico.on {
+  border-color: rgba(var(--accent-rgb, 255, 214, 68), 0.7);
+  background: rgba(var(--accent-rgb, 255, 214, 68), 0.12);
+  color: var(--accent, #ffd644);
+}
+.orb-ico.off {
+  border-color: rgba(240, 104, 104, 0.65);
+  background: rgba(240, 104, 104, 0.14);
+  color: #f06868;
+}
+.orb-svg { display: grid; place-items: center; line-height: 0; }
+.orb-tag { font: 700 8.5px/1 "Martian Mono", ui-monospace, monospace; letter-spacing: 0.04em; text-transform: uppercase; }
+.orb-list { display: grid; gap: 3px; }
 .orb-mi {
   appearance: none;
   border: 1px solid transparent;
   background: transparent;
   color: #f4f4f6;
   text-align: left;
-  padding: 7px 10px;
-  font: 600 11.5px/1.25 "Martian Mono", ui-monospace, monospace;
+  padding: 6px 8px;
+  font: 600 11px/1.25 "Martian Mono", ui-monospace, monospace;
   cursor: pointer;
 }
 .orb-mi:hover {
   background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 214, 68, 0.45);
-  color: #ffd644;
+  border-color: rgba(var(--accent-rgb, 255, 214, 68), 0.45);
+  color: var(--accent, #ffd644);
 }
 @media (prefers-reduced-motion: reduce) { .ab, .ab.on { transition: none; } }
 @media (forced-colors: active) {

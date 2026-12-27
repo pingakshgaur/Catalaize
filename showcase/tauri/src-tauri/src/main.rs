@@ -28,7 +28,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Wry};
 
 use sidecar::spawn_sidecar;
-use voice::{init_hotkeys, set_esc, set_hotkey, start_voice, stop_voice, to_voice, voice_binary};
+use voice::{clear_hotkey, init_hotkeys, set_esc, set_hotkey, start_voice, stop_voice, to_voice, voice_binary};
 
 static GENERATION: AtomicUsize = AtomicUsize::new(0);
 /// The overlay window the sidekick lives in. It moves to whichever screen the cursor is on.
@@ -1563,7 +1563,7 @@ fn pump_cursor(app: AppHandle) {
                     talk_spoiled = true;
                 } else if exact && !talk_spoiled && !other_input_down() {
                     talk_held = true;
-                    to_overlays(&app, &json!({ "kind": "dock", "where": "cursor", "wave": false }));
+                    to_overlays(&app, &json!({ "kind": "dock", "where": "center-bottom", "wave": false }));
                     to_sidecar(&app, &json!({ "type": "hotkey_talk", "down": true }));
                 }
             } else if !exact {
@@ -1953,14 +1953,23 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
                     }
                 }
             }
-            if let Some(mods) = msg.get("talk").and_then(Value::as_array) {
-                let mods: Vec<String> = mods.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
-                if mods.len() == 2 {
-                    *app.state::<TalkChord>().0.lock().unwrap() = mods.clone();
-                    if let Some(m) = tap::mask(&mods) {
-                        TALK_CHORD_MASK.store(m, Ordering::Relaxed);
+            if let Some(tk) = msg.get("talkKey").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                TALK_CHORD_MASK.store(0, Ordering::Relaxed);
+                if let Err(e) = set_hotkey(3, tk) {
+                    eprintln!("talk shortcut {tk}: {e}");
+                    to_sidecar(app, &json!({ "type": "keybind_error", "which": "talkKey", "accel": tk, "error": e }));
+                }
+            } else {
+                clear_hotkey(3);
+                if let Some(mods) = msg.get("talk").and_then(Value::as_array) {
+                    let mods: Vec<String> = mods.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+                    if mods.len() == 2 {
+                        *app.state::<TalkChord>().0.lock().unwrap() = mods.clone();
+                        if let Some(m) = tap::mask(&mods) {
+                            TALK_CHORD_MASK.store(m, Ordering::Relaxed);
+                        }
+                        to_voice(app, &json!({ "cmd": "chord", "mods": mods }));
                     }
-                    to_voice(app, &json!({ "cmd": "chord", "mods": mods }));
                 }
             }
             // The highlight pair (macOS helper only); none means it's off, so the helper draws with no keys.
@@ -1969,11 +1978,20 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
                 *app.state::<HighlightChord>().0.lock().unwrap() = mods.clone();
                 to_voice(app, &json!({ "cmd": "highlight", "mods": mods }));
             }
-            // The type-to-ask pair; none sent (Wayland) switches the tap off.
-            let write = msg.get("write").and_then(Value::as_array).and_then(|m| {
-                tap::mask(&m.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect::<Vec<_>>())
-            });
-            WRITE_CHORD.store(write.unwrap_or(0), Ordering::Relaxed);
+            if let Some(wk) = msg.get("writeKey").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                WRITE_CHORD.store(0, Ordering::Relaxed);
+                if let Err(e) = set_hotkey(4, wk) {
+                    eprintln!("write shortcut {wk}: {e}");
+                    to_sidecar(app, &json!({ "type": "keybind_error", "which": "writeKey", "accel": wk, "error": e }));
+                }
+            } else {
+                clear_hotkey(4);
+                // The type-to-ask pair; none sent (Wayland) switches the tap off.
+                let write = msg.get("write").and_then(Value::as_array).and_then(|m| {
+                    tap::mask(&m.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect::<Vec<_>>())
+                });
+                WRITE_CHORD.store(write.unwrap_or(0), Ordering::Relaxed);
+            }
         }
         // Listen right away, hands-free (after an area snap: snap, then just talk).
         // wait: seconds the mic waits for words (auto-listen's setting, #44).

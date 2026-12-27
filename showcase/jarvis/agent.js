@@ -361,6 +361,10 @@
       rings: [], // { x, y, r, maxR, age, life, color }
       combo: { count: 0, lastAt: -10, pop: 0, age: 0, x: 0, y: 0, active: false },
       badge: null, // { text, age, life, color }
+      // Pokeball-style resting capsule shell + silent snore particles + center-bottom hovering text-label banner.
+      shell: { closed: 0, opening: 0, snoreAt: 0 },
+      snores: [], // { ch, x, y, vx, vy, age, life, sz }
+      banner: { active: false, text: '', sub: '', age: 0, pulse: 0, until: 0 },
     };
     const avatarRgb = () => {
       const p = k.PAL?.[k.L - 1] ?? [255, 214, 68];
@@ -491,16 +495,111 @@
         ctx.fillText(fx.badge.text, 0, 0.5);
         ctx.restore();
       }
+      // 5. Pokeball-style sleeping capsule shell (bottom-left above taskbar) + silent snore Z particles
+      const sh = fx.shell;
+      if (sh.closed > 0.02 || sh.opening > 0.02) {
+        const rad = Math.max(20, Math.min(34, k.R * 0.96));
+        const cx = Math.round(m.x), cy = Math.round(m.y);
+        const split = sh.opening > 0 ? Math.sin(clamp(sh.opening, 0, 1) * Math.PI) * rad * 0.95 : 0;
+        const alpha = sh.opening > 0 ? clamp(1 - sh.opening * 0.95, 0, 1) : clamp(sh.closed, 0, 1);
+        const breath = 0.55 + 0.45 * Math.sin(now * 2.1);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        // Soft shadow glow beneath the sleeping shell
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.beginPath(); ctx.ellipse(cx, cy + rad + 4, rad * 0.78, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+        // Upper dome (active avatar signature color)
+        ctx.save();
+        ctx.translate(cx, cy - split);
+        ctx.beginPath(); ctx.arc(0, 0, rad, Math.PI, 0, false); ctx.closePath();
+        ctx.fillStyle = `rgb(${rgb})`; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(18,18,24,0.95)'; ctx.stroke();
+        // Pixelated specular highlight on top-left dome
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        drawPixelShape(ctx, -rad * 0.52, -rad * 0.55, 5, isDots);
+        drawPixelShape(ctx, -rad * 0.28, -rad * 0.68, 3, isDots);
+        ctx.restore();
+        // Lower dome (sleek dark obsidian)
+        ctx.save();
+        ctx.translate(cx, cy + split);
+        ctx.beginPath(); ctx.arc(0, 0, rad, 0, Math.PI, false); ctx.closePath();
+        ctx.fillStyle = 'rgba(24,24,30,0.97)'; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = `rgba(${rgb},0.75)`; ctx.stroke();
+        ctx.restore();
+        // Center seam & breathing latch button (only while shell is closed/closing)
+        if (sh.opening < 0.25) {
+          ctx.fillStyle = 'rgba(14,14,18,0.98)';
+          ctx.fillRect(cx - rad, cy - 2.5, rad * 2, 5);
+          ctx.beginPath(); ctx.arc(cx, cy, 7.5, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(16,16,20,0.98)'; ctx.fill();
+          ctx.lineWidth = 2; ctx.strokeStyle = `rgb(${rgb})`; ctx.stroke();
+          ctx.beginPath(); ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${rgb},${(0.45 + breath * 0.55).toFixed(2)})`;
+          ctx.shadowColor = `rgba(${rgb},0.85)`; ctx.shadowBlur = 4 + breath * 6;
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      // 6. Silent rising pixel snore particles (z / Z) while tucked inside sleep shell
+      for (const sn of fx.snores) {
+        const u = clamp(sn.age / sn.life, 0, 1);
+        const alpha = u < 0.2 ? u / 0.2 : (1 - u) / 0.8;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha * 0.88, 0, 1);
+        ctx.fillStyle = `rgb(${rgb})`;
+        ctx.shadowColor = `rgba(${rgb},0.55)`; ctx.shadowBlur = 4;
+        ctx.font = `800 ${sn.sz}px "Doto", "Martian Mono", ui-monospace, monospace`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(sn.ch, Math.round(sn.x + Math.sin(u * 5) * 4), Math.round(sn.y));
+        ctx.restore();
+      }
+      // 7. Floating hovering text-label banner when called/pinned at bottom-center above the taskbar
+      const bn = fx.banner;
+      if (bn.active && (!b || b.closing)) {
+        const hoverY = Math.sin(now * 3.4) * 3.2;
+        const bx = Math.round(m.x), by = Math.round(m.y - k.R * 1.48 - 18 + hoverY);
+        const label = bn.text || 'LISTENING…';
+        ctx.save();
+        ctx.font = '700 12px "Martian Mono", ui-monospace, monospace';
+        const tw = Math.min(340, Math.max(120, ctx.measureText(label).width + 44));
+        const th = 28;
+        ctx.translate(bx, by);
+        ctx.fillStyle = 'rgba(16,16,22,0.95)';
+        ctx.fillRect(-tw / 2, -th / 2, tw, th);
+        ctx.strokeStyle = `rgb(${rgb})`;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-tw / 2, -th / 2, tw, th);
+        // Corner LED pixels
+        ctx.fillStyle = `rgb(${rgb})`;
+        drawPixelShape(ctx, -tw / 2 - 2, -th / 2 - 2, 4, isDots);
+        drawPixelShape(ctx, tw / 2 - 2, th / 2 - 2, 4, isDots);
+        // Pulsing 3-bar live indicator on left
+        for (let i = 0; i < 3; i++) {
+          const bh = 4 + Math.round(Math.abs(Math.sin(now * 7 + i * 1.1)) * 8);
+          ctx.fillStyle = `rgb(${rgb})`;
+          ctx.fillRect(-tw / 2 + 12 + i * 4, -bh / 2, 2.5, bh);
+        }
+        ctx.fillStyle = '#f4f4f6';
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        const shownTxt = label.length > 36 ? `…${label.slice(-35)}` : label;
+        ctx.fillText(shownTxt, -tw / 2 + 28, 0.5);
+        ctx.restore();
+      }
     };
 
     const restPoint = (where) => {
       const S = bounds(), r = k.R;
       if (where === 'top-center') return [(S.l + S.r) / 2, S.t + r * 1.15];
-      // Bottom-left corner hovering directly OVER the Windows taskbar (overlay is HWND_TOPMOST at full monitor height).
-      const taskbarH = Math.max(40, SAFE.bottom || 48);
-      const y = Math.min(H - Math.max(22, r * 0.52), H - taskbarH * 0.5);
-      const x = Math.max(36, S.l + Math.max(26, r * 1.05));
-      return [x, y];
+      // Very bottom-left corner right ABOVE the Windows taskbar (where the Pokeball sleep shell sits silently).
+      const shellR = Math.max(22, Math.min(34, r * 0.96));
+      const y = Math.min(S.b - shellR - 8, H - (SAFE.bottom || 48) - shellR - 6);
+      const x = Math.max(shellR + 14, S.l + shellR + 14);
+      return [x, Math.max(S.t + shellR + 12, y)];
+    };
+    const centerBottomPoint = () => {
+      const S = bounds(), r = k.R;
+      const y = Math.min(S.b - r * 1.15 - 10, H - (SAFE.bottom || 48) - r * 1.15 - 8);
+      return [(S.l + S.r) / 2, Math.max(S.t + r * 2, y)];
     };
     // A new request (talking, typing, summoning): wake from any corner perch and dock beside the cursor.
     const comeToCursor = () => {
@@ -1047,16 +1146,20 @@
         return k.appear(variant ?? entrance(), x, y);
       },
       // Glide to a calm resting perch (hovering OVER the bottom-left taskbar, or upper-center edge).
-      // While resting, the orb can be dragged or tossed anywhere on screen; ONLY a double-click or Ctrl+Alt wakes it!
+      // Put to Sleep: silently glides to the very bottom-left corner above the taskbar and tucks into its
+      // Pokeball-style sleeping shell (emitting silent floating Z snores until woken).
       park: (where = 'bottom-left') => {
         const spotId = where === 'top-center' ? 'top-center' : 'bottom-left';
         if (pen.held) penRelease();
         if (b) close(b);
         if (tool) tool.finish(true);
         station.parked = spotId;
+        station.pinnedCenter = false;
         station.byCursor = null;
         fol.on = false;
         m.drive = null;
+        fx.banner.active = false;
+        fx.shell.opening = 0;
         const [px, py] = restPoint(spotId);
         setStation(px, py, null);
         if (!visible()) {
@@ -1072,45 +1175,53 @@
         k.S('park_sleep');
         R.onOrbState?.(true);
       },
-      // Wake from the resting perch with a cute springy hop animation + expanding ring + sound!
-      // In autonomous mode, hops gracefully into open space (never pinned to the cursor); in cursor mode, docks beside cursor.
-      wakeToCursor: () => {
+      // Wake / Call: pops cleanly out of the Pokeball sleep shell (if sleeping), stops roaming, and pins
+      // directly to bottom-center right above the taskbar with an animated hovering text-label banner!
+      wakeToCenter: (labelText = 'READY · SPEAK OR TYPE') => {
         const wasParked = !!station.parked;
         station.parked = null;
+        station.pinnedCenter = true;
+        station.byCursor = null;
+        fol.on = false;
+        m.drive = null;
         presence.summoned = true;
         presence.lastActive = now;
+        const [cx, cy] = centerBottomPoint();
         if (!visible()) {
-          const [x, y] = spot();
-          k.appear(entrance(), x, y);
-        } else if (roam.mode === 'cursor') {
-          const p = presence.ptr ?? presence.cursor;
-          if (p) {
-            const [x, y] = besideCursor(fol.keep && fol.side < 0 ? 'left' : 'right', p);
-            setStation(x, y, p.slice());
-            m.goTo(x, y);
-            station.moving = true; station.rush = true; station.flee = 0; station.quietUntil = now + 4;
-          } else {
-            comeToCursor();
-          }
+          setStation(cx, cy, null);
+          k.appear(entrance(), cx, cy);
         } else {
-          const [tx, ty] = pickRoamSpot();
-          setStation(tx, ty, null);
-          m.goTo(tx, ty);
-          station.moving = true; station.rush = true; station.flee = 0;
-          roam.nextAt = now + 5;
+          setStation(cx, cy, null);
+          m.goTo(cx, cy);
+          station.moving = true; station.rush = true; station.flee = 0; station.quietUntil = now + 10;
         }
-        k.sq.kick(5.6);
-        face.set('happy', 1.4);
-        spawnRing(m.x, m.y, k.R * 2.8, 0.6);
         if (wasParked) {
+          fx.shell.closed = 0;
+          fx.shell.opening = 0.01;
+          fx.snores.length = 0;
           k.S('wake_hop');
-          actUntil = now + 2.2;
+          // Bursting avatar-colored energy sparks as the Pokeball shell opens!
+          for (let i = 0; i < 14; i++) {
+            const a = (i / 14) * Math.PI * 2;
+            const spd = 65 + Math.random() * 75;
+            k.spawn?.(m.x, m.y, Math.cos(a) * spd, Math.sin(a) * spd - 20, 120, k.L, 0, 1.8);
+          }
+          actUntil = now + 2.0;
           k.startAct?.('wave');
         } else {
           k.S('ring_pulse');
         }
+        k.sq.kick(5.6);
+        face.set('happy', 1.4);
+        spawnRing(cx, cy, k.R * 2.8, 0.6);
+        fx.banner = { active: true, text: labelText, age: 0, pulse: 0, until: now + 18 };
         R.onOrbState?.(false);
       },
+      setBanner: (text, secs = 12) => {
+        if (!text) { fx.banner.active = false; return; }
+        fx.banner = { active: true, text: String(text), age: 0, pulse: 0, until: now + secs };
+      },
+      wakeToCursor: () => api.wakeToCenter('READY · SPEAK OR TYPE'),
       setRoamMode: (mode) => {
         const next = mode === 'cursor' ? 'cursor' : 'autonomous';
         const changed = roam.mode !== next;
@@ -1394,14 +1505,13 @@
       // A bubble is up: emotes keep their gestures but drop icons and particles, so the text stays readable.
       calm: () => !!(b && !b.closing),
       hit: (x, y) => hitBubble(b, x, y),
-      // Only a DOUBLE-CLICK wakes the resting orb (or triggers quick activate when active).
+      // Double-click pops the Pokeball sleep shell open OR calls & pins the active orb to bottom-center above the taskbar.
       dblclick: () => {
         if (station.parked) {
-          api.wakeToCursor();
+          api.wakeToCenter('LISTENING…');
+          R.onOrbMouse?.('dblclick', m.x, m.y);
         } else {
-          k.sq.kick(4.2);
-          spawnRing(m.x, m.y, k.R * 2.4, 0.5);
-          k.S('ring_pulse');
+          api.wakeToCenter('LISTENING…');
           R.onOrbMouse?.('dblclick', m.x, m.y);
         }
       },
@@ -1528,11 +1638,42 @@
             api.park('bottom-left');
           }
         }
-        // Subtle living particle aura while resting over the taskbar so the orb looks alive & hoverable.
-        if (k.presence === 'shown' && station.parked && !m.dragging && Math.random() < dt * 7) {
-          const a = Math.random() * Math.PI * 2;
-          const dist = k.R * (0.85 + Math.random() * 0.45);
-          k.spawn?.(m.x + Math.cos(a) * dist, m.y + Math.sin(a) * dist, Math.cos(a + 1.3) * 14, -12 - Math.random() * 14, 0, k.L, 0, 1.3);
+        // Pokeball sleep shell animation & silent floating snore Zs while resting in the bottom-left corner.
+        if (k.presence === 'shown') {
+          if (station.parked) {
+            fx.shell.closed = clamp(fx.shell.closed + dt * 2.4, 0, 1);
+            fx.shell.opening = 0;
+            if (!m.dragging && now >= fx.shell.snoreAt) {
+              fx.shell.snoreAt = now + 1.15 + Math.random() * 0.6;
+              fx.snores.push({
+                ch: Math.random() < 0.5 ? 'z' : 'Z',
+                x: m.x + 12 + Math.random() * 8,
+                y: m.y - Math.max(20, k.R * 0.8),
+                vx: 6 + Math.random() * 6,
+                vy: -(20 + Math.random() * 10),
+                age: 0, life: 1.8, sz: Math.random() < 0.45 ? 14 : 11,
+              });
+              if (fx.snores.length > 6) fx.snores.shift();
+            }
+          } else {
+            fx.shell.closed = Math.max(0, fx.shell.closed - dt * 4);
+            if (fx.shell.opening > 0) {
+              fx.shell.opening += dt * 2.1;
+              if (fx.shell.opening >= 1) fx.shell.opening = 0;
+            }
+          }
+          for (let i = fx.snores.length - 1; i >= 0; i--) {
+            const sn = fx.snores[i];
+            sn.age += dt; sn.x += sn.vx * dt; sn.y += sn.vy * dt;
+            if (sn.age >= sn.life) fx.snores.splice(i, 1);
+          }
+          if (fx.banner.active) {
+            fx.banner.age += dt;
+            if (now > fx.banner.until && !b && !tool && !presence.working) {
+              fx.banner.active = false;
+              station.pinnedCenter = false;
+            }
+          }
         }
         if (!onStage) {
           // Bubbles closed by hide() still need to finish dissolving (unseen) so their promises settle.
@@ -1563,8 +1704,9 @@
             const [x, y] = pickSpot(presence.cursor?.[0], presence.cursor?.[1], m.x, m.y);
             setStation(x, y); m.goTo(x, y); station.moving = true; station.flee = 0;
           }
-          // In autonomous roam mode, glide on its own curiosity across the screen (never pinned/stuck to cursor!).
+          // In autonomous roam mode, glide on its own curiosity across the screen — EXCEPT while pinned at bottom-center!
           if (pen.held) { fol.on = false; m.drive = held ? null : penDrive; station.flee = 0; }
+          else if (station.pinnedCenter) { fol.on = false; m.drive = null; station.flee = 0; }
           else if (!held && roam.mode === 'cursor' && station.byCursor && presence.ptr) { follow(env, dt); station.flee = 0; }
           else {
             fol.on = false; m.drive = null;
@@ -1597,8 +1739,8 @@
             if (fx.badge.age >= fx.badge.life) fx.badge = null;
           }
           nativeStep(dt, self);
-          // While drawing or calmly parked at a screen corner, stay put instead of fleeing the cursor.
-          if (!held && env.mouse && !pen.held && !station.byCursor && !station.parked) {
+          // While drawing, pinned at bottom-center, or calmly parked in its Pokeball shell, stay put instead of fleeing.
+          if (!held && env.mouse && !pen.held && !station.byCursor && !station.parked && !station.pinnedCenter) {
             const cx = env.mouse.x, cy = env.mouse.y, dBody = Math.hypot(cx - m.x, cy - m.y);
             // Pointing right at it or its bubble means "I want this"; hovering around it means "you're in my way".
             const onIt = dBody < m.radius * 1.1 || (b && hitBubble(b, cx, cy));
@@ -1665,6 +1807,9 @@
         for (const kc of fx.keys) add(kc.x - 36, kc.y - 20, kc.x + 36, kc.y + 20);
         for (const rg of fx.rings) add(rg.x - rg.maxR - 8, rg.y - rg.maxR - 8, rg.x + rg.maxR + 8, rg.y + rg.maxR + 8);
         if (fx.combo.active || fx.badge) add(m.x - 90, m.y - k.R * 2.5 - 40, m.x + 90, m.y + k.R + 20);
+        if (fx.shell.closed > 0.02 || fx.shell.opening > 0.02) add(m.x - 56, m.y - 70, m.x + 56, m.y + 56);
+        for (const sn of fx.snores) add(sn.x - 16, sn.y - 16, sn.x + 16, sn.y + 16);
+        if (fx.banner.active) add(m.x - 190, m.y - k.R * 2 - 50, m.x + 190, m.y + k.R + 20);
         return e;
       },
       // The body is drawn snapped to its grid cell while it follows (10-dither.js): bubbles riding with it move too.
@@ -1677,7 +1822,7 @@
         }
       },
       // Nothing drawn outside the LED grid this frame, so the grid alone decides whether the picture changed.
-      quiet: () => !b && !dying.length && !tool && !fx.keys.length && !fx.rings.length && !fx.combo.active && !fx.badge,
+      quiet: () => !b && !dying.length && !tool && !fx.keys.length && !fx.rings.length && !fx.combo.active && !fx.badge && fx.shell.closed <= 0.02 && fx.shell.opening <= 0.02 && !fx.snores.length && !fx.banner.active,
       over: (ctx, env) => {
         if (!stage()) return;
         drawFx(ctx);

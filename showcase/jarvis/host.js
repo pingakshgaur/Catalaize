@@ -478,16 +478,19 @@
         return;
       }
       listen = a.listen({ placeholder: m.mode === 'handsfree' ? 'Listening… tap again to send' : 'Listening…' });
-    } else if (m.type === 'partial') { listen?.set(m.text); if (notchOn()) N().heard(m.text); }
+      a.setBanner?.('LISTENING…', 15);
+    } else if (m.type === 'partial') { listen?.set(m.text); a?.setBanner?.(m.text || 'LISTENING…', 15); if (notchOn()) N().heard(m.text); }
     else if (m.type === 'level') { listen?.level(m.v); if (notchOn()) N().level(m.v); }
-    else if (m.type === 'state' && m.state === 'processing') listen?.processing();
+    else if (m.type === 'state' && m.state === 'processing') { listen?.processing(); a?.setBanner?.('THINKING…', 15); }
     else if (m.type === 'final') {
       heardText = true;
+      a?.setBanner?.(m.text || 'HEARD', 6);
       if (notchOn()) { N().heard(m.text); N().think(); }
       // Keep what was heard on screen until the agent starts thinking.
       if (listen) { listen.set(m.text).processing(); heard = listen; listen = null; }
       Jarvis.sfx?.play('heard');
     } else if (m.type === 'state' && m.state === 'idle') {
+      if (m.cancelled || !heardText) a?.setBanner?.('', 0);
       // Nothing was heard (or it was cancelled): no answer is coming for that talk.
       if (m.cancelled || !heardText) { waveTurn = false; if (notchOn() && !responding) N().close(); }
       // Heard, but no turn ever started (or it never ended): don't leave 'Thinking' up for good.
@@ -602,9 +605,14 @@
       getAgent()?.showFeedback?.(m.kindTag || m.text);
       return;
     }
+    if (m.kind === 'orb_hud_state') {
+      Object.assign(orbHud, m);
+      if (orbMenuEl) renderOrbMenu();
+      return;
+    }
     if (m.kind === 'dock') {
       const a = getAgent();
-      if (m.where === 'cursor') { a?.wakeToCursor?.(); if (m.wave) a?.act?.('wave'); }
+      if (m.where === 'center-bottom' || m.where === 'cursor') { a?.wakeToCenter?.(m.label || 'LISTENING…'); if (m.wave) a?.act?.('wave'); }
       else a?.park?.(m.where === 'top-center' ? 'top-center' : 'bottom-left');
       return;
     }
@@ -787,44 +795,91 @@
     } catch {}
   }
 
-  // ---------- Orb Mouse Actions (Middle-Click Mute / Right-Click Quick Menu or Direct Action) ----------
+  // ---------- Orb Mouse Actions & Compact Pixel Icon-Switch Quick Menu ----------
   const orbActions = { rightClick: 'menu', middleClick: 'mute' };
+  const orbHud = { parked: false, size: 'default', sfxOn: true, micMuted: false, screenHidden: false, liveVoice: true };
   let orbMenuEl = null, orbMenuRect = null;
+  const SVG_ICONS = {
+    wake: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="8" cy="8" r="3.5"/><path d="M7.2 1h1.6v2.4H7.2zm0 11.6h1.6V15H7.2zM1 7.2h2.4v1.6H1zm11.6 0H15v1.6h-2.4zM2.8 3.9l1.1-1.1 1.7 1.7-1.1 1.1zm7.6 7.6l1.1-1.1 1.7 1.7-1.1 1.1zM12.1 2.8l1.1 1.1-1.7 1.7-1.1-1.1zm-7.6 7.6l1.1 1.1-1.7 1.7-1.1-1.1z"/></svg>',
+    sleep: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M8 1.5A6.5 6.5 0 1 0 14.5 8 6.5 6.5 0 0 0 8 1.5zm0 1.6a4.9 4.9 0 0 1 4.7 3.6H9.9a2.1 2.1 0 0 0-3.8 0H3.3A4.9 4.9 0 0 1 8 3.1zm0 6.1a1.2 1.2 0 1 1 1.2-1.2A1.2 1.2 0 0 1 8 9.2zm0 3.7a4.9 4.9 0 0 1-4.7-3.6h2.8a2.1 2.1 0 0 0 3.8 0h2.8A4.9 4.9 0 0 1 8 12.9z"/></svg>',
+    micOn: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><rect x="6" y="1.5" width="4" height="7" rx="2"/><path d="M3.5 7.5h1.4a3.1 3.1 0 0 0 6.2 0h1.4a4.5 4.5 0 0 1-3.8 4.4V14h2.1v1.3H5.2V14h2.1v-2.1a4.5 4.5 0 0 1-3.8-4.4z"/></svg>',
+    micOff: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2.2 1.2L14.8 13.8l-1 1L11 12a4.5 4.5 0 0 1-2.3.9V14h2.1v1.3H5.2V14h2.1v-1.1A4.5 4.5 0 0 1 3.5 7.5h1.4a3.1 3.1 0 0 0 4.2 2.9L7.6 8.9A2 2 0 0 1 6 7V5.3L1.2 2.2zM6 3.1a2 2 0 0 1 4 0v4.1L6 3.2z"/></svg>',
+    sfxOn: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2 5.5h3l4-3.2v11.4l-4-3.2H2zM11.3 5.2a4.2 4.2 0 0 1 0 5.6l-1.1-1a2.7 2.7 0 0 0 0-3.6zm2.1-2a7 7 0 0 1 0 9.6l-1.1-1a5.5 5.5 0 0 0 0-7.6z"/></svg>',
+    sfxOff: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2 5.5h3l4-3.2v11.4l-4-3.2H2zM10.7 6l1.7 1.7L14.1 6l1 1-1.7 1.7 1.7 1.7-1 1-1.7-1.7-1.7 1.7-1-1 1.7-1.7-1.7-1.7z"/></svg>',
+    scrOn: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M8 3.2C4.2 3.2 1.3 6 0.6 8c.7 2 3.6 4.8 7.4 4.8s6.7-2.8 7.4-4.8C14.7 6 11.8 3.2 8 3.2zm0 7.5A2.7 2.7 0 1 1 10.7 8 2.7 2.7 0 0 1 8 10.7zm0-4.1A1.4 1.4 0 1 0 9.4 8 1.4 1.4 0 0 0 8 6.6z"/></svg>',
+    scrOff: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2.2 1.2L14.8 13.8l-1 1-2.1-2.1A8 8 0 0 1 8 12.8C4.2 12.8 1.3 10 .6 8a8.8 8.8 0 0 1 2.7-3.4L1.2 2.2zm5.8 2c3.8 0 6.7 2.8 7.4 4.8a8.6 8.6 0 0 1-1.9 2.7l-1.5-1.5A2.7 2.7 0 0 0 6.8 4L5.6 2.8A8 8 0 0 1 8 3.2z"/></svg>',
+    size: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M2 2h4.5v1.6H4.7l2.5 2.5-1.1 1.1-2.5-2.5v1.8H2zm12 12H9.5v-1.6h1.8l-2.5-2.5 1.1-1.1 2.5 2.5V9.5H14z"/></svg>',
+  };
+  const SIZE_TAG = { small: 'S', default: 'M', large: 'L', cursor: 'CUR' };
   function closeOrbMenu(silent = false) {
     if (orbMenuEl) { orbMenuEl.remove(); orbMenuEl = null; orbMenuRect = null; if (!silent) Jarvis.sfx?.play('menu_close'); }
   }
-  function openOrbMenu(x, y) {
-    closeOrbMenu(true);
+  function renderOrbMenu() {
+    if (!orbMenuEl) return;
     const a = getAgent();
-    const parked = !!a?.parked;
-    const items = [
-      [parked ? 'Wake Orb' : 'Put to Sleep (Taskbar)', parked ? 'wake' : 'sleep'],
-      ['Cycle Orb Size (S / M / L / Cursor)', 'cycle_size'],
-      ['Switch Live Voice / Text', 'toggle_mode'],
-      ['Mute / Unmute Mic & Voice', 'toggle_mute'],
-      ['Hide / Show Screen', 'toggle_screen'],
-      ['Open Dashboard', 'open_dashboard'],
-      ['Open User Profile', 'open_profile'],
+    const parked = typeof orbHud.parked === 'boolean' ? orbHud.parked : !!a?.parked;
+    const switches = [
+      { id: parked ? 'wake' : 'sleep', icon: parked ? SVG_ICONS.wake : SVG_ICONS.sleep, tag: parked ? 'WAKE' : 'SLEEP', title: parked ? 'Wake Orb to Center' : 'Put to Sleep (Pokeball Shell)', active: !parked, warn: false },
+      { id: 'cycle_size', icon: SVG_ICONS.size, tag: SIZE_TAG[orbHud.size] || 'M', title: `Orb Size: ${orbHud.size} (click to cycle S / M / L / Cursor)`, active: true, warn: false },
+      { id: 'toggle_mute', icon: orbHud.micMuted ? SVG_ICONS.micOff : SVG_ICONS.micOn, tag: orbHud.micMuted ? 'MUTED' : 'MIC', title: orbHud.micMuted ? 'Unmute Mic & Voice' : 'Mute Mic & Voice', active: !orbHud.micMuted, warn: orbHud.micMuted },
+      { id: 'toggle_sfx', icon: orbHud.sfxOn ? SVG_ICONS.sfxOn : SVG_ICONS.sfxOff, tag: orbHud.sfxOn ? 'SFX' : 'SILENT', title: orbHud.sfxOn ? 'Mute Orb SFX' : 'Unmute Orb SFX', active: orbHud.sfxOn, warn: !orbHud.sfxOn },
+      { id: 'toggle_screen', icon: orbHud.screenHidden ? SVG_ICONS.scrOff : SVG_ICONS.scrOn, tag: orbHud.screenHidden ? 'HIDDEN' : 'SCREEN', title: orbHud.screenHidden ? 'Show Screen to AI' : 'Hide Screen from AI', active: !orbHud.screenHidden, warn: orbHud.screenHidden },
     ];
-    const el = document.createElement('div');
-    el.className = 'orb-menu';
-    for (const [label, actId] of items) {
+    const row = document.createElement('div');
+    row.className = 'orb-icons';
+    for (const sw of switches) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `orb-ico${sw.active ? ' on' : ''}${sw.warn ? ' off' : ''}`;
+      b.title = sw.title;
+      b.setAttribute('aria-label', sw.title);
+      b.innerHTML = `<span class="orb-svg">${sw.icon}</span><span class="orb-tag">${sw.tag}</span>`;
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        Jarvis.sfx?.play('menu_pick');
+        // Optimistic immediate flip so cycling icons feels snappy & alive
+        if (sw.id === 'toggle_mute') orbHud.micMuted = !orbHud.micMuted;
+        else if (sw.id === 'toggle_sfx') { orbHud.sfxOn = !orbHud.sfxOn; if (Jarvis.sfx) Jarvis.sfx.enabled = orbHud.sfxOn; }
+        else if (sw.id === 'toggle_screen') orbHud.screenHidden = !orbHud.screenHidden;
+        else if (sw.id === 'cycle_size') { const o = ['small', 'default', 'large', 'cursor']; orbHud.size = o[(o.indexOf(orbHud.size) + 1) % o.length]; }
+        else if (sw.id === 'sleep' || sw.id === 'wake') { orbHud.parked = sw.id === 'sleep'; closeOrbMenu(true); }
+        if (orbMenuEl) renderOrbMenu();
+        send({ type: 'orb_action', action: sw.id });
+      });
+      row.appendChild(b);
+    }
+    const actions = [
+      [orbHud.liveVoice ? 'Mode: Live Voice  ⇄  Text' : 'Mode: Text Only  ⇄  Voice', 'toggle_mode', false],
+      ['Open Dashboard', 'open_dashboard', true],
+      ['Open User Profile', 'open_profile', true],
+    ];
+    const list = document.createElement('div');
+    list.className = 'orb-list';
+    for (const [label, actId, shouldClose] of actions) {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'orb-mi'; b.textContent = label;
       b.addEventListener('pointerdown', (e) => {
         e.preventDefault(); e.stopPropagation();
         Jarvis.sfx?.play('menu_pick');
-        closeOrbMenu(true);
+        if (actId === 'toggle_mode') orbHud.liveVoice = !orbHud.liveVoice;
+        if (shouldClose) closeOrbMenu(true); else renderOrbMenu();
         send({ type: 'orb_action', action: actId });
       });
-      el.appendChild(b);
+      list.appendChild(b);
     }
+    orbMenuEl.replaceChildren(row, list);
+  }
+  function openOrbMenu(x, y) {
+    closeOrbMenu(true);
+    const el = document.createElement('div');
+    el.className = 'orb-menu';
     document.body.appendChild(el);
-    const mw = el.offsetWidth || 210, mh = el.offsetHeight || 190;
+    orbMenuEl = el;
+    renderOrbMenu();
+    const mw = el.offsetWidth || 276, mh = el.offsetHeight || 168;
     const mx = Math.max(12, Math.min(x + 12, innerWidth - mw - 12));
     const my = Math.max(12, Math.min(y - mh / 2, innerHeight - mh - 12));
     el.style.transform = `translate(${Math.round(mx)}px, ${Math.round(my)}px)`;
-    orbMenuEl = el;
     orbMenuRect = [mx, my, mw, mh];
     Jarvis.sfx?.play('menu_open');
   }

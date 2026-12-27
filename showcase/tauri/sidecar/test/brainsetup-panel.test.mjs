@@ -83,11 +83,23 @@ function mountPanel(search = '') {
   assert.ok(sysText.includes('Orb Right-Click action') && sysText.includes('Orb Middle-Click action'), 'Orb Mouse Actions pickers rendered');
   assert.ok($('[data-k="rest-timeout:5"]')?.getAttribute('aria-checked') === 'true', '5 min default auto-rest selected');
 
-  // 5. Memory & Abilities keeps Skills & Routines cleanly without overlap.
+  // 5. Memory & Abilities: zero "Get to know me", AND clicking EVERY sub-tab (Remembered, Commitments, Evolution, Skills, Routines & Apps) renders cleanly with zero error!
   $('#nav-memory').dispatchEvent(new page.Event('click'));
   await tick(30);
   const memText = $('#pane-memory').textContent;
-  assert.ok(memText.includes('Remembered') && memText.includes('Evolution') && memText.includes('Skills') && memText.includes('Routines'), 'Memory & Abilities includes Skills and Routines');
+  assert.ok(!/Get to know me/i.test(memText), 'legacy Get to know me button removed');
+  assert.ok(memText.includes('Remembered') && memText.includes('Evolution') && memText.includes('Skills') && memText.includes('Routines & Apps'), 'Memory & Abilities has all 5 tabs');
+  for (const tid of ['tab-commits', 'tab-evolution', 'tab-skills', 'tab-routines', 'tab-facts']) {
+    $(`#${tid}`)?.dispatchEvent(new page.Event('click'));
+    await tick(20);
+    assert.ok(!$('#pane-memory').textContent.includes('Recovered from a display error'), `Memory sub-tab ${tid} renders without error`);
+  }
+
+  // 6. Past Updates tab below System renders update card, Check for Updates button & changelog.
+  $('#nav-updates').dispatchEvent(new page.Event('click'));
+  await tick(30);
+  const updText = $('#pane-updates').textContent;
+  assert.ok(updText.includes('Past Updates & Features') && updText.includes('Check for Updates'), 'Past Updates tab renders update card and changelog');
 }
 
 // --- B. Interactive 8-Step Onboarding Wizard (?onboard) ---

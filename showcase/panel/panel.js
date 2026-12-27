@@ -244,6 +244,7 @@
     if (window.Jarvis?.sfx) window.Jarvis.sfx.enabled = state.sound !== false;
     react();
     mark('model', s.state === 'off' ? 'not signed in' : null);
+    mark('updates', state.update?.available ? `v${state.update.available} available` : null);
   }
   // Quit asks first: the first press turns it into Confirm for 4 s, the second cleanly kills everything and exits.
   const quitB = $('head-quit');
@@ -464,20 +465,30 @@
     return changed;
   }
 
-  // ---------------------------------------------------------------- Memory & Abilities (Skills + Routines)
-  // Non-overlapping responsive tabs: Remembered, Commitments, Evolution, Skills, Routines.
+  // ---------------------------------------------------------------- Memory & Abilities (Skills, Routines & Connected Apps)
+  // Clean 5-tab view: Remembered, Commitments, Evolution, Skills, Routines & Apps (no legacy "Get to know me" button).
   function memory() {
     const valid = ['facts', 'commits', 'evolution', 'skills', 'routines'];
     const on = valid.includes(ui.mtab) ? ui.mtab : 'facts';
     const content = on === 'commits' ? commitList()
       : on === 'evolution' ? evolutionList()
-      : on === 'skills' ? (() => { const r = skillsTab(); return [...r.body, r.foot]; })()
-      : on === 'routines' ? (() => { const r = routinesTab(); return [...r.body, r.foot]; })()
+      : on === 'skills' ? (() => {
+        const r = skillList();
+        const learnRow = state.learnSkills != null
+          ? group('Auto-learn skills', 'Automatically save multi-step workflows that worked so Catalaize gets smarter.', null,
+            toggle('Learn new skills automatically', 'Saves reusable procedures into your Skills list.', !!state.learnSkills, () => act('learnskills'), 'mem-learnskills'))
+          : null;
+        return [learnRow, ...r.body, r.foot].filter(Boolean);
+      })()
+      : on === 'routines' ? (() => {
+        const rt = routinesTab();
+        const cn = connectionsTab();
+        return [...rt.body, ...cn.body, cn.foot].filter(Boolean);
+      })()
       : factList();
     return [
       el('div', { className: 'mhead' },
-        tabRow('Memory & Abilities', 'mem-panel', [['facts', 'Remembered'], ['commits', 'Commitments'], ['evolution', 'Evolution'], ['skills', 'Skills'], ['routines', 'Routines']], on, (id) => { ui.mtab = id; }),
-        btn('Get to know me', () => act('intro', true), { kind: 'ghost mini', k: 'intro', disabled: state.intro })),
+        tabRow('Memory & Abilities', 'mem-panel', [['facts', 'Remembered'], ['commits', 'Commitments'], ['evolution', 'Evolution'], ['skills', 'Skills'], ['routines', 'Routines & Apps']], on, (id) => { ui.mtab = id; })),
       ...content,
     ];
   }
@@ -1215,8 +1226,8 @@
         v.wake ? el('div', { className: 'setting' }, el('span', {}, 'Wake word name', el('small', { textContent: `Hey ${v.wakeName || 'Jarvis'}` })),
           link('Change', () => act('wakename'), { k: 'wakename', aria: 'Change the wake word name' })) : null))];
   }
-  // The keys that work from anywhere. On Wayland no app may hold its own, so it lists the commands to bind instead.
-  const SHORTCUT_LABELS = { summon: 'Show or hide me', snap: 'Ask about an area', list: 'Your list' };
+  // The keys that work from anywhere — EVERY hotkey (including Talk and Type to me) supports custom key recording!
+  const SHORTCUT_LABELS = { talk: 'Talk to Catalaize', write: 'Type to me', summon: 'Show or hide orb', snap: 'Ask about an area', list: 'Your list' };
   function shortcutsPage() {
     const b = state.bind, sc = state.shortcuts, w = state.writeKeys;
     if (b) {
@@ -1226,18 +1237,28 @@
           link('Copy', () => send({ type: 'copy_bind', which: k }), { k: `bind-${k}`, aria: `Copy the command for ${label.toLowerCase()}` }))))];
     }
     if (!sc) return [group('Shortcuts', 'This computer doesn’t allow shortcuts that work from anywhere.', null)];
+    const recTalk = ui.rec === 'talk', recWrite = ui.rec === 'write';
     return [
-      sc.talk ? group('Talk', 'Hold two keys to talk. Tap them to talk hands-free.', null,
-        picks('Talk keys', sc.talk.pairs, sc.talk.value, (x) => act(`talk:${x}`), 'talk',
-          Object.fromEntries(sc.talk.pairs.map(([id, keys]) => [id, `Hold ${keys} to talk. If they’re your typing keys, the two swap.`])))) : null,
+      sc.talk ? group('Talk Hotkey', 'Hold a modifier pair OR record any custom hotkey combo (e.g. Ctrl+Space, Alt+T) to wake to center & listen.', null,
+        picks('Talk keys', sc.talk.pairs, sc.talk.custom ? '' : sc.talk.value, (x) => act(`talk:${x}`), 'talk',
+          Object.fromEntries(sc.talk.pairs.map(([id, keys]) => [id, `Hold ${keys} to wake & talk.`]))),
+        el('div', { className: `setting${recTalk ? ' recording' : ''}` },
+          el('span', {}, 'Custom Talk hotkey', el('small', { textContent: recTalk ? 'Press your new key combo (Esc cancels)…' : sc.talk.custom ? `Active: ${sc.talk.custom}` : 'Not set (using modifier pair above)', 'aria-live': recTalk ? 'polite' : null })),
+          el('span', { className: 'row-btns' },
+            sc.talk.custom && !recTalk ? link('Clear', () => act('shortcut:talk:off'), { k: 'clear-talk' }) : null,
+            link(recTalk ? 'Cancel' : 'Change', () => { ui.rec = recTalk ? null : 'talk'; render('rec-talk'); }, { k: 'rec-talk' })))) : null,
       sc.highlight ? group('Highlight', 'Hold two keys and move the cursor round something to show me.', null,
         el('div', { className: 'setting' }, el('span', {}, sc.highlight.words ?? 'Off',
           el('small', { className: 'wrap', textContent: sc.highlight.note })))) : null,
-      w ? group('Type to me', 'Tap two keys together to open a text box by the cursor.', null,
-        picks('Type-to-ask keys', [...w.pairs, ['off', 'Off']], w.value, (x) => act(`write:${x}`), 'write',
-          Object.fromEntries([...w.pairs.map(([id, keys]) => [id, `Tap ${keys} together, anywhere, to type to me.`]),
-            ['off', 'No tap opens the text box, so the keys stay free for other apps. The Ask button on Home still opens it.']]))) : null,
-      group('Other keys', 'Press Change, then the new keys. Esc cancels.', null,
+      w ? group('Type to Me Hotkey', 'Tap a modifier pair OR record any custom hotkey combo to open the quick type-to-ask bar.', null,
+        picks('Type-to-ask keys', [...w.pairs, ['off', 'Off']], w.custom ? '' : w.value, (x) => act(`write:${x}`), 'write',
+          Object.fromEntries([...w.pairs.map(([id, keys]) => [id, `Tap ${keys} together to type.`]), ['off', 'Modifier tap disabled.']])),
+        el('div', { className: `setting${recWrite ? ' recording' : ''}` },
+          el('span', {}, 'Custom Type-to-Me hotkey', el('small', { textContent: recWrite ? 'Press your new key combo (Esc cancels)…' : w.custom ? `Active: ${w.custom}` : 'Not set (using modifier pair / Off above)', 'aria-live': recWrite ? 'polite' : null })),
+          el('span', { className: 'row-btns' },
+            w.custom && !recWrite ? link('Clear', () => act('shortcut:write:off'), { k: 'clear-write' }) : null,
+            link(recWrite ? 'Cancel' : 'Change', () => { ui.rec = recWrite ? null : 'write'; render('rec-write'); }, { k: 'rec-write' })))) : null,
+      group('Other Global Hotkeys', 'Press Change, then press any modifier + key combination. Esc cancels.', null,
         sc.keys.map(({ id, words }) => {
           const rec = ui.rec === id, label = SHORTCUT_LABELS[id] ?? id;
           return el('div', { className: `setting${rec ? ' recording' : ''}` },
@@ -1553,7 +1574,7 @@
         link('Skip setup', finish, { k: 'ob-skip' })),
       el('div', { className: 'ob-body' }, ...content),
       el('div', { className: 'ob-foot' },
-        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.2 · 100% Local & Private' }),
+        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.3 · 100% Local & Private' }),
         step < OB_TITLES.length - 1
           ? btn('Continue →', () => go(step + 1), { kind: 'primary', k: 'ob-next' })
           : btn('Launch Catalaize 3.1 →', finish, { kind: 'primary', k: 'ob-finish' })));
@@ -1677,44 +1698,71 @@
         btn(create ? 'Create' : 'Save', save, { k: 'sbsave', kind: 'primary', disabled: !sb.form.root || SB_LOCS.some(([k]) => sb.status?.[k]?.status === 'bad') })), null),
     ];
   }
-  // ---------------------------------------------------------------- What's new
-  // One change per row, from whatsnew.json (written with each commit): this update's first, lit, then the rest.
-  // This update: everything since the version they updated from (whatsNewFrom), else this version's own.
+  // ---------------------------------------------------------------- Past Updates & Live Auto-Updater
   let news = null;
   fetch('whatsnew.json').then((r) => r.json()).then((d) => { news = Array.isArray(d?.updates) ? d.updates : []; })
-    .catch(() => { news = []; }).finally(() => { if (state && tab === 'whatsnew') render(); });
+    .catch(() => { news = []; }).finally(() => { if (state && tab === 'updates') render(); });
   const KIND = { new: 'New', improved: 'Improved', fixed: 'Fixed', removed: 'Removed' };
-  const later = (a, b) => {
-    const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
-    for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
-    return false;
-  };
-  function whatsNewPage() {
-    if (!news) return [];
-    const from = state.whatsNewFrom, now = state.version;
-    const fresh = (u) => u.version == null || (from ? later(u.version, from) && !later(u.version, now) : u.version === now);
-    const all = news.flatMap((u) => (u.items ?? []).map((it) => ({ ...it, version: u.version, date: u.date, fresh: fresh(u) })));
-    all.sort((a, b) => b.fresh - a.fresh);
-    const lit = all.filter((r) => r.fresh).length;
-    const day = (d) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-    const { box, nav } = paged('whatsnew', all, (r) => el('li', { className: `item wn${r.fresh ? ' fresh' : ''}` },
-        el('div', { className: 'wn-top' },
-          el('span', { className: 'wn-title', textContent: r.title }),
-          el('span', { className: `wn-kind k-${r.kind}`, textContent: KIND[r.kind] ?? r.kind })),
-        el('span', { className: 'wn-date', textContent: `${day(r.date)} · ${r.version ? `v${r.version}` : 'Not out yet'}` }),
-        el('p', { className: 'wn-text', textContent: r.text }),
-        r.fresh ? el('span', { className: 'sr-only', textContent: 'In this update.' }) : null),
-    { label: "What's new", empty: 'Nothing here yet.' });
+  function updatesPage() {
+    const u = state.update ?? {};
+    const curVer = state.version || '3.1.3';
+    const liveRels = Array.isArray(u.releases) ? u.releases : [];
+    const localRels = Array.isArray(news) ? news : [];
+    // Merge live GitHub releases with bundled changelog so every version's features are visible online & offline!
+    const byVer = new Map();
+    for (const r of localRels) {
+      if (!r?.version) continue;
+      byVer.set(r.version, { version: r.version, date: r.date || '', items: r.items || [], source: 'local' });
+    }
+    for (const r of liveRels) {
+      if (!r?.version) continue;
+      const existing = byVer.get(r.version);
+      const bullets = String(r.notes || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[-*]\s+/.test(l)).slice(0, 8)
+        .map((l) => ({ kind: /fix/i.test(l) ? 'fixed' : 'new', title: l.replace(/^[-*]\s+/, '').replace(/\*\*/g, '').slice(0, 140), text: '' }));
+      byVer.set(r.version, {
+        version: r.version,
+        name: r.name,
+        date: r.date || existing?.date || '',
+        url: r.url,
+        sizeMb: r.sizeMb,
+        items: existing?.items?.length ? existing.items : bullets,
+      });
+    }
+    const verCmp = (a, b) => {
+      const pa = String(a).split('.').map((x) => parseInt(x, 10) || 0), pb = String(b).split('.').map((x) => parseInt(x, 10) || 0);
+      for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pb[i] || 0) - (pa[i] || 0);
+      return 0;
+    };
+    const versions = [...byVer.values()].sort((a, b) => verCmp(a.version, b.version));
+    const statusLine = u.checking ? 'Checking GitHub Releases for new Catalaize updates…'
+      : u.available ? `New version v${u.available} is available! Click below to download & install the in-place Update EXE.`
+      : u.result?.ok === false ? u.result.error
+      : `You are running Catalaize v${curVer} (up to date).`;
     return [
-      el('div', { className: 'group paged' }, el('div', { className: 'ghead' },
-        el('h2', {}, "What's new", el('span', { className: 'n', textContent: `v${now}` })),
-        el('p', { textContent: lit ? `The lit ${lit === 1 ? 'one is' : `${lit} are`} what's new in this update.` : 'Everything I changed lately, newest first.' })), box),
-      foot(null, nav),
+      el('div', { className: 'hero-card' },
+        el('div', { className: 'hero-top' },
+          el('div', {},
+            el('h2', { className: 'hero-title', textContent: u.available ? `Update Available · v${u.available}` : `Catalaize v${curVer}` }),
+            el('p', { className: 'hero-sub', textContent: statusLine })),
+          el('div', { className: 'quick-row' },
+            u.available ? btn(u.installing ? 'Downloading…' : `Update to v${u.available}`, () => act('install_update'), { kind: 'primary', k: 'upd-install', disabled: !!u.installing }) : null,
+            btn(u.checking ? 'Checking…' : 'Check for Updates', () => act('update'), { kind: 'ghost mini', k: 'upd-check', disabled: !!u.checking })))),
+      group('Past Updates & Features', 'Every Catalaize release and what was added, improved, or fixed in each version.', versions.length || null,
+        versions.length ? el('ul', { className: 'list', 'aria-label': 'Past Updates' }, versions.map((v) => {
+          const isNow = v.version === curVer;
+          return el('li', { className: `item wn${isNow ? ' fresh' : ''}` },
+            el('div', { className: 'wn-top' },
+              el('span', { className: 'wn-title', textContent: v.name || `Catalaize v${v.version}` }),
+              el('span', { className: `wn-kind ${isNow ? 'k-new' : 'k-improved'}`, textContent: isNow ? 'Installed' : `v${v.version}` })),
+            el('span', { className: 'wn-date', textContent: `${v.date || 'Release'}${v.sizeMb ? ` · ${v.sizeMb} MB` : ''}` }),
+            el('div', { className: 'upd-items' }, (v.items || []).slice(0, 8).map((it) =>
+              el('p', { className: 'wn-text', textContent: `• ${it.title}${it.text ? ` — ${it.text}` : ''}` }))));
+        })) : el('p', { className: 'empty', textContent: 'Loading release history…' })),
     ];
   }
 
-  // ---------------------------------------------------------------- render (Enterprise 6-Section Layout + User Profile + Onboarding)
-  const PANES = { home, appearance: appearancePage, speaking: speakingPage, model: modelPage, memory, general: generalPage, profile: profilePage };
+  // ---------------------------------------------------------------- render (Enterprise 7-Section Layout + User Profile + Onboarding)
+  const PANES = { home, appearance: appearancePage, speaking: speakingPage, model: modelPage, memory, general: generalPage, updates: updatesPage, profile: profilePage };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
@@ -1771,7 +1819,7 @@
   }
 
   // ---------------------------------------------------------------- sidebar and keys
-  const SIDE_TABS = ['home', 'appearance', 'speaking', 'model', 'memory', 'general'];
+  const SIDE_TABS = ['home', 'appearance', 'speaking', 'model', 'memory', 'general', 'updates'];
   const TABS = Object.keys(PANES);
   const navi = (t) => $(`nav-${t}`);
   function show(name, focus = false) {
@@ -1780,6 +1828,7 @@
     else if (name === 'routines') { ui.mtab = 'routines'; name = 'memory'; }
     else if (name === 'listening') { ui.tabs.speaking = 'listening'; name = 'speaking'; }
     else if (name === 'shortcuts') { ui.tabs.general = 'shortcuts'; name = 'general'; }
+    else if (name === 'whatsnew') { name = 'updates'; }
     if (!PANES[name]) name = name === 'settings' ? 'model' : 'home';
     const changed = name !== tab;
     if (!changed && !focus) return;
@@ -1925,7 +1974,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.1.2', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.1.3', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [
