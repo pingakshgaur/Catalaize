@@ -15,21 +15,24 @@
       <span class="led" id="led" aria-hidden="true"></span>
       <h1 id="title">Catalaize</h1>
       <span class="ver" id="ver"></span>
-      <span class="orb-pill" id="orb-pill" title="Floating AI orb status">Active on cursor</span>
-      <button class="px btn ghost mini" type="button" id="orb-toggle" title="Toggle floating AI orb between cursor and taskbar rest">Rest orb</button>
+      <span class="orb-pill" id="orb-pill" title="Floating AI orb status">Roaming</span>
+      <button class="px btn ghost mini" type="button" id="orb-toggle" title="Toggle floating AI orb between Active and Taskbar Sleep">Sleep orb</button>
     </div>
     <p class="by" id="by" data-tauri-drag-region></p>
     <p class="sr-only" id="now" role="status" aria-live="polite"></p>
     <p class="saying" id="saying" aria-hidden="true"></p>
   </div>
+  <button class="profile-btn" type="button" id="profile-btn" title="Open your User Profile, Preferences & Memory">
+    <span class="profile-dot" id="profile-dot">U</span>
+    <span class="profile-name" id="profile-name">User</span>
+  </button>
   <div class="win-ctrls" role="group" aria-label="Window controls">
     <button class="win-btn" type="button" id="win-min" title="Minimize to taskbar" aria-label="Minimize to taskbar">&#8211;</button>
-    <button class="win-btn" type="button" id="win-max" title="Maximize or restore window" aria-label="Maximize or restore window">&#9633;</button>
     <button class="win-btn close" type="button" id="win-close" title="Hide dashboard to tray (AI orb stays active)" aria-label="Hide dashboard to tray">&times;</button>
   </div>
 </header>
 
-<div class="split">
+<div class="split" id="app-split">
   <nav class="side" aria-label="Catalaize sections">
     <ul class="nav">
       <li><button class="px navi" type="button" id="nav-home" data-page="home" aria-controls="pane-home" aria-current="page">Dashboard<span class="dot" aria-hidden="true"></span></button></li>
@@ -51,8 +54,11 @@
     <section class="pane" id="pane-model" aria-labelledby="nav-model" hidden></section>
     <section class="pane" id="pane-memory" aria-labelledby="nav-memory" hidden></section>
     <section class="pane" id="pane-general" aria-labelledby="nav-general" hidden></section>
+    <section class="pane" id="pane-profile" aria-labelledby="profile-btn" hidden></section>
   </main>
 </div>
+<!-- Built-in Catalaize 2.0.0 Interactive Onboarding Wizard (auto-opens on first run or via Re-run Onboarding) -->
+<section class="onboard-shell" id="onboard-shell" hidden aria-label="Catalaize 2.0 Onboarding"></section>
 <p class="note" id="note" role="status" aria-live="polite" hidden></p>
 <div class="px tip" id="tip" aria-hidden="true" hidden></div>
 

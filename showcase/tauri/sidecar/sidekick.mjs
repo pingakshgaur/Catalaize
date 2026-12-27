@@ -111,6 +111,27 @@ const BRAIN_NAME = brainName(accountNames({ user: (() => { try { return os.userI
 // Skills/ inside it stay write-protected by safety.mjs). Made up front so Claude Code always has a folder to start in.
 const WORKDIR = JARVIS_DIR;
 try { mkdirSync(WORKDIR, { recursive: true }); } catch (e) { console.error(`[workdir] couldn't make ${WORKDIR}: ${e.message}`); }
+// Activity log: ~/Jarvis/Data/logs/YYYY-MM-DD.log — hoisted above createSpeaker/aimSpeaker so top-level init
+// (such as tts === 'kokoro') NEVER hits a TDZ crash on startup.
+const LOG_DIR = path.join(DATA_DIR, 'logs');
+const logLine = (kind, data) => {
+  try {
+    const now = new Date(), day = now.toLocaleDateString('en-CA');
+    const line = `${now.toISOString()} ${kind} ${typeof data === 'string' ? data : JSON.stringify(data)}\n`;
+    fs.mkdir(LOG_DIR, { recursive: true, mode: 0o700 }).then(() => fs.appendFile(path.join(LOG_DIR, `${day}.log`), line, { mode: 0o600 })).catch(() => {});
+  } catch {}
+};
+
+// Global exception guards: log cleanly and keep the sidecar responsive instead of bricking the Dashboard.
+process.on('uncaughtException', (err) => {
+  try { logLine('uncaught_exception', { message: String(err?.message ?? err), stack: String(err?.stack ?? '').slice(0, 1200) }); } catch {}
+  console.error('[sidecar] uncaughtException:', err);
+});
+process.on('unhandledRejection', (reason) => {
+  try { logLine('unhandled_rejection', { message: String(reason?.message ?? reason) }); } catch {}
+  console.error('[sidecar] unhandledRejection:', reason);
+});
+
 // Settings, sessions, memory and logs are in ~/Jarvis/Data (datadir.mjs; JARVIS_DATA_DIR moves it for tests and
 // benchmarks); sign-in stays in ~/.gg.
 // The only sign-ins: Claude runs through Claude Code (downloaded once, about 140 MB; it keeps the token, auth.json
@@ -150,6 +171,9 @@ const DEFAULTS = {
   restSpot: 'bottom-left', // calm resting perch: 'bottom-left' (hovering over taskbar) or 'top-center' (upper-center edge)
   restTimeoutMin: 5, // minutes of inactivity before gliding down to hover over bottom-left taskbar (default 5 min; 0 = Never)
   sttEngine: 'whisper', // 'whisper' (bundled offline Sherpa-ONNX Whisper Small) | 'webspeech' (Windows Web Speech / SAPI)
+  roamMode: 'autonomous', // 'autonomous' (roams freely across the desktop on its own curiosity) | 'cursor' (classic cursor follower)
+  orbActions: { rightClick: 'menu', middleClick: 'mute' }, // customizable mouse actions on the hovering orb
+  profile: { name: '', handle: '', role: '', bio: '', color: '#ffd644', createdAt: null }, // local user account & profile
   voiceMode: DEFAULT_VOICE_MODE, // how I talk: 'classic' (speech to text, the brain, text to speech) or 'live' (a Gemini Live call)
   liveVoice: null, // the Gemini Live voice (a prebuilt one); null follows the look's Gemini voice
   liveModel: DEFAULT_LIVE_MODEL, // the Gemini Live model
@@ -1346,15 +1370,6 @@ function freshSession(why) {
 const toolT = new Map(); // tool call id → start time, for the activity log
 const toolNames = new Map(); // tool call id → tool name (tool_call_end doesn't carry it)
 
-// Activity log: ~/Jarvis/Data/logs/YYYY-MM-DD.log, one line per event, kept 7 days. What Sidekick did and how it
-// went (tools, steps, timings, errors), for working out what went wrong. Typed text is reduced to its length.
-const LOG_DIR = path.join(DATA_DIR, 'logs');
-const logLine = (kind, data) => {
-  const now = new Date(), day = now.toLocaleDateString('en-CA');
-  const line = `${now.toISOString()} ${kind} ${typeof data === 'string' ? data : JSON.stringify(data)}\n`;
-  fs.mkdir(LOG_DIR, { recursive: true, mode: 0o700 }).then(() => fs.appendFile(path.join(LOG_DIR, `${day}.log`), line, { mode: 0o600 })).catch(() => {});
-};
-
 // ---------- problems ----------
 // Every error someone sees is worded by errors.mjs: one short line. The raw error goes to the log (scrubbed) and is
 // kept as the last problem, which Copy details in the guide and the panel puts on the clipboard.
@@ -1425,11 +1440,11 @@ async function pruneUsage() {
 }
 let lastReply = '', lastFailed = false;
 // The agent for the next request, made or rebuilt if needed: null when ready, else what to tell the user.
-async function readyAgent() {
+async function readyAgent({ quiet = false } = {}) {
   await resumed;
   await voiceKeysLoaded;
   await refreshAuth({ cached: true });
-  if (!ensureModel()) { openPanel('model'); return 'Sign in to an AI provider first: I opened the Model page for you. Then ask me again!'; }
+  if (!ensureModel()) { if (!quiet) openPanel('model'); return 'Sign in to an AI provider first: I opened the Model page for you. Then ask me again!'; }
   if (config.provider === 'local') {
     if (!getModel(config.model)) await syncLocal();
     const s = serverFor(servers(), config.model), r = s && local.status.get(s.id);
@@ -1454,7 +1469,7 @@ async function readyAgent() {
 // About to be asked (talk keys down, the ask bubble open): Claude Code starts now instead of after the words
 // arrive. Queued like a request, so it never swaps the agent under one that's running.
 function warmUp() {
-  running = running.then(async () => { if (!busy && !(await readyAgent())) agent?.warm?.(); }).catch(() => {});
+  running = running.then(async () => { if (!busy && !(await readyAgent({ quiet: true }))) agent?.warm?.(); }).catch(() => {});
 }
 // The front window, looked up when the talk keys are let go: the words take a moment more to arrive.
 let frontSoon = null;
@@ -2596,6 +2611,17 @@ function panelState() {
     restTimeoutMin: Number.isFinite(Number(config.restTimeoutMin)) ? Number(config.restTimeoutMin) : 5,
     orbParked,
     sttEngine: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper',
+    roamMode: config.roamMode === 'cursor' ? 'cursor' : 'autonomous',
+    orbActions: { rightClick: config.orbActions?.rightClick || 'menu', middleClick: config.orbActions?.middleClick || 'mute' },
+    onboarded: !!config.onboarded,
+    profile: {
+      name: (config.profile?.name || userName || 'User').trim(),
+      handle: (config.profile?.handle || '').trim(),
+      role: (config.profile?.role || '').trim(),
+      bio: (config.profile?.bio || '').trim(),
+      color: config.profile?.color || '#ffd644',
+      createdAt: config.profile?.createdAt || null,
+    },
     persona: {
       current: personaOf(config.look ?? DEFAULT_LOOK, config.personas),
       defaults: DEFAULT_PERSONAS[config.look ?? DEFAULT_LOOK] ?? DEFAULT_PERSONAS.jarvis,
@@ -2804,6 +2830,30 @@ async function onMenu(id, via) {
   else if (id === 'stt:whisper' || id === 'stt:webspeech') {
     config.sttEngine = id.slice(4); saveConfig(); menu();
     panelNote(config.sttEngine === 'whisper' ? 'Speech recognition: Offline Whisper Small (bundled).' : 'Speech recognition: Windows Built-in Web Speech / SAPI.');
+  }
+  else if (id === 'roam:autonomous' || id === 'roam:cursor') {
+    config.roamMode = id.slice(5); saveConfig();
+    ui({ kind: 'roam_mode', mode: config.roamMode }); menu();
+    panelNote(config.roamMode === 'autonomous' ? 'Autonomous roaming enabled — orb explores freely.' : 'Cursor companion mode enabled.');
+  }
+  else if (id.startsWith('orb_rclick:')) {
+    const actName = id.slice(11);
+    if (['menu', 'toggle_mode', 'sleep'].includes(actName)) {
+      config.orbActions = { ...(config.orbActions || {}), rightClick: actName }; saveConfig();
+      ui({ kind: 'orb_actions', actions: config.orbActions }); menu();
+      panelNote(`Orb Right-Click set to: ${actName.replace('_', ' ')}.`);
+    }
+  }
+  else if (id.startsWith('orb_mclick:')) {
+    const actName = id.slice(11);
+    if (['mute', 'sleep', 'toggle_mode'].includes(actName)) {
+      config.orbActions = { ...(config.orbActions || {}), middleClick: actName }; saveConfig();
+      ui({ kind: 'orb_actions', actions: config.orbActions }); menu();
+      panelNote(`Orb Middle-Click set to: ${actName.replace('_', ' ')}.`);
+    }
+  }
+  else if (id === 'reopen_onboarding') {
+    config.onboarded = false; saveConfig(); panel();
   }
   else if (id === 'ask') await typeToAsk();
   else if (id === 'stop') { const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); }
@@ -3319,8 +3369,65 @@ async function onGuide(m) {
 createInterface({ input: process.stdin }).on('line', (line) => {
   let m;
   try { m = JSON.parse(line); } catch { return; }
+  try {
   if (m.type === 'menu') onMenu(m.id, m.via).catch((e) => console.error('menu', e));
-  else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); refreshCodex(); }
+  else if (m.type === 'panel_profile' && m.profile && typeof m.profile === 'object') {
+    const p = m.profile;
+    const prev = config.profile || {};
+    config.profile = {
+      name: String(p.name ?? prev.name ?? '').trim().slice(0, 60),
+      handle: String(p.handle ?? prev.handle ?? '').trim().slice(0, 40),
+      role: String(p.role ?? prev.role ?? '').trim().slice(0, 80),
+      bio: String(p.bio ?? prev.bio ?? '').trim().slice(0, 400),
+      color: /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? '')) ? p.color : (prev.color || '#ffd644'),
+      createdAt: prev.createdAt || Date.now(),
+    };
+    if (config.profile.bio) {
+      addFact(`User profile (${config.profile.name || userName}): ${config.profile.role ? `${config.profile.role} — ` : ''}${config.profile.bio}`).catch(() => {});
+    }
+    saveConfig(); agentStale = true; menu();
+    panelNote(`Saved profile for ${config.profile.name || userName}.`);
+  } else if (m.type === 'panel_onboard_complete') {
+    config.onboarded = true; config.setupVersion = SETUP_VERSION;
+    if (m.profile && typeof m.profile === 'object') {
+      const p = m.profile;
+      config.profile = {
+        name: String(p.name ?? '').trim().slice(0, 60),
+        handle: String(p.handle ?? '').trim().slice(0, 40),
+        role: String(p.role ?? '').trim().slice(0, 80),
+        bio: String(p.bio ?? '').trim().slice(0, 400),
+        color: /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? '')) ? p.color : '#ffd644',
+        createdAt: config.profile?.createdAt || Date.now(),
+      };
+    }
+    saveConfig(); agentStale = true; menu();
+    ui({ kind: 'dock', where: 'cursor', wave: true });
+    panelNote(`Welcome to Catalaize 2.0, ${config.profile?.name || userName}!`);
+  } else if (m.type === 'panel_open_win_settings') {
+    const target = m.page === 'mic' ? 'ms-settings:privacy-microphone' : 'ms-settings:appsfeatures';
+    if (process.platform === 'win32') winOpen(target).catch(() => {});
+  } else if (m.type === 'orb_action' && typeof m.action === 'string') {
+    if (m.action === 'toggle_mute') {
+      config.micMuted = !config.micMuted; config.aiMuted = config.micMuted;
+      if (config.aiMuted) speech.stop();
+      saveConfig(); voiceConfig(); menu();
+      ui({ kind: 'orb_feedback', kindTag: config.micMuted ? 'muted' : 'unmuted' });
+    } else if (m.action === 'toggle_mode') {
+      const next = config.replies === 'voice' ? 'text' : 'voice';
+      config.replies = next; saveConfig(); menu();
+      ui({ kind: 'orb_feedback', kindTag: next === 'voice' ? 'live' : 'text' });
+    } else if (m.action === 'sleep') {
+      orbParked = true; ui({ kind: 'dock', where: restSpotNow() }); panel();
+    } else if (m.action === 'wake') {
+      orbParked = false; ui({ kind: 'dock', where: 'cursor', wave: true }); panel();
+    } else if (m.action === 'toggle_screen') {
+      config.screenHidden = !config.screenHidden; saveConfig(); menu();
+    } else if (m.action === 'open_dashboard') {
+      send({ type: 'panel_show' });
+    } else if (m.action === 'open_profile') {
+      panelTab = 'profile'; send({ type: 'panel_show' });
+    }
+  } else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); refreshCodex(); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
   else if (m.type === 'panel_closed') { panelOpen = false; logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
   else if (m.type === 'panel_key' && typeof m.provider === 'string' && typeof m.key === 'string') {
@@ -3355,6 +3462,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ui({ kind: 'look', look: config.look ?? DEFAULT_LOOK });
     ui({ kind: 'pixel_style', style: pixelStyleNow() });
     ui({ kind: 'rest_timeout', minutes: Number.isFinite(Number(config.restTimeoutMin)) ? Number(config.restTimeoutMin) : 5 });
+    ui({ kind: 'roam_mode', mode: config.roamMode === 'cursor' ? 'cursor' : 'autonomous' });
+    ui({ kind: 'orb_actions', actions: config.orbActions || { rightClick: 'menu', middleClick: 'mute' } });
     if (config.onboarded) ui({ kind: 'greet' });
     agents.sync();
   } else if (m.type === 'orb_state') {
@@ -3466,6 +3575,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'agent_open') agents.openFile(String(m.id), String(m.path ?? '')).catch((e) => console.error('agent open', e));
   else if (m.type === 'agent_folder') agents.openFolder(String(m.id), { files: m.files === true }).catch((e) => console.error('agent folder', e));
   else if (m.type === 'agent_dismiss') agents.dismiss(String(m.id));
+  } catch (err) {
+    logLine('stdin_dispatch_error', { type: m?.type, message: String(err?.message ?? err) });
+    console.error('stdin dispatch error:', err);
+  }
 }).on('close', () => {
   // The app quit (or is restarting for an update): save a reply still running, let the last saves land, never hang.
   if (busy) syncSession();
@@ -3612,18 +3725,14 @@ setTimeout(() => checkUpdates(), 20_000);
 setInterval(() => checkUpdates(), 6 * 3600_000);
 voiceConfig();
 refreshCodex(); // the crew's Codex slots count only once the CLI is checked, so check now, not just when the panel opens
-// First run (or setup never finished): open the guide.
-// v2 added the "Control apps" (Accessibility) permission: people who finished setup before that
-// get the guide once more, on the permissions step.
-const SETUP_VERSION = 2;
+// First run (or Catalaize 2.0 setup never finished): the main Dashboard opens directly into the built-in
+// interactive Onboarding Experience (zero duplicate windows).
+const SETUP_VERSION = 3;
 if (config.onboarded && (config.setupVersion ?? 0) < SETUP_VERSION) {
-  config.onboarded = false; config.onboardStep = 1; saveConfig();
+  config.onboarded = false; config.onboardStep = 0; saveConfig();
 }
-if (!config.onboarded) send({ type: 'onboarding' });
-// Just updated: the panel opens on What's new by itself, once, a moment after launch. whatsNewFrom (the version
-// before) marks which changes are this update's.
+if (!config.onboarded) send({ type: 'panel_show' });
 {
   const w = whatsNewOnStart({ seen: config.seenVersion, version: VERSION, onboarded: config.onboarded });
-  if (w.seen !== config.seenVersion) { if (w.open) config.whatsNewFrom = w.from; config.seenVersion = w.seen; saveConfig(); }
-  if (w.open) setTimeout(() => openPanel('whatsnew'), 2500);
+  if (w.seen !== config.seenVersion) { config.seenVersion = w.seen; saveConfig(); }
 }

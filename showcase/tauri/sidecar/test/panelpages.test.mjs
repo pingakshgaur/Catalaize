@@ -1,5 +1,5 @@
-// The Enterprise 6-section panel: every sidebar button has its pane and render function, legacy clutter
-// (About, What's new, Second brain, Updates off) is removed, and Skills & Routines live cleanly inside Memory & Abilities.
+// Catalaize 2.0.0 Enterprise Panel: 6 sidebar sections + [User Name] Profile Control Center + Onboarding wizard,
+// NO Maximize button (aspect-ratio locked window), zero legacy clutter.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -10,23 +10,28 @@ const html = read('../../../panel/index.html'), js = read('../../../panel/panel.
 const navPages = [...html.matchAll(/data-page="([a-z]+)"/g)].map((x) => x[1]);
 const panes = [...html.matchAll(/id="pane-([a-z]+)"/g)].map((x) => x[1]);
 const PANES = js.match(/const PANES = \{([^}]+)\}/)[1].split(',').map((x) => x.trim().split(':')[0].trim()).filter(Boolean);
-assert.deepEqual(navPages, panes, 'a pane per sidebar button, in order');
-assert.deepEqual(PANES, navPages, 'a render function per page, in order');
-assert.deepEqual(navPages, ['home', 'appearance', 'speaking', 'model', 'memory', 'general'], 'Enterprise 6-section layout');
+assert.deepEqual(navPages, ['home', 'appearance', 'speaking', 'model', 'memory', 'general'], 'Enterprise 6-section sidebar');
+assert.deepEqual(panes, [...navPages, 'profile'], 'each sidebar page plus [User Name] profile pane exists');
+assert.deepEqual(PANES, panes, 'a render function per pane, in order');
 
 // Legacy clutter removed from HTML nav and header.
 assert.ok(!/nav-about|pane-about|nav-whatsnew|pane-whatsnew|nav-secondbrain|pane-secondbrain|head-update/.test(html), 'no legacy clutter in panel HTML');
 assert.ok(!/aboutPage|function maker|const KEN\b|show\('about'/.test(js), 'no About render code');
-// Window controls & live orb status exist in header.
-assert.ok(/id="win-min"/.test(html) && /id="win-max"/.test(html) && /id="win-close"/.test(html), 'native window controls present');
+// Maximize button REMOVED (aspect-ratio locked window), Minimize + Close kept.
+assert.ok(/id="win-min"/.test(html) && /id="win-close"/.test(html), 'minimize and close window controls present');
+assert.ok(!/id="win-max"/.test(html), 'Maximize button removed (aspect-ratio locked)');
+// [User Name] profile button, Onboarding shell, and live orb status present.
+assert.ok(/id="profile-btn"/.test(html) && /id="profile-name"/.test(html), '[User Name] profile button present');
+assert.ok(/id="onboard-shell"/.test(html), 'interactive Onboarding wizard shell present');
 assert.ok(/id="orb-pill"/.test(html) && /id="orb-toggle"/.test(html), 'orb status pill and wake/rest toggle present');
 // Help links stay in System (generalPage).
-assert.match(js, /group\('Help', null, null,[^]*Save diagnostics/);
+assert.match(js, /group\('Windows Integration & Help', null, null,[^]*Save diagnostics/);
 
 // Legacy routes fall back cleanly without throwing.
 const guard = js.match(/if \(!PANES\[name\]\) name = [^;]+;/)[0];
 const show = vm.runInNewContext(`(name) => { ${guard} return name; }`, { PANES: Object.fromEntries(PANES.map((k) => [k, 1])) });
 assert.equal(show('about'), 'home');
 assert.equal(show('settings'), 'model');
+assert.equal(show('profile'), 'profile');
 assert.equal(show('home'), 'home');
 console.log('panel pages tests: passed');

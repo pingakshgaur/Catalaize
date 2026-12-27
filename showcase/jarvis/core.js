@@ -602,8 +602,21 @@
       const o = list.find((q) => q.c.hit?.(e.clientX, e.clientY));
       if (o) { e.preventDefault(); o.c.wheel?.(e.deltaY); }
     }, { passive: false });
+    addEventListener('contextmenu', (e) => {
+      if (!ours(e)) return;
+      const o = hitAt(e.clientX, e.clientY);
+      if (o) { e.preventDefault(); o.c.rightclick?.(e.clientX, e.clientY); }
+    });
     addEventListener('pointerdown', (e) => {
       if (!ours(e)) return;
+      // Middle-click (button 1) on the orb triggers customizable Mute/Unmute action.
+      if (e.button === 1) {
+        const o = hitAt(e.clientX, e.clientY);
+        if (o) { e.preventDefault(); o.c.midclick?.(e.clientX, e.clientY); }
+        return;
+      }
+      // Right-click (button 2) handled by contextmenu so it never starts a drag.
+      if (e.button === 2) return;
       const b = list.find((q) => q.c.hit?.(e.clientX, e.clientY));
       if (b) { b.c.press?.(e.clientX, e.clientY); return; }
       const o = hitAt(e.clientX, e.clientY);

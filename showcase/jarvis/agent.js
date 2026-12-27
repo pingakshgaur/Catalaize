@@ -353,6 +353,146 @@
     };
 
     // Calm resting perch when asked to go away / keep quiet: bottom-left over the taskbar, or upper-center edge.
+    // Autonomous roaming & bespoke reactive effects (typing key chunks, click-combo x2/x3/x4..., orb feedback rings).
+    const roam = { mode: 'autonomous', nextAt: 2.5, tx: null, ty: null };
+    const KEY_GLYPHS = ['A', 'S', 'D', 'E', 'K', 'R', 'T', '0', '1', '↵', '{}', '<>', '⌘', '⚡'];
+    const fx = {
+      keys: [], // { ch, x, y, vx, vy, age, life, sz }
+      rings: [], // { x, y, r, maxR, age, life, color }
+      combo: { count: 0, lastAt: -10, pop: 0, age: 0, x: 0, y: 0, active: false },
+      badge: null, // { text, age, life, color }
+    };
+    const avatarRgb = () => {
+      const p = k.PAL?.[k.L - 1] ?? [255, 214, 68];
+      return `${p[0]},${p[1]},${p[2]}`;
+    };
+    const pickRoamSpot = () => {
+      const S = bounds(), r = k.R, pad = r * 2.2;
+      const rw = Math.max(120, S.r - S.l - pad * 2), rh = Math.max(120, S.b - S.t - pad * 2);
+      // Prefer scenic edge & open-space cruising away from the cursor so it feels alive without blocking work.
+      for (let tries = 0; tries < 10; tries++) {
+        const edge = Math.random() < 0.65;
+        let tx = S.l + pad + Math.random() * rw;
+        let ty = S.t + pad + Math.random() * rh;
+        if (edge) {
+          const band = Math.floor(Math.random() * 4);
+          if (band === 0) tx = S.r - pad - Math.random() * Math.min(180, rw * 0.25);
+          else if (band === 1) tx = S.l + pad + Math.random() * Math.min(180, rw * 0.25);
+          else if (band === 2) ty = S.t + pad + Math.random() * Math.min(140, rh * 0.22);
+          else ty = S.b - pad - Math.random() * Math.min(160, rh * 0.25);
+        }
+        const farCur = !presence.ptr || Math.hypot(tx - presence.ptr[0], ty - presence.ptr[1]) > Math.max(170, k.R * 4.5);
+        const farSelf = Math.hypot(tx - m.x, ty - m.y) > Math.max(120, k.R * 2.5);
+        if (farCur && farSelf) return [tx, ty];
+      }
+      return [S.r - pad, S.t + pad + rh * 0.35];
+    };
+    const spawnKeyChunk = () => {
+      const ch = KEY_GLYPHS[Math.floor(Math.random() * KEY_GLYPHS.length)];
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const ox = side * (k.R * 0.7 + Math.random() * k.R * 0.65);
+      const oy = -k.R * 0.4 - Math.random() * k.R * 0.5;
+      fx.keys.push({ ch, x: m.x + ox, y: m.y + oy, vx: side * (16 + Math.random() * 22), vy: -(34 + Math.random() * 28), age: 0, life: 0.92, sz: 11 + (Math.random() < 0.35 ? 2 : 0) });
+      if (fx.keys.length > 14) fx.keys.shift();
+    };
+    const spawnRing = (x, y, maxR = k.R * 2.4, life = 0.55, color = null) => {
+      fx.rings.push({ x, y, r: k.R * 0.55, maxR, age: 0, life, color });
+      if (fx.rings.length > 8) fx.rings.shift();
+    };
+    const drawPixelShape = (ctx, x, y, sz, isDots) => {
+      if (isDots) { ctx.beginPath(); ctx.arc(x + sz / 2, y + sz / 2, sz * 0.48, 0, Math.PI * 2); ctx.fill(); }
+      else ctx.fillRect(x, y, sz, sz);
+    };
+    const drawFx = (ctx) => {
+      const rgb = avatarRgb();
+      const isDots = k.pixelStyle === 'dots';
+      // 1. Expanding pixel rings (wake / mute / combo bursts)
+      for (const rg of fx.rings) {
+        const u = clamp(rg.age / rg.life, 0, 1);
+        const rad = lerp(rg.r, rg.maxR, 1 - (1 - u) * (1 - u));
+        const alpha = (1 - u) * 0.85;
+        const n = 16;
+        ctx.save();
+        ctx.fillStyle = rg.color ? `rgba(${rg.color},${alpha.toFixed(2)})` : `rgba(${rgb},${alpha.toFixed(2)})`;
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2 + u * 0.6;
+          drawPixelShape(ctx, rg.x + Math.cos(a) * rad - 2, rg.y + Math.sin(a) * rad - 2, 4, isDots);
+        }
+        ctx.restore();
+      }
+      // 2. Typing key-chunk pixel tiles floating in the orb's exact color & pixel style
+      for (const kc of fx.keys) {
+        const u = clamp(kc.age / kc.life, 0, 1);
+        const alpha = u < 0.15 ? u / 0.15 : (1 - u) / 0.85;
+        const w = Math.max(20, kc.ch.length * 8 + 10), h = 18;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(Math.round(kc.x), Math.round(kc.y));
+        ctx.fillStyle = 'rgba(20,20,24,0.92)';
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+        // Pixel border matching avatar style (squares or corner dots)
+        ctx.strokeStyle = `rgba(${rgb},0.85)`;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-w / 2 + 0.5, -h / 2 + 0.5, w - 1, h - 1);
+        ctx.fillStyle = `rgb(${rgb})`;
+        drawPixelShape(ctx, -w / 2 + 2, -h / 2 + 2, 3, isDots);
+        ctx.font = `700 ${kc.sz}px "Martian Mono", ui-monospace, monospace`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(kc.ch, 1, 0.5);
+        ctx.restore();
+      }
+      // 3. Spam-click combo counter (x2, x3, x4, x5, x6, x7...)
+      const cb = fx.combo;
+      if (cb.active && cb.count >= 2) {
+        const fade = cb.age > 1.0 ? clamp(1 - (cb.age - 1.0) / 0.45, 0, 1) : 1;
+        const scale = 1 + cb.pop * 0.48 + Math.min(0.32, (cb.count - 2) * 0.04);
+        const label = `x${cb.count}`;
+        const hotRgb = cb.count >= 8 ? '255,248,180' : cb.count >= 5 ? '255,214,68' : rgb;
+        const bx = m.x, by = m.y - k.R * 1.48 - Math.min(18, cb.age * 16);
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.translate(Math.round(bx), Math.round(by));
+        ctx.rotate(Math.sin(cb.count * 1.7) * 0.09 * (0.4 + cb.pop));
+        ctx.scale(scale, scale);
+        const bw = Math.max(40, label.length * 11 + 18), bh = 24;
+        ctx.fillStyle = 'rgba(18,18,22,0.94)';
+        ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
+        ctx.strokeStyle = `rgb(${hotRgb})`;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
+        // Corner accent pixels in matching pixelStyle
+        ctx.fillStyle = `rgb(${hotRgb})`;
+        drawPixelShape(ctx, -bw / 2 - 2, -bh / 2 - 2, 4, isDots);
+        drawPixelShape(ctx, bw / 2 - 2, bh / 2 - 2, 4, isDots);
+        ctx.font = '900 14px "Doto", "Martian Mono", ui-monospace, monospace';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.shadowColor = `rgba(${hotRgb},0.8)`; ctx.shadowBlur = cb.count >= 5 ? 12 : 6;
+        ctx.fillText(label, 0, 1);
+        ctx.restore();
+      }
+      // 4. Short action feedback pill (MUTED, UNMUTED, LIVE VOICE, TEXT ONLY)
+      if (fx.badge) {
+        const u = clamp(fx.badge.age / fx.badge.life, 0, 1);
+        const alpha = u < 0.12 ? u / 0.12 : u > 0.75 ? (1 - u) / 0.25 : 1;
+        const bx = m.x, by = m.y - k.R * 1.55 - u * 10;
+        const bw = fx.badge.text.length * 7.5 + 18, bh = 22;
+        const c = fx.badge.color || rgb;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.translate(Math.round(bx), Math.round(by));
+        ctx.fillStyle = 'rgba(18,18,22,0.94)';
+        ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
+        ctx.strokeStyle = `rgb(${c})`;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
+        ctx.fillStyle = `rgb(${c})`;
+        ctx.font = '700 11px "Martian Mono", ui-monospace, monospace';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(fx.badge.text, 0, 0.5);
+        ctx.restore();
+      }
+    };
+
     const restPoint = (where) => {
       const S = bounds(), r = k.R;
       if (where === 'top-center') return [(S.l + S.r) / 2, S.t + r * 1.15];
@@ -931,7 +1071,8 @@
         face.set('calm', 0.8);
         R.onOrbState?.(true);
       },
-      // Wake from the resting perch with a cute springy hop animation + sound and dock straight onto the cursor!
+      // Wake from the resting perch with a cute springy hop animation + expanding ring + sound!
+      // In autonomous mode, hops gracefully into open space (never pinned to the cursor); in cursor mode, docks beside cursor.
       wakeToCursor: () => {
         const wasParked = !!station.parked;
         station.parked = null;
@@ -940,22 +1081,26 @@
         if (!visible()) {
           const [x, y] = spot();
           k.appear(entrance(), x, y);
-        } else {
+        } else if (roam.mode === 'cursor') {
           const p = presence.ptr ?? presence.cursor;
           if (p) {
             const [x, y] = besideCursor(fol.keep && fol.side < 0 ? 'left' : 'right', p);
             setStation(x, y, p.slice());
             m.goTo(x, y);
-            station.moving = true;
-            station.rush = true;
-            station.flee = 0;
-            station.quietUntil = now + 4;
+            station.moving = true; station.rush = true; station.flee = 0; station.quietUntil = now + 4;
           } else {
             comeToCursor();
           }
+        } else {
+          const [tx, ty] = pickRoamSpot();
+          setStation(tx, ty, null);
+          m.goTo(tx, ty);
+          station.moving = true; station.rush = true; station.flee = 0;
+          roam.nextAt = now + 5;
         }
-        k.sq.kick(5.2);
+        k.sq.kick(5.6);
         face.set('happy', 1.4);
+        spawnRing(m.x, m.y, k.R * 2.8, 0.6);
         if (wasParked) {
           k.S('appear');
           actUntil = now + 2.2;
@@ -963,22 +1108,73 @@
         }
         R.onOrbState?.(false);
       },
+      setRoamMode: (mode) => {
+        roam.mode = mode === 'cursor' ? 'cursor' : 'autonomous';
+        if (roam.mode === 'autonomous') {
+          station.byCursor = null; fol.on = false; m.drive = null;
+          roam.nextAt = now + 1.2;
+        }
+      },
+      showFeedback: (tag) => {
+        const MAP = {
+          muted: { text: 'MIC MUTED', color: '240,104,104' },
+          unmuted: { text: 'MIC ACTIVE', color: null },
+          live: { text: 'LIVE VOICE', color: null },
+          text: { text: 'TEXT ONLY', color: '180,180,196' },
+        };
+        const f = MAP[tag];
+        if (!f) return;
+        fx.badge = { text: f.text, color: f.color, age: 0, life: 1.45 };
+        spawnRing(m.x, m.y, k.R * 2.5, 0.55, f.color);
+        k.sq.kick(3.2);
+      },
       setRestTimeout: (minutes) => {
         const mins = Number(minutes);
         presence.restTimeoutSec = Number.isFinite(mins) && mins > 0 ? mins * 60 : 0;
         presence.lastActive = now;
       },
       get parked() { return !!station.parked; },
-      // Natural micro-reactions to user clicks/touches and typing anywhere on screen.
+      // Natural micro-reactions to clicks anywhere on screen + SPAM-CLICK COMBO COUNTER (x2, x3, x4, x5, x6, x7...)!
       reactClick: (x, y) => {
         if (!visible() || pen.held) return;
-        clickLook = { p: [x, y], until: now + 0.65 };
-        k.sq.kick(1.6);
+        presence.lastActive = now;
+        clickLook = { p: [x, y], until: now + 0.75 };
+        const cb = fx.combo;
+        if (now - cb.lastAt < 0.72) {
+          cb.count += 1;
+        } else {
+          cb.count = 1;
+        }
+        cb.lastAt = now; cb.age = 0; cb.x = x; cb.y = y;
+        if (cb.count >= 2) {
+          cb.active = true;
+          cb.pop = 1;
+          k.sq.kick(Math.min(7.5, 2.2 + cb.count * 0.55));
+          if (cb.count >= 5) {
+            face.set('surprised', 0.9);
+            spawnRing(m.x, m.y, k.R * (2.2 + Math.min(1.4, cb.count * 0.12)), 0.5, cb.count >= 8 ? '255,248,180' : null);
+          } else if (cb.count >= 3) {
+            face.set('happy', 0.9);
+          }
+          // Bursting avatar-colored pixel sparks on every combo hit!
+          const burst = Math.min(12, 3 + cb.count);
+          for (let i = 0; i < burst; i++) {
+            const a = Math.random() * Math.PI * 2;
+            const spd = 45 + Math.random() * 90;
+            k.spawn?.(m.x, m.y - k.R * 0.4, Math.cos(a) * spd, Math.sin(a) * spd - 35, 160, k.L, 0, 1.5);
+          }
+        } else {
+          k.sq.kick(1.4);
+        }
       },
+      // Subtle pixel typing key-chunk burst whenever the user types anywhere on the laptop!
       reactType: () => {
         if (!visible() || pen.held) return;
+        presence.lastActive = now;
         typedAt = now;
-        k.sq.kick(0.9);
+        k.sq.kick(1.0);
+        spawnKeyChunk();
+        if (Math.random() < 0.35) spawnKeyChunk();
       },
       hide: ({ instant = false, variant } = {}) => {
         if (pen.held) penRelease();
@@ -1187,12 +1383,18 @@
       // A bubble is up: emotes keep their gestures but drop icons and particles, so the text stays readable.
       calm: () => !!(b && !b.closing),
       hit: (x, y) => hitBubble(b, x, y),
-      // Only a DOUBLE-CLICK wakes the resting orb back onto the cursor (single click or dragging/tossing never activates it).
+      // Only a DOUBLE-CLICK wakes the resting orb (or triggers quick activate when active).
       dblclick: () => {
         if (station.parked) {
           api.wakeToCursor();
+        } else {
+          k.sq.kick(4.2);
+          spawnRing(m.x, m.y, k.R * 2.4, 0.5);
+          R.onOrbMouse?.('dblclick', m.x, m.y);
         }
       },
+      midclick: (x, y) => { R.onOrbMouse?.('middle', x, y); },
+      rightclick: (x, y) => { R.onOrbMouse?.('right', x, y); },
       press: (x, y) => {
         if (!b) return;
         const ch = b.input?.choices;
@@ -1348,10 +1550,38 @@
             const [x, y] = pickSpot(presence.cursor?.[0], presence.cursor?.[1], m.x, m.y);
             setStation(x, y); m.goTo(x, y); station.moving = true; station.flee = 0;
           }
-          // Popped up beside the cursor: it goes where the cursor goes (until it's dragged somewhere).
+          // In autonomous roam mode, glide on its own curiosity across the screen (never pinned/stuck to cursor!).
           if (pen.held) { fol.on = false; m.drive = held ? null : penDrive; station.flee = 0; }
-          else if (!held && station.byCursor && presence.ptr) { follow(env, dt); station.flee = 0; }
-          else { fol.on = false; m.drive = null; }
+          else if (!held && roam.mode === 'cursor' && station.byCursor && presence.ptr) { follow(env, dt); station.flee = 0; }
+          else {
+            fol.on = false; m.drive = null;
+            if (!held && !station.parked && roam.mode === 'autonomous' && !b && !tool && !station.moving && now >= roam.nextAt) {
+              const [tx, ty] = pickRoamSpot();
+              setStation(tx, ty, null);
+              m.goTo(tx, ty);
+              station.moving = true; station.rush = false;
+              roam.nextAt = now + 4.2 + Math.random() * 5.0;
+            }
+          }
+          // Step bespoke typing key chunks, expanding rings, click-combo counter, and feedback pill.
+          for (let i = fx.keys.length - 1; i >= 0; i--) {
+            const kc = fx.keys[i];
+            kc.age += dt; kc.x += kc.vx * dt; kc.y += kc.vy * dt; kc.vy *= Math.exp(-dt * 1.4); kc.vx *= Math.exp(-dt * 1.2);
+            if (kc.age >= kc.life) fx.keys.splice(i, 1);
+          }
+          for (let i = fx.rings.length - 1; i >= 0; i--) {
+            fx.rings[i].age += dt;
+            if (fx.rings[i].age >= fx.rings[i].life) fx.rings.splice(i, 1);
+          }
+          if (fx.combo.active) {
+            fx.combo.age += dt;
+            fx.combo.pop = Math.max(0, fx.combo.pop - dt * 5.5);
+            if (fx.combo.age > 1.45) { fx.combo.active = false; fx.combo.count = 0; }
+          }
+          if (fx.badge) {
+            fx.badge.age += dt;
+            if (fx.badge.age >= fx.badge.life) fx.badge = null;
+          }
           nativeStep(dt, self);
           // While drawing or calmly parked at a screen corner, stay put instead of fleeing the cursor.
           if (!held && env.mouse && !pen.held && !station.byCursor && !station.parked) {
@@ -1418,6 +1648,9 @@
         const add = (x0, y0, x1, y1) => { e = e ? [Math.min(e[0], x0), Math.min(e[1], y0), Math.max(e[2], x1), Math.max(e[3], y1)] : [x0, y0, x1, y1]; };
         for (const bb of [b, ...dying]) if (bb) { add(bb.x.x - 8, bb.y.x - 8, bb.x.x + bb.w.x * 1.08 + 8, bb.y.x + bb.h.x * 1.08 + 8); add(bb.tail.x.x - 8, bb.tail.y.x - 8, bb.tail.x.x + 8, bb.tail.y.x + 8); }
         if (tool) { const g = tagBox(tool); add(g.x, g.y - 10, g.x + g.w, g.y + g.h); }
+        for (const kc of fx.keys) add(kc.x - 36, kc.y - 20, kc.x + 36, kc.y + 20);
+        for (const rg of fx.rings) add(rg.x - rg.maxR - 8, rg.y - rg.maxR - 8, rg.x + rg.maxR + 8, rg.y + rg.maxR + 8);
+        if (fx.combo.active || fx.badge) add(m.x - 90, m.y - k.R * 2.5 - 40, m.x + 90, m.y + k.R + 20);
         return e;
       },
       // The body is drawn snapped to its grid cell while it follows (10-dither.js): bubbles riding with it move too.
@@ -1430,9 +1663,10 @@
         }
       },
       // Nothing drawn outside the LED grid this frame, so the grid alone decides whether the picture changed.
-      quiet: () => !b && !dying.length && !tool,
+      quiet: () => !b && !dying.length && !tool && !fx.keys.length && !fx.rings.length && !fx.combo.active && !fx.badge,
       over: (ctx, env) => {
         if (!stage()) return;
+        drawFx(ctx);
         // The tag goes under every bubble, so it can never cover the words or the Allow and Don't allow buttons of the
         // open one, nor sit on one that's fading out (the tag takes its usual spot back as soon as a bubble closes).
         if (tool) drawTag(ctx, tool);

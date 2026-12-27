@@ -642,6 +642,8 @@
         hit: (x, y) => !!plug?.hit?.(x, y),
         press: (x, y) => plug?.press?.(x, y),
         dblclick: (x, y) => plug?.dblclick?.(x, y),
+        midclick: (x, y) => plug?.midclick?.(x, y),
+        rightclick: (x, y) => plug?.rightclick?.(x, y),
         wheel: (dy) => plug?.wheel?.(dy),
         get form() { return form; },
         // The user's size. While a drawing holds it as its cursor, it changes back to this one when it's let go.

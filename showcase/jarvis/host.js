@@ -12,6 +12,11 @@
   // The agents' corner (agent-home.js): Stop, Allow, file tiles and Open folder go to the sidecar.
   if (Jarvis.agentHome) Jarvis.agentHome.send = send;
   window.__jarvisClick = (x, y) => { Jarvis.ink?.click(x, y); getAgent()?.reactClick?.(x, y); };
+  window.__jarvisInputPulse = (what, x, y) => {
+    Jarvis.wake?.();
+    if (what === 'click') getAgent()?.reactClick?.(x, y);
+    else if (what === 'key') getAgent()?.reactType?.();
+  };
 
   window.__jarvisSafe = (s) => Jarvis.setSafe?.(s);
   // macOS: the voice helper can draw the cursor-form sidekick while it just follows the cursor (agent.js nativeStep,
@@ -35,7 +40,7 @@
     cursor = [x, y];
     Jarvis.ink?.ptr(x, y);
     Jarvis.askBar?.ptr(x, y);
-    const h = Jarvis.ptr(x, y, t);
+    const h = inOrbMenu(x, y) || Jarvis.ptr(x, y, t);
     setHot(h && !handsBusy && !Jarvis.game);
   };
   // The shell only sends the cursor when it moves, but what's under a resting cursor can change (an Allow button
@@ -585,6 +590,18 @@
       getAgent()?.setRestTimeout?.(m.minutes);
       return;
     }
+    if (m.kind === 'roam_mode') {
+      getAgent()?.setRoamMode?.(m.mode);
+      return;
+    }
+    if (m.kind === 'orb_actions') {
+      if (m.actions) Object.assign(orbActions, m.actions);
+      return;
+    }
+    if (m.kind === 'orb_feedback') {
+      getAgent()?.showFeedback?.(m.kindTag);
+      return;
+    }
     if (m.kind === 'dock') {
       const a = getAgent();
       if (m.where === 'cursor') { a?.wakeToCursor?.(); if (m.wave) a?.act?.('wave'); }
@@ -769,6 +786,64 @@
       window.speechSynthesis.speak(u);
     } catch {}
   }
+
+  // ---------- Orb Mouse Actions (Middle-Click Mute / Right-Click Quick Menu or Direct Action) ----------
+  const orbActions = { rightClick: 'menu', middleClick: 'mute' };
+  let orbMenuEl = null, orbMenuRect = null;
+  function closeOrbMenu() {
+    if (orbMenuEl) { orbMenuEl.remove(); orbMenuEl = null; orbMenuRect = null; }
+  }
+  function openOrbMenu(x, y) {
+    closeOrbMenu();
+    const a = getAgent();
+    const parked = !!a?.parked;
+    const items = [
+      [parked ? 'Wake Orb' : 'Put to Sleep (Taskbar)', parked ? 'wake' : 'sleep'],
+      ['Switch Live Voice / Text', 'toggle_mode'],
+      ['Mute / Unmute Mic & Voice', 'toggle_mute'],
+      ['Hide / Show Screen', 'toggle_screen'],
+      ['Open Dashboard', 'open_dashboard'],
+      ['Open User Profile', 'open_profile'],
+    ];
+    const el = document.createElement('div');
+    el.className = 'orb-menu';
+    for (const [label, actId] of items) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'orb-mi'; b.textContent = label;
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        closeOrbMenu();
+        send({ type: 'orb_action', action: actId });
+      });
+      el.appendChild(b);
+    }
+    document.body.appendChild(el);
+    const mw = el.offsetWidth || 210, mh = el.offsetHeight || 190;
+    const mx = Math.max(12, Math.min(x + 12, innerWidth - mw - 12));
+    const my = Math.max(12, Math.min(y - mh / 2, innerHeight - mh - 12));
+    el.style.transform = `translate(${Math.round(mx)}px, ${Math.round(my)}px)`;
+    orbMenuEl = el;
+    orbMenuRect = [mx, my, mw, mh];
+  }
+  document.addEventListener('pointerdown', (e) => {
+    if (orbMenuEl && !orbMenuEl.contains(e.target)) closeOrbMenu();
+  }, true);
+  const origIsHot = Jarvis.isHot;
+  function inOrbMenu(x, y) { return !!(orbMenuRect && x >= orbMenuRect[0] && x <= orbMenuRect[0] + orbMenuRect[2] && y >= orbMenuRect[1] && y <= orbMenuRect[1] + orbMenuRect[3]); }
+  Jarvis.isHot = (x, y) => inOrbMenu(x, y) || !!(origIsHot ? origIsHot(x, y) : Jarvis.ptr?.(x, y));
+  Jarvis.onOrbMouse = (btn, x, y) => {
+    if (btn === 'middle') {
+      const act = orbActions.middleClick === 'sleep' ? 'sleep' : orbActions.middleClick === 'toggle_mode' ? 'toggle_mode' : 'toggle_mute';
+      send({ type: 'orb_action', action: act });
+    } else if (btn === 'right') {
+      if (orbActions.rightClick === 'toggle_mode') send({ type: 'orb_action', action: 'toggle_mode' });
+      else if (orbActions.rightClick === 'sleep') send({ type: 'orb_action', action: getAgent()?.parked ? 'wake' : 'sleep' });
+      else openOrbMenu(x, y);
+    } else if (btn === 'dblclick') {
+      send({ type: 'hotkey_talk', down: true });
+      setTimeout(() => send({ type: 'hotkey_talk', down: false }), 4500);
+    }
+  };
 
   Jarvis.onOrbState = (parked) => send({ type: 'orb_state', parked: !!parked });
 

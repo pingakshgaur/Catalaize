@@ -62,7 +62,7 @@ try {
   // the Classic/Live pick is saved as voiceMode, and finishing marks it onboarded so the next start skips setup.
   {
     const s = start();
-    await s.next((m) => m.type === 'onboarding', 'CP-11: a fresh install opens setup');
+    await s.next((m) => m.type === 'panel_show' || m.type === 'onboarding', 'CP-11: a fresh install opens setup');
     const st = await hello(s);
     assert.equal(st.step, 0, 'CP-11: setup starts at step 0');
     assert.equal(st.voiceMode, 'classic', 'CP-11: Classic until Live is picked');
@@ -74,7 +74,7 @@ try {
     await s.stop();
 
     const again = start();
-    await again.next((m) => m.type === 'onboarding', 'CP-11: setup reopens while unfinished');
+    await again.next((m) => m.type === 'panel_show' || m.type === 'onboarding', 'CP-11: setup reopens while unfinished');
     const back = await hello(again);
     assert.equal(back.step, 3, 'CP-11: a restart resumes at onboardStep');
     assert.equal(back.voiceMode, 'live', 'CP-11: the Live pick survives a restart');
@@ -91,7 +91,7 @@ try {
     const done = start();
     await done.next((m) => m.type === 'menu', 'CP-11: a finished install still starts');
     await settle(800);
-    assert.ok(!done.out.some((m) => m.type === 'onboarding'), 'CP-11: a finished install does not reopen setup');
+    assert.ok(!done.out.some((m) => m.type === 'panel_show' || m.type === 'onboarding'), 'CP-11: a finished install does not reopen setup');
     await done.stop();
   }
 

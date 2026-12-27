@@ -16,7 +16,7 @@
   let state = null, tab = 'home', deferred = false;
   // What's open in the panel itself: a key field (provider id, 'fish' or 'gemini'), the row action waiting for its
   // Confirm, each long list's page (pg) and how many rows fit on one (per, measured), Memory's tab and its search.
-  const ui = { key: null, kind: {}, arm: null, add: { label: '', url: '', key: '', images: false }, addSent: null, vadd: { label: '', url: '', key: '', model: 'tts-1', voice: 'alloy', voices: '', sttUrl: '' }, vaddOpen: false, privDraft: {}, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set() };
+  const ui = { key: null, kind: {}, arm: null, add: { label: '', url: '', key: '', images: false }, addSent: null, vadd: { label: '', url: '', key: '', model: 'tts-1', voice: 'alloy', voices: '', sttUrl: '' }, vaddOpen: false, privDraft: {}, obStep: 0, obKeyProv: 'gemini', obKeyVal: '', profDraft: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set() };
   let armTimer = 0;
   const disarm = () => { clearTimeout(armTimer); if (ui.arm) { ui.arm = null; return true; } return false; };
 
@@ -25,6 +25,7 @@
     for (const [k, v] of Object.entries(props)) {
       if (v == null || v === false) continue;
       if (k === 'on') for (const [ev, f] of Object.entries(v)) n.addEventListener(ev, f);
+      else if (k === 'style') { if (typeof v === 'string') n.setAttribute('style', v); else Object.assign(n.style, v); }
       else if (k.startsWith('aria-') || k === 'role' || k.startsWith('data-')) n.setAttribute(k, String(v));
       else n[k] = v;
     }
@@ -210,9 +211,9 @@
 
   // ---------------------------------------------------------------- header & window controls
   $('win-min')?.addEventListener('click', () => invoke('panel_minimize').catch(() => {}));
-  $('win-max')?.addEventListener('click', () => invoke('panel_toggle_maximize').catch(() => {}));
   $('win-close')?.addEventListener('click', () => hide());
   $('orb-toggle')?.addEventListener('click', () => act('orb_toggle'));
+  $('profile-btn')?.addEventListener('click', () => show('profile'));
 
   function head() {
     const s = state.status;
@@ -227,12 +228,18 @@
     const tog = $('orb-toggle');
     if (pill) {
       const parked = !!state.orbParked;
-      pill.textContent = parked ? 'Resting on taskbar' : 'Active on cursor';
+      pill.textContent = parked ? 'Resting on taskbar' : (state.roamMode === 'cursor' ? 'Cursor mode' : 'Autonomous roam');
       pill.className = `orb-pill ${parked ? 'resting' : 'active'}`;
     }
-    if (tog) tog.textContent = state.orbParked ? 'Wake orb' : 'Rest orb';
+    if (tog) tog.textContent = state.orbParked ? 'Wake orb' : 'Sleep orb';
     const sm = $('side-model');
     if (sm) sm.textContent = state.model ? `${state.model.name}` : 'No model selected';
+    const prof = state.profile ?? { name: 'User', color: '#ffd644' };
+    const pname = prof.name || 'User';
+    const pbtn = $('profile-btn'), pdot = $('profile-dot'), ptxt = $('profile-name');
+    if (ptxt) ptxt.textContent = pname;
+    if (pdot) { pdot.textContent = pname.slice(0, 1).toUpperCase(); pdot.style.background = prof.color || 'var(--accent)'; }
+    if (pbtn) pbtn.classList.toggle('active', tab === 'profile');
     react();
     mark('model', s.state === 'off' ? 'not signed in' : null);
   }
@@ -354,8 +361,8 @@
   function home() {
     const pr = state.privacy ?? {};
     const restMins = Number(state.restTimeoutMin ?? 5);
-    const voiceLabel = TTS_NAMES[state.tts] ?? 'Offline Kokoro (Free)';
-    const sttLabel = state.sttEngine === 'webspeech' ? 'Windows Web Speech' : 'Offline Whisper Small';
+    const shortVoice = state.tts === 'sapi' ? 'Win SAPI' : state.tts === 'custom' ? 'Custom API' : state.tts === 'fish' ? 'Fish Audio' : state.tts === 'gemini' ? 'Gemini' : state.tts === 'voicestudio' ? 'VoiceStudio' : 'Kokoro v1.0';
+    const shortStt = state.sttEngine === 'webspeech' ? 'Web Speech' : 'Whisper';
     const sendAsk = () => {
       const inp = $('dash-ask');
       const text = (inp?.value || '').trim();
@@ -388,7 +395,7 @@
           btn('Voice settings', () => show('speaking'), { kind: 'ghost mini', k: 'go-voice' }))),
       el('div', { className: 'metrics-grid' },
         el('div', { className: 'metric-card' }, el('small', { textContent: 'Active Brain' }), el('strong', { className: state.model ? 'accent' : '', textContent: state.model ? state.model.name : 'Not connected' })),
-        el('div', { className: 'metric-card' }, el('small', { textContent: 'Speech Engine' }), el('strong', { textContent: `${voiceLabel} · ${sttLabel}` })),
+        el('div', { className: 'metric-card' }, el('small', { textContent: 'Speech Engine' }), el('strong', { textContent: `${shortVoice} · ${shortStt}` })),
         el('div', { className: 'metric-card' }, el('small', { textContent: 'Auto-Rest Timer' }), el('strong', { textContent: restMins > 0 ? `${restMins} min → Taskbar` : 'Never auto-rest' })),
         el('div', { className: 'metric-card' }, el('small', { textContent: 'Today' }), el('strong', { textContent: state.usage ? `${state.usage.requests} req · ${tokens(state.usage.tokens)} tok` : 'Ready' }))),
       recentList(),
@@ -1227,7 +1234,7 @@
       foot: foot(btn('Connect an app', () => act('askconnect', true), { k: 'askconnect' }), nav),
     };
   }
-  // System: Companion & Auto-Rest Timer, 1 FPS Vision, Human-in-the-Loop Safety, Shortcuts, and Diagnostics.
+  // System: Companion & Auto-Rest Timer, Orb Roaming & Mouse Actions, 1 FPS Vision, Human-in-the-Loop Safety, Shortcuts, and Diagnostics.
   function generalPage() {
     const stabs = [['system', 'Companion & Safety'], ['shortcuts', 'Shortcuts & Help']];
     const st = pageTab('general', stabs);
@@ -1235,23 +1242,33 @@
     if (st === 'shortcuts') {
       return [head, tabPanel('sys-panel', st, [
         ...shortcutsPage(),
-        group('Help', null, null,
+        group('Windows Integration & Help', null, null,
           el('div', { className: 'links' },
-            link('Setup guide', () => act('setup', true), { k: 'setup' }),
+            link('Re-run Onboarding Wizard', () => act('reopen_onboarding'), { k: 'reopen-ob' }),
+            link('Open Windows App Settings', () => send({ type: 'panel_open_win_settings', page: 'apps' }), { k: 'win-apps' }),
+            link('Windows Mic Privacy', () => send({ type: 'panel_open_win_settings', page: 'mic' }), { k: 'win-mic' }),
             link('Show logs', () => act('logs'), { k: 'logs' }),
             link('Save diagnostics', () => act('diagnostics'), { k: 'diagnostics', aria: 'Save a diagnostics file to send when something goes wrong' }),
             state.problem ? link('Copy last error', copyProblem, { k: 'copy-problem' }) : null)),
       ])];
     }
     const restMins = String(Number.isFinite(Number(state.restTimeoutMin)) ? Number(state.restTimeoutMin) : 5);
+    const oa = state.orbActions ?? { rightClick: 'menu', middleClick: 'mute' };
     return [
       head,
       tabPanel('sys-panel', st, [
-        group('Companion Presence & Auto-Rest', 'Your AI orb stays on your cursor while active, then glides down to hover over the bottom-left taskbar. Drag it anywhere; double-click or press Ctrl + Alt to wake.', null,
+        group('Companion Behavior, Autonomous Roaming & Auto-Rest', 'By default the orb roams freely on its own curiosity, reacts subtly to typing & rapid clicks (x2, x3, x4…), and glides over the bottom-left taskbar when resting.', null,
+          el('p', { className: 'sub', textContent: 'Orb movement mode' }),
+          picks('Orb movement', [['autonomous', 'Autonomous Roaming'], ['cursor', 'Cursor Companion']], state.roamMode ?? 'autonomous', (x) => act(`roam:${x}`), 'roam-mode',
+            { autonomous: 'Moves freely across the desktop on its own decision; never pinned to your cursor.', cursor: 'Follows beside your mouse pointer while active.' }),
           el('p', { className: 'sub', textContent: 'Auto-rest inactivity timer' }),
           picks('Auto-rest timer', [['5', '5 min'], ['10', '10 min'], ['15', '15 min'], ['30', '30 min'], ['0', 'Never']], restMins, (x) => act(`rest_timeout:${x}`), 'rest-timeout',
-            { '5': 'Glides over the bottom-left taskbar after 5 minutes idle (default).', '10': 'Glides to rest after 10 minutes idle.', '15': 'Glides to rest after 15 minutes idle.', '30': 'Glides to rest after 30 minutes idle.', '0': 'Stays beside your cursor permanently until you tell it to rest.' }),
-          toggle('Sound effects', 'Play subtle UI and wake-up audio cues.', state.sound, () => act('sound'), 'sound'),
+            { '5': 'Glides over the bottom-left taskbar after 5 minutes idle (default).', '10': 'Glides to rest after 10 minutes idle.', '15': 'Glides to rest after 15 minutes idle.', '30': 'Glides to rest after 30 minutes idle.', '0': 'Stays active until you tell it to sleep.' }),
+          el('p', { className: 'sub', textContent: 'Orb Right-Click action' }),
+          picks('Orb Right-Click', [['menu', 'Quick Menu'], ['toggle_mode', 'Switch Live / Text'], ['sleep', 'Sleep / Wake']], oa.rightClick || 'menu', (x) => act(`orb_rclick:${x}`), 'orb-rclick'),
+          el('p', { className: 'sub', textContent: 'Orb Middle-Click action' }),
+          picks('Orb Middle-Click', [['mute', 'Mute / Unmute'], ['toggle_mode', 'Switch Live / Text'], ['sleep', 'Sleep / Wake']], oa.middleClick || 'mute', (x) => act(`orb_mclick:${x}`), 'orb-mclick'),
+          toggle('Sound effects', 'Play subtle UI, click-combo, and wake-up audio cues.', state.sound, () => act('sound'), 'sound'),
           state.gameMode != null ? toggle('Game mode', 'In a fullscreen game, move to a calm panel at the screen edge.', state.gameMode, () => act('gamemode'), 'gamemode') : null,
           state.login ? toggle('Open at login', 'Launch Catalaize automatically when you sign in to Windows.', state.login.on, () => act('login'), 'login') : null),
         group('Vision & Autonomous Safety (Human-in-the-Loop)', 'Grant full PC operation speed while keeping you in charge of critical decisions.', null,
@@ -1261,6 +1278,203 @@
           state.learnSkills != null ? toggle('Learn skills', 'After a long task that worked, keep the how-to for next time.', state.learnSkills, () => act('learnskills'), 'learnskills') : null),
       ]),
     ];
+  }
+
+  // ---------------------------------------------------------------- [User Name] Profile & Control Center
+  const PROFILE_COLORS = ['#ffd644', '#58b8ff', '#ff9e3b', '#ff6fa5', '#42e098', '#c07bff'];
+  const ROLE_PRESETS = ['Developer', 'Student', 'Designer', 'Founder', 'Creator', 'Researcher'];
+  function ensureProfDraft() {
+    if (!ui.profDraft) {
+      const p = state.profile ?? {};
+      ui.profDraft = { name: p.name || '', handle: p.handle || '', role: p.role || '', bio: p.bio || '', color: p.color || '#ffd644' };
+    }
+    return ui.profDraft;
+  }
+  function profilePage() {
+    const d = ensureProfDraft();
+    const pr = state.privacy ?? {};
+    const ev = state.evolution ?? { enabled: true, generation: '1.0', daysActive: 1, interactions: 0, pacing: 'balanced', tone: 'neutral', decisionStyle: 'balanced' };
+    const facts = state.facts ?? [];
+    const saveProf = () => {
+      if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
+      send({ type: 'panel_profile', profile: { ...d } });
+      ui.profDraft = null;
+    };
+    return [
+      group(`Profile · ${state.profile?.name || 'User'}`, 'Manage your Catalaize account, master feature switches, and everything your AI companion knows about you.', null,
+        el('div', { className: 'ob-form' },
+          el('div', { className: 'ob-row' },
+            el('span', { className: 'px field' }, el('input', { value: d.name, placeholder: 'Your name (e.g. Pingaksh)', 'aria-label': 'Display name', on: { input: (e) => { d.name = e.target.value; } } })),
+            el('span', { className: 'px field' }, el('input', { value: d.handle, placeholder: 'Handle / nickname (e.g. @pingaksh)', 'aria-label': 'Handle', on: { input: (e) => { d.handle = e.target.value; } } }))),
+          el('div', { className: 'ob-row' },
+            el('span', { className: 'px field' }, el('input', { value: d.role, placeholder: 'Role (e.g. AI Builder / Student)', 'aria-label': 'Role', on: { input: (e) => { d.role = e.target.value; } } })),
+            el('div', { className: 'ob-swatches', role: 'group', 'aria-label': 'Profile badge color' }, PROFILE_COLORS.map((c) => el('button', {
+              type: 'button', className: `ob-swatch${d.color === c ? ' on' : ''}`, style: `background:${c}`, 'aria-label': `Color ${c}`,
+              on: { click: () => { d.color = c; render(); } },
+            })))),
+          el('span', { className: 'px field' }, el('input', { value: d.bio, placeholder: 'Goals & preferences (what should Catalaize always keep in mind?)', 'aria-label': 'Bio and goals', on: { input: (e) => { d.bio = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') saveProf(); } } })),
+          el('div', { className: 'quick-row' },
+            btn('Save profile', saveProf, { kind: 'primary', k: 'prof-save' }),
+            btn('Re-run Onboarding Wizard', () => act('reopen_onboarding'), { kind: 'ghost mini', k: 'prof-ob' }),
+            btn('Open Windows Settings', () => send({ type: 'panel_open_win_settings', page: 'apps' }), { kind: 'ghost mini', k: 'prof-win' })))),
+      group('Master Feature Controls', 'Quickly turn Catalaize capabilities on or off from one place.', null,
+        el('div', { className: 'profile-switches' },
+          toggle('Autonomous Roaming Orb', 'Orb moves on its own vs cursor-follow.', state.roamMode !== 'cursor', () => act(`roam:${state.roamMode === 'cursor' ? 'autonomous' : 'cursor'}`), 'pf-roam'),
+          toggle('Spoken Voice Replies', 'Switch between Live Voice and Text Only.', state.replies === 'voice', () => act(`replies:${state.replies === 'voice' ? 'text' : 'voice'}`), 'pf-voice'),
+          toggle('Microphone Active', 'Unmute or mute your mic input.', !pr.micMuted, () => act('privacy:mic'), 'pf-mic'),
+          toggle('Screen Sharing Visible', 'Allow or block AI screen awareness.', !pr.screenHidden, () => act('privacy:screen'), 'pf-scr'),
+          toggle('1 FPS Skydive Vision', 'Fast RAM-only continuous screen context.', !!state.vision?.on, () => act('livevision'), 'pf-vis'),
+          toggle('Allow PC Control', 'Operate apps, files, keyboard & mouse.', !!state.actions, () => act('actions'), 'pf-act'),
+          toggle('Sound Effects', 'UI, wake-up & combo chimes.', !!state.sound, () => act('sound'), 'pf-sfx'),
+          toggle('Self-Evolving Brain', 'Daily local learning & math verification.', !!ev.enabled, () => act('evolution:toggle'), 'pf-evo'))),
+      group('What Catalaize Knows About You', `Shared Brain Gen ${ev.generation} · Style: ${ev.pacing}, ${ev.tone}, ${ev.decisionStyle} · ${facts.length} remembered fact${facts.length === 1 ? '' : 's'}.`, null,
+        facts.length ? el('ul', { className: 'list', 'aria-label': 'Remembered facts about you' }, facts.slice(0, 8).map((f) => el('li', { className: 'item mem' },
+          el('span', { className: 'text', textContent: f.text, title: f.text }),
+          el('span', { className: 'row-btns icons' }, iconArmed('x', 'Forget', `pf-f:${f.id}`, `forget:${f.id}`, `Forget ${f.text}`)))))
+          : el('p', { className: 'empty', textContent: 'Nothing remembered yet — tell Catalaize about yourself or edit your profile bio above!' }),
+        el('div', { className: 'links' }, link('Manage all memory & evolution →', () => show('memory'), { k: 'pf-mem-all' }))),
+    ];
+  }
+
+  // ---------------------------------------------------------------- Catalaize 2.0.0 Interactive 8-Step Onboarding
+  const OB_TITLES = [
+    'Welcome to Catalaize 2.0',
+    'Create Your Profile',
+    'Choose Your AI Avatar',
+    'Connect Your AI Brain',
+    'Voice & Offline Speech',
+    'Permissions & PC Safety',
+    'Orb Roaming & Controls',
+    'Ready to Launch!',
+  ];
+  function renderOnboarding() {
+    const shell = $('onboard-shell'), split = $('app-split');
+    const active = !!state && state.onboarded === false;
+    if (shell) shell.hidden = !active;
+    if (split) split.hidden = active;
+    if (!active || !shell) return;
+
+    const step = Math.max(0, Math.min(OB_TITLES.length - 1, ui.obStep | 0));
+    const d = ensureProfDraft();
+    const go = (n) => { ui.obStep = Math.max(0, Math.min(OB_TITLES.length - 1, n)); renderOnboarding(); };
+    const finish = () => {
+      send({ type: 'panel_onboard_complete', profile: { ...d } });
+      ui.profDraft = null;
+      if (state) state.onboarded = true;
+      renderOnboarding();
+      render(null, true);
+    };
+
+    let content = [];
+    if (step === 0) {
+      content = [
+        el('h2', { className: 'ob-h2', textContent: 'Meet Catalaize 2.0 — Your Living Desktop AI' }),
+        el('p', { className: 'ob-lead', textContent: 'Catalaize is an autonomous, always-on-top desktop AI companion that roams freely across your screen, speaks locally with zero API fees, draws live 2D & 3D visuals, and operates your PC while keeping you in charge of every critical decision.' }),
+        el('div', { className: 'ob-grid' },
+          el('div', { className: 'ob-card' }, el('strong', { textContent: 'Autonomous Living Orb' }), el('span', { textContent: 'Moves naturally on its own curiosity, reacts to your typing with pixel key bursts & spam-click combos (x2, x3, x4…), and rests over your bottom-left taskbar.' })),
+          el('div', { className: 'ob-card' }, el('strong', { textContent: '6 Colored Avatars · 1 Unified Brain' }), el('span', { textContent: 'Switch between JARVIS, Ultren, GlayOS, Sarah, Adrian & Rita X — each with its own signature color, voice & customizable persona.' })),
+          el('div', { className: 'ob-card' }, el('strong', { textContent: 'Free Offline Speech + Windows SAPI' }), el('span', { textContent: 'Bundled Kokoro v1.0 TTS + Whisper Small STT (<100ms, zero Ollama, zero 670 MB downloads) plus instant Windows Speech (SAPI).' })),
+          el('div', { className: 'ob-card' }, el('strong', { textContent: '1 FPS Vision + Human-in-the-Loop' }), el('span', { textContent: 'Sees what you see fast in RAM, skips password managers, and ALWAYS asks your approval before financial, delete, or security actions.' }))),
+      ];
+    } else if (step === 1) {
+      content = [
+        el('h2', { className: 'ob-h2', textContent: 'Create Your Local Catalaize Profile' }),
+        el('p', { className: 'ob-lead', textContent: 'Everything stays 100% local on your PC. Your name and goals appear in your top-right Profile button and help Catalaize adapt to you from day one.' }),
+        el('div', { className: 'ob-form' },
+          el('div', { className: 'ob-row' },
+            el('span', { className: 'px field' }, el('input', { id: 'ob-name', value: d.name, placeholder: 'Your name (e.g. Pingaksh)', 'aria-label': 'Your name', on: { input: (e) => { d.name = e.target.value; } } })),
+            el('span', { className: 'px field' }, el('input', { id: 'ob-handle', value: d.handle, placeholder: 'Nickname / handle (optional)', 'aria-label': 'Nickname', on: { input: (e) => { d.handle = e.target.value; } } }))),
+          el('p', { className: 'sub', textContent: 'What best describes you?' }),
+          el('div', { className: 'quick-row' }, ROLE_PRESETS.map((r) => btn(r, () => { d.role = r; renderOnboarding(); }, { kind: d.role === r ? 'primary mini' : 'ghost mini' }))),
+          el('span', { className: 'px field' }, el('input', { value: d.bio, placeholder: 'Goals or working style (e.g. "Building AI software, prefer concise direct replies")', 'aria-label': 'Goals', on: { input: (e) => { d.bio = e.target.value; } } })),
+          el('p', { className: 'sub', textContent: 'Profile badge color' }),
+          el('div', { className: 'ob-swatches' }, PROFILE_COLORS.map((c) => el('button', { type: 'button', className: `ob-swatch${d.color === c ? ' on' : ''}`, style: `background:${c}`, on: { click: () => { d.color = c; renderOnboarding(); } } })))),
+      ];
+    } else if (step === 2) {
+      content = [
+        el('h2', { className: 'ob-h2', textContent: 'Pick Your AI Companion & LED Style' }),
+        el('p', { className: 'ob-lead', textContent: 'Every avatar has its own signature color, voice, wake word (never "Catalaize"), and customizable personality — while sharing one unified brain.' }),
+        lookTiles(),
+        el('p', { className: 'sub', textContent: 'LED Animation Style' }),
+        picks('LED Style', [['squares', 'Pixel Squares'], ['dots', 'Pixel Dots']], state.pixelStyle ?? 'squares', (x) => act(`pixelstyle:${x}`), 'ob-px'),
+      ];
+    } else if (step === 3) {
+      const provs = [['gemini', 'Google Gemini'], ['openai', 'OpenAI / ChatGPT'], ['anthropic', 'Anthropic Claude'], ['openrouter', 'OpenRouter']];
+      const saveKey = () => {
+        const k = (ui.obKeyVal || '').trim();
+        if (!k) return;
+        send({ type: 'panel_key', provider: ui.obKeyProv, key: k });
+        ui.obKeyVal = '';
+        note(`Saved API key for ${ui.obKeyProv}.`);
+        renderOnboarding();
+      };
+      content = [
+        el('h2', { className: 'ob-h2', textContent: 'Connect Your AI Brain (API Keys)' }),
+        el('p', { className: 'ob-lead', textContent: `Current model: ${state.model ? state.model.name : 'Not connected yet'}. Paste any provider API key below (saved encrypted in Windows DPAPI), or skip and add Custom APIs anytime in AI Models.` }),
+        picks('Provider', provs, ui.obKeyProv, (x) => { ui.obKeyProv = x; renderOnboarding(); }, 'ob-prov'),
+        el('div', { className: 'ask-inline', style: 'max-width:560px' },
+          el('span', { className: 'px field' }, el('input', { type: 'password', value: ui.obKeyVal, placeholder: `Paste your ${ui.obKeyProv} API key…`, on: { input: (e) => { ui.obKeyVal = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') saveKey(); } } })),
+          btn('Save Key', saveKey, { kind: 'primary', k: 'ob-key-save' })),
+      ];
+    } else if (step === 4) {
+      content = [
+        el('h2', { className: 'ob-h2', textContent: 'Free Offline Voice & Speech Setup' }),
+        el('p', { className: 'ob-lead', textContent: 'Zero 670 MB downloads and zero Ollama needed. Choose our bundled Kokoro v1.0 + Whisper Small stack, switch to instant Windows Speech (SAPI), or add your own Custom Voice API later.' }),
+        picks('Replies', [['voice', 'Voice and Text'], ['text', 'Text Only']], state.replies, (x) => act(`replies:${x}`), 'ob-rep'),
+        el('p', { className: 'sub', textContent: 'Voice Output Engine' }),
+        picks('Voice Engine', [['kokoro', 'Offline Kokoro (Free)'], ['sapi', 'Windows Speech (SAPI)'], ['custom', 'Custom Voice API']], state.tts === 'sapi' || state.tts === 'custom' ? state.tts : 'kokoro', (x) => act(`tts:${x}`), 'ob-tts'),
+        el('p', { className: 'sub', textContent: 'Speech Recognition (STT)' }),
+        picks('STT', [['whisper', 'Offline Whisper Small (Bundled)'], ['webspeech', 'Windows Web Speech / SAPI']], state.sttEngine ?? 'whisper', (x) => act(`stt:${x}`), 'ob-stt'),
+      ];
+    } else if (step === 5) {
+      content = [
+        el('h2', { className: 'ob-h2', textContent: 'PC Permissions & Human-in-the-Loop Safety' }),
+        el('p', { className: 'ob-lead', textContent: 'Decide what Catalaize can see and operate on your PC. Critical financial, account deletion, publishing & security actions ALWAYS require your explicit confirmation.' }),
+        el('div', { className: 'ob-form' },
+          toggle('Allow PC Control (Keyboard, Mouse, Apps & Files)', 'Let Catalaize execute tasks across your desktop on voice command.', !!state.actions, () => act('actions'), 'ob-act'),
+          toggle('1 FPS Screen Vision (Skydive Mode)', 'RAM-only 1 FPS screen context; auto-skips password managers & banking windows.', !!state.vision?.on, () => act('livevision'), 'ob-vis'),
+          toggle('Open Catalaize at Windows Login', 'Start automatically in the background when your PC boots.', !!state.login?.on, () => act('login'), 'ob-login'),
+          el('div', { className: 'quick-row' },
+            btn('Open Windows App Settings', () => send({ type: 'panel_open_win_settings', page: 'apps' }), { kind: 'ghost mini', k: 'ob-win-apps' }),
+            btn('Open Windows Mic Privacy', () => send({ type: 'panel_open_win_settings', page: 'mic' }), { kind: 'ghost mini', k: 'ob-win-mic' }))),
+      ];
+    } else if (step === 6) {
+      const restMins = String(Number.isFinite(Number(state.restTimeoutMin)) ? Number(state.restTimeoutMin) : 5);
+      content = [
+        el('h2', { className: 'ob-h2', textContent: 'Orb Roaming & Interactive Controls' }),
+        el('p', { className: 'ob-lead', textContent: 'Your orb stays on the topmost layer over all apps and reacts subtly to your typing and rapid clicks. Customize how it roams and rests:' }),
+        picks('Movement', [['autonomous', 'Autonomous Roaming (Recommended)'], ['cursor', 'Cursor Companion']], state.roamMode ?? 'autonomous', (x) => act(`roam:${x}`), 'ob-roam'),
+        el('p', { className: 'sub', textContent: 'Auto-Rest Timer (Glides over bottom-left taskbar)' }),
+        picks('Auto-Rest', [['5', '5 min'], ['10', '10 min'], ['15', '15 min'], ['30', '30 min'], ['0', 'Never']], restMins, (x) => act(`rest_timeout:${x}`), 'ob-rest'),
+        el('div', { className: 'ob-grid' },
+          el('div', { className: 'ob-card' }, el('strong', { textContent: 'Click & Hold' }), el('span', { textContent: 'Drag or gently toss the orb anywhere on screen.' })),
+          el('div', { className: 'ob-card' }, el('strong', { textContent: 'Double-Click / Ctrl + Alt' }), el('span', { textContent: 'Wakes from taskbar rest with a cute hop animation & listens.' })),
+          el('div', { className: 'ob-card' }, el('strong', { textContent: 'Middle-Click' }), el('span', { textContent: 'Instantly toggles Mic & Voice Mute / Unmute.' })),
+          el('div', { className: 'ob-card' }, el('strong', { textContent: 'Right-Click' }), el('span', { textContent: 'Opens Quick Menu (Switch Live/Text, Sleep, Hide Screen, Profile).' }))),
+      ];
+    } else {
+      content = [
+        el('h2', { className: 'ob-h2', textContent: `You're All Set, ${d.name || state.profile?.name || 'Friend'}!` }),
+        el('p', { className: 'ob-lead', textContent: 'Your personalized Catalaize 2.0 companion is configured and ready. You can click your Profile button at the top-right anytime to tweak preferences, features, or memory.' }),
+        el('div', { className: 'ob-grid' },
+          el('div', { className: 'ob-card' }, el('strong', { textContent: 'Your Profile' }), el('span', { textContent: `${d.name || 'User'}${d.role ? ` · ${d.role}` : ''}` })),
+          el('div', { className: 'ob-card' }, el('strong', { textContent: 'Active Companion' }), el('span', { textContent: `${state.name} (${state.pixelStyle === 'dots' ? 'Pixel Dots' : 'Pixel Squares'})` })),
+          el('div', { className: 'ob-card' }, el('strong', { textContent: 'Voice Engine' }), el('span', { textContent: `${TTS_NAMES[state.tts] ?? 'Offline Kokoro'} · ${state.sttEngine === 'webspeech' ? 'Web Speech' : 'Whisper Small'}` })),
+          el('div', { className: 'ob-card' }, el('strong', { textContent: 'Orb Behavior' }), el('span', { textContent: `${state.roamMode === 'cursor' ? 'Cursor Companion' : 'Autonomous Roaming'} · Rest ${state.restTimeoutMin || 5} min` }))),
+      ];
+    }
+
+    shell.replaceChildren(
+      el('div', { className: 'ob-bar' },
+        el('span', { className: 'sub', textContent: `Step ${step + 1} of ${OB_TITLES.length} · ${OB_TITLES[step]}` }),
+        el('div', { className: 'ob-steps' }, OB_TITLES.map((_, i) => el('span', { className: `ob-pip${i < step ? ' done' : i === step ? ' now' : ''}` }))),
+        link('Skip setup', finish, { k: 'ob-skip' })),
+      el('div', { className: 'ob-body' }, ...content),
+      el('div', { className: 'ob-foot' },
+        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v2.0.0 · 100% Local & Private' }),
+        step < OB_TITLES.length - 1
+          ? btn('Continue →', () => go(step + 1), { kind: 'primary', k: 'ob-next' })
+          : btn('Launch Catalaize 2.0 →', finish, { kind: 'primary', k: 'ob-finish' })));
   }
   // ---------------------------------------------------------------- Second brain
   // A folder of their notes the chat works from (secondbrain.mjs): an existing one, its locations found by name and
@@ -1417,39 +1631,46 @@
     ];
   }
 
-  // ---------------------------------------------------------------- render (Enterprise 6-Section Layout)
-  const PANES = { home, appearance: appearancePage, speaking: speakingPage, model: modelPage, memory, general: generalPage };
+  // ---------------------------------------------------------------- render (Enterprise 6-Section Layout + User Profile + Onboarding)
+  const PANES = { home, appearance: appearancePage, speaking: speakingPage, model: modelPage, memory, general: generalPage, profile: profilePage };
   // focusKey: what to focus after (a data-k, or an element id); otherwise whatever had focus keeps it.
   function render(focusKey, animate = false) {
     if (!state) return;
-    const active = document.activeElement;
-    // Never rebuild under someone typing a key: catch up when they leave the field.
-    if (!focusKey && !animate && active?.tagName === 'INPUT' && active.closest('.pane')) { deferred = true; return; }
-    deferred = false;
-    const keep = focusKey ?? active?.dataset?.k ?? (active?.id?.startsWith('key-') ? active.id : null);
-    hideTip();
-    const scroll = $('pane-' + tab).closest('.body').scrollTop;
-    head();
-    const pane = $(`pane-${tab}`);
-    const same = render.tab === tab; render.tab = tab;
-    const before = new Set([...pane.querySelectorAll('[data-anim]')].filter(shown).map((n) => n.dataset.anim));
-    // A page with a list fits it to the room left and pages it; any other page scrolls.
-    const draw = () => { pane.replaceChildren(...PANES[tab]().flat().filter(Boolean));
-    pane.classList.toggle('paged', !!pane.querySelector('.pagebox')); keepGone(); };
-    draw();
-    // Lists show as many rows as fit: drawn once to measure, again if a different number fits.
-    if (fit()) draw();
-    pane.closest('.body').scrollTop = scroll;
-    if (same && !animate) for (const n of pane.querySelectorAll('[data-anim]')) if (shown(n) && !before.has(n.dataset.anim)) grow(n, true);
-    // Rows fill in one after another (a page's worth; the rest come with the last), only when it opens or
-    // the tab changes, never on the updates that arrive while it's open.
-    pane.classList.toggle('enter', animate);
-    if (animate) {
-      let i = 0;
-      for (const n of pane.children) { n.style.setProperty('--i', Math.min(i++, 10)); for (const li of n.querySelectorAll('.list > li')) li.style.setProperty('--i', Math.min(i++, 10)); }
-      clearTimeout(render.t); render.t = setTimeout(() => pane.classList.remove('enter'), 600);
+    try {
+      const active = document.activeElement;
+      // Never rebuild under someone typing a key: catch up when they leave the field.
+      if (!focusKey && !animate && active?.tagName === 'INPUT' && (active.closest('.pane') || active.closest('#onboard-shell'))) { deferred = true; return; }
+      deferred = false;
+      const keep = focusKey ?? active?.dataset?.k ?? (active?.id?.startsWith('key-') ? active.id : null);
+      hideTip();
+      head();
+      renderOnboarding();
+      if (state.onboarded === false) return;
+      const scroll = $('pane-' + tab).closest('.body').scrollTop;
+      const pane = $(`pane-${tab}`);
+      const same = render.tab === tab; render.tab = tab;
+      const before = new Set([...pane.querySelectorAll('[data-anim]')].filter(shown).map((n) => n.dataset.anim));
+      const draw = () => { pane.replaceChildren(...PANES[tab]().flat().filter(Boolean));
+      pane.classList.toggle('paged', !!pane.querySelector('.pagebox')); keepGone(); };
+      draw();
+      if (fit()) draw();
+      pane.closest('.body').scrollTop = scroll;
+      if (same && !animate) for (const n of pane.querySelectorAll('[data-anim]')) if (shown(n) && !before.has(n.dataset.anim)) grow(n, true);
+      pane.classList.toggle('enter', animate);
+      if (animate) {
+        let i = 0;
+        for (const n of pane.children) { n.style.setProperty('--i', Math.min(i++, 10)); for (const li of n.querySelectorAll('.list > li')) li.style.setProperty('--i', Math.min(i++, 10)); }
+        clearTimeout(render.t); render.t = setTimeout(() => pane.classList.remove('enter'), 600);
+      }
+      if (keep) (document.querySelector(`.pane [data-k="${CSS.escape(keep)}"]`) ?? document.getElementById(keep))?.focus();
+    } catch (err) {
+      console.error('[panel] render error:', err);
+      const p = $(`pane-${tab}`);
+      if (p) p.replaceChildren(el('div', { className: 'loading-pane' },
+        el('h2', { textContent: 'Recovered from a display error' }),
+        el('p', { className: 'empty', textContent: String(err?.message ?? err) }),
+        btn('Reload view', () => render(null, true), { kind: 'primary mini' })));
     }
-    if (keep) (document.querySelector(`.pane [data-k="${CSS.escape(keep)}"]`) ?? document.getElementById(keep))?.focus();
   }
   document.addEventListener('focusout', (e) => { if (deferred && e.target.tagName === 'INPUT') setTimeout(() => deferred && render(), 0); });
   // The window changes size with the screen it opens on: as many rows as fit there.
@@ -1468,6 +1689,7 @@
   }
 
   // ---------------------------------------------------------------- sidebar and keys
+  const SIDE_TABS = ['home', 'appearance', 'speaking', 'model', 'memory', 'general'];
   const TABS = Object.keys(PANES);
   const navi = (t) => $(`nav-${t}`);
   function show(name, focus = false) {
@@ -1482,24 +1704,27 @@
     tab = name;
     disarm(); ui.key = null; ui.rec = null;
     for (const t of TABS) {
-      if (t === name) navi(t).setAttribute('aria-current', 'page'); else navi(t).removeAttribute('aria-current');
+      const navEl = navi(t);
+      if (navEl) {
+        if (t === name) navEl.setAttribute('aria-current', 'page'); else navEl.removeAttribute('aria-current');
+      }
       $(`pane-${t}`).hidden = t !== name;
     }
     $('pane-' + name).closest('.body').scrollTop = 0;
     render(null, changed);
     const t = navi(name);
-    if (changed) { t.classList.remove('ping'); void t.offsetWidth; t.classList.add('ping'); }
-    if (focus) t.focus();
+    if (t && changed) { t.classList.remove('ping'); void t.offsetWidth; t.classList.add('ping'); }
+    if (t && focus) t.focus();
   }
   document.querySelector('.side').addEventListener('animationend', (e) => e.target.classList.remove('ping'));
-  for (const t of TABS) navi(t).addEventListener('click', () => show(t));
+  for (const t of SIDE_TABS) navi(t)?.addEventListener('click', () => show(t));
   // Up and down walk the sidebar (Home and End jump to its ends); Tab goes on into the page.
   document.querySelector('.side').addEventListener('keydown', (e) => {
-    const i = TABS.indexOf(e.target.dataset?.page);
+    const i = SIDE_TABS.indexOf(e.target.dataset?.page);
     if (i < 0) return;
-    const n = TABS.length;
+    const n = SIDE_TABS.length;
     const j = e.key === 'ArrowDown' ? (i + 1) % n : e.key === 'ArrowUp' ? (i + n - 1) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
-    if (j >= 0) { e.preventDefault(); show(TABS[j], true); }
+    if (j >= 0) { e.preventDefault(); show(SIDE_TABS[j], true); }
   });
   // Changing a shortcut on the Shortcuts page: the next key with Control, Option (Alt) or Command (Win) is the new one.
   const KEY_CODE = /^(Key[A-Z]|Digit\d|F\d{1,2}|Space|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Comma|Period|Slash)$/;
@@ -1615,7 +1840,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '0.9.0', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '2.0.0', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [
@@ -1655,7 +1880,9 @@
         { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
         { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
       name: 'JARVIS', look: 'jarvis', looks: [['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
-      pixelStyle: 'squares', restSpot: 'bottom-left', restTimeoutMin: 5, orbParked: false, sttEngine: 'whisper',
+      pixelStyle: 'squares', restSpot: 'bottom-left', restTimeoutMin: 5, orbParked: false, sttEngine: 'whisper', roamMode: 'autonomous', orbActions: { rightClick: 'menu', middleClick: 'mute' },
+      onboarded: !q.has('onboard'),
+      profile: { name: 'Pingaksh', handle: '@pingaksh', role: 'AI Builder', bio: 'Building Catalaize 2.0', color: '#ffd644' },
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
       // ?tts=gemini: Gemini as the voice, its key saved.
@@ -1795,6 +2022,12 @@
       if (id.startsWith('size:')) { s.size = id.slice(5); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id.startsWith('pixelstyle:')) { s.pixelStyle = id.slice(11) === 'dots' ? 'dots' : 'squares'; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id === 'orb_toggle') { s.orbParked = !s.orbParked; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'roam:autonomous' || id === 'roam:cursor') { s.roamMode = id.slice(5); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('orb_rclick:')) { s.orbActions = { ...(s.orbActions || {}), rightClick: id.slice(11) }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('orb_mclick:')) { s.orbActions = { ...(s.orbActions || {}), middleClick: id.slice(11) }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'reopen_onboarding') { s.onboarded = false; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (args.msg?.type === 'panel_profile' && args.msg.profile) { s.profile = { ...s.profile, ...args.msg.profile }; setTimeout(() => { window.__panel({ kind: 'state', state: s }); window.__panel({ kind: 'note', text: `Saved profile for ${s.profile.name}.` }); }, 60); }
+      if (args.msg?.type === 'panel_onboard_complete') { s.onboarded = true; if (args.msg.profile) s.profile = { ...s.profile, ...args.msg.profile }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('rest_timeout:')) { s.restTimeoutMin = Number(id.slice(13)) || 0; setTimeout(() => { window.__panel({ kind: 'state', state: s }); window.__panel({ kind: 'note', text: s.restTimeoutMin ? `Auto-rest timer set to ${s.restTimeoutMin} min.` : 'Auto-rest disabled.' }); }, 60); }
       if (id === 'stt:whisper' || id === 'stt:webspeech') { s.sttEngine = id.slice(4); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (args.msg?.type === 'panel_ask') { s.recent = [{ kind: 'ask', text: args.msg.text, at: Date.now() }, ...s.recent]; setTimeout(() => { window.__panel({ kind: 'state', state: s }); window.__panel({ kind: 'note', text: `Sent to ${s.name}.` }); }, 80); }

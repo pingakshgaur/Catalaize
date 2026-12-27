@@ -218,6 +218,15 @@ fn mods_down() -> u8 {
 fn other_input_down() -> bool {
     (0x01..=0xFE).filter(|vk| !matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5)).any(vk_down)
 }
+/// Privacy-safe anonymous typing pulse detector (NEVER reads or logs which key was pressed — returns a single bool).
+#[cfg(target_os = "windows")]
+fn typing_key_down() -> bool {
+    vk_down(0x20) || vk_down(0x0D) || vk_down(0x08) || (0x30..=0x39).any(vk_down) || (0x41..=0x5A).any(vk_down)
+}
+#[cfg(not(target_os = "windows"))]
+fn typing_key_down() -> bool {
+    false
+}
 #[cfg(target_os = "linux")]
 fn mods_down() -> u8 {
     linux::keys_state(false).0
@@ -634,18 +643,6 @@ fn panel_minimize(app: AppHandle) {
     }
 }
 
-/// Toggles Maximize / Restore on the Dashboard window.
-#[tauri::command]
-fn panel_toggle_maximize(app: AppHandle) {
-    if let Some(w) = app.get_webview_window(PANEL_LABEL) {
-        if w.is_maximized().unwrap_or(false) {
-            let _ = w.unmaximize();
-        } else {
-            let _ = w.maximize();
-        }
-    }
-}
-
 /// Clean full shutdown: tears down sidecar, helpers, and every overlay/dashboard window before exiting.
 fn clean_exit(app: &AppHandle) {
     sidecar::QUITTING.store(true, Ordering::SeqCst);
@@ -774,10 +771,34 @@ fn tray_image() -> tauri::image::Image<'static> {
     tauri::image::Image::new_owned(rgba, n as u32, n as u32)
 }
 
-// ---------- enterprise dashboard window ----------
+// ---------- enterprise dashboard window (aspect-ratio locked across 1080p / 2K / 4K / laptops) ----------
 
-const PANEL_W: f64 = 960.0;
-const PANEL_H: f64 = 650.0;
+const PANEL_ASPECT: f64 = 960.0 / 650.0;
+const PANEL_MIN_W: f64 = 780.0;
+const PANEL_MIN_H: f64 = 528.0;
+static PANEL_RESIZING: AtomicBool = AtomicBool::new(false);
+
+/// Computes an ideal DPI-aware initial window size that preserves PANEL_ASPECT cleanly on any display resolution.
+fn initial_panel_size(app: &AppHandle) -> (f64, f64) {
+    let (work_w, work_h) = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| {
+            let s = m.scale_factor().max(1.0);
+            let wa = m.work_area();
+            (wa.size.width as f64 / s, wa.size.height as f64 / s)
+        })
+        .unwrap_or((1440.0, 900.0));
+    let mut w = (work_w * 0.64).clamp(840.0, 1360.0);
+    let mut h = (w / PANEL_ASPECT).round();
+    let max_h = (work_h * 0.86).max(PANEL_MIN_H);
+    if h > max_h {
+        h = max_h;
+        w = (h * PANEL_ASPECT).round();
+    }
+    (w.max(PANEL_MIN_W), h.max(PANEL_MIN_H))
+}
 
 /// Hides the Dashboard window cleanly to the system tray (keeps the floating AI orb alive).
 pub(crate) fn hide_panel(app: &AppHandle, why: &'static str) {
@@ -791,9 +812,8 @@ pub(crate) fn hide_panel(app: &AppHandle, why: &'static str) {
 }
 
 /// Opens (or focuses / unminimizes) the Catalaize Enterprise Dashboard window.
-/// Unlike a transient tray popup, this is a proper taskbar-docked desktop window that stays open when
-/// clicking outside it, can be minimized to the taskbar, resized, maximized, or closed to the tray —
-/// and stays BELOW the HWND_TOPMOST floating AI orb overlay at all times.
+/// Resizable with a locked aspect ratio (no Maximize button) so layouts scale cleanly across 1080p, 2K, 4K,
+/// and compact displays, stays docked in the Windows Taskbar, never vanishes on blur, and stays below the orb.
 fn show_panel(app: &AppHandle, _rect: Option<tauri::Rect>, toggle: bool) {
     let existing = app.get_webview_window(PANEL_LABEL);
     if let Some(w) = &existing {
@@ -817,12 +837,13 @@ fn show_panel(app: &AppHandle, _rect: Option<tauri::Rect>, toggle: bool) {
         to_sidecar(app, &json!({ "type": "panel_open" }));
         return;
     }
+    let (init_w, init_h) = initial_panel_size(app);
     let b = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("panel/index.html".into()))
         .title("Catalaize")
-        .inner_size(PANEL_W, PANEL_H)
-        .min_inner_size(760.0, 520.0)
+        .inner_size(init_w, init_h)
+        .min_inner_size(PANEL_MIN_W, PANEL_MIN_H)
         .resizable(true)
-        .maximizable(true)
+        .maximizable(false)
         .minimizable(true)
         .decorations(false)
         .center()
@@ -836,15 +857,42 @@ fn show_panel(app: &AppHandle, _rect: Option<tauri::Rect>, toggle: bool) {
     let w = match b.build() {
         Ok(w) => {
             let app2 = app.clone();
+            let w_ref = w.clone();
+            let last_size = std::sync::Arc::new(Mutex::new((init_w as u32, init_h as u32)));
             w.on_window_event(move |e| match e {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
-                    // Close button hides to the system tray so the floating AI companion stays alive.
                     api.prevent_close();
                     hide_panel(&app2, "close");
                 }
                 tauri::WindowEvent::Focused(true) => {
-                    // Keep the floating AI orb strictly above the Dashboard when the Dashboard takes focus.
                     ensure_overlays_topmost(&app2);
+                }
+                tauri::WindowEvent::Resized(sz) => {
+                    if sz.width == 0 || sz.height == 0 || PANEL_RESIZING.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let (pw, ph) = { *last_size.lock().unwrap() };
+                    let dw = (sz.width as i64 - pw as i64).unsigned_abs();
+                    let dh = (sz.height as i64 - ph as i64).unsigned_abs();
+                    let expected_h = ((sz.width as f64) / PANEL_ASPECT).round() as u32;
+                    if (sz.height as i64 - expected_h as i64).unsigned_abs() <= 2 {
+                        *last_size.lock().unwrap() = (sz.width, sz.height);
+                        return;
+                    }
+                    let (tw, th) = if dh > dw {
+                        let nw = ((sz.height as f64) * PANEL_ASPECT).round() as u32;
+                        (nw, sz.height)
+                    } else {
+                        (sz.width, expected_h)
+                    };
+                    let scale = w_ref.scale_factor().unwrap_or(1.0).max(1.0);
+                    let min_pw = (PANEL_MIN_W * scale).round() as u32;
+                    let min_ph = (PANEL_MIN_H * scale).round() as u32;
+                    let (fw, fh) = (tw.max(min_pw), th.max(min_ph));
+                    PANEL_RESIZING.store(true, Ordering::SeqCst);
+                    *last_size.lock().unwrap() = (fw, fh);
+                    let _ = w_ref.set_size(tauri::PhysicalSize::new(fw, fh));
+                    PANEL_RESIZING.store(false, Ordering::SeqCst);
                 }
                 _ => {}
             });
@@ -1483,6 +1531,8 @@ fn pump_cursor(app: AppHandle) {
     let mut sent: std::collections::HashMap<String, (f64, f64)> = std::collections::HashMap::new();
     let mut last_raw = (f64::NAN, f64::NAN);
     let mut was_down = false;
+    let mut was_typing = false;
+    let mut last_key_pulse: u64 = 0;
     let mut talk_held = false;
     let mut talk_spoiled = false;
     let mut tap = tap::Tap::new();
@@ -1533,32 +1583,47 @@ fn pump_cursor(app: AppHandle) {
         if chord != 0 && tap.step(chord, mods, other_input_down, start.elapsed().as_millis() as u64) && !ONBOARDING.load(Ordering::Relaxed) {
             to_sidecar(&app, &json!({ "type": "write_tap" }));
         }
-        // A drawing waits for a click: report each press (where, when) to the overlays, which check it hit the mark.
-        if INK_WAIT.load(Ordering::Relaxed) {
-            let down = left_button_down();
-            if down && !was_down {
-                if let Ok(raw) = app.cursor_position() {
-                    let cur = cursor_from_raw(raw.x, raw.y, primary_scale);
-                    let t = start.elapsed().as_secs_f64() * 1000.0;
-                    for (label, w) in app.webview_windows() {
-                        if !is_overlay(&label) {
-                            continue;
-                        }
-                        let (Ok(pos), Ok(scale)) = (w.inner_position(), w.scale_factor()) else { continue };
-                        #[cfg(target_os = "macos")]
-                        let (x, y) = {
-                            let o = pos.to_logical::<f64>(scale);
-                            (cur.0 - o.x, cur.1 - o.y)
-                        };
-                        #[cfg(not(target_os = "macos"))]
-                        let (x, y) = ((cur.0 - pos.x as f64) / scale, (cur.1 - pos.y as f64) / scale);
+        // Global left-click pulse (powers drawing waits AND subtle orb click-combo x2/x3/x4... reactions).
+        let down = left_button_down();
+        if down && !was_down {
+            if let Ok(raw) = app.cursor_position() {
+                let cur = cursor_from_raw(raw.x, raw.y, primary_scale);
+                let t = start.elapsed().as_secs_f64() * 1000.0;
+                let ink_waiting = INK_WAIT.load(Ordering::Relaxed);
+                for (label, w) in app.webview_windows() {
+                    if !is_overlay(&label) {
+                        continue;
+                    }
+                    let (Ok(pos), Ok(scale)) = (w.inner_position(), w.scale_factor()) else { continue };
+                    #[cfg(target_os = "macos")]
+                    let (x, y) = {
+                        let o = pos.to_logical::<f64>(scale);
+                        (cur.0 - o.x, cur.1 - o.y)
+                    };
+                    #[cfg(not(target_os = "macos"))]
+                    let (x, y) = ((cur.0 - pos.x as f64) / scale, (cur.1 - pos.y as f64) / scale);
+                    if ink_waiting {
                         let _ = w.eval(format!("window.__jarvisClick&&__jarvisClick({x:.1},{y:.1},{t:.1})"));
+                    } else {
+                        let _ = w.eval(format!("window.__jarvisInputPulse&&__jarvisInputPulse('click',{x:.1},{y:.1})"));
                     }
                 }
             }
-            was_down = down;
-        } else {
-            was_down = false;
+        }
+        was_down = down;
+        // Global privacy-safe anonymous typing pulse (throttled ~110ms; NEVER inspects which key was pressed).
+        if n % 3 == 0 {
+            let tk = typing_key_down();
+            let now_ms = start.elapsed().as_millis() as u64;
+            if tk && !was_typing && now_ms.saturating_sub(last_key_pulse) >= 110 {
+                last_key_pulse = now_ms;
+                for (label, w) in app.webview_windows() {
+                    if is_overlay(&label) {
+                        let _ = w.eval("window.__jarvisInputPulse&&__jarvisInputPulse('key',0,0)");
+                    }
+                }
+            }
+            was_typing = tk;
         }
         // The voice helper draws the following sidekick itself: the page only needs the cursor for its own bookkeeping.
         // Except while typing: the field beside the cursor follows every sample.
@@ -2029,7 +2094,7 @@ fn main() {
         .manage(HighlightChord(Mutex::new(vec!["control".into(), "command".into()])))
         .manage(VoiceModel(Mutex::new(None)))
         .manage(PermGuide(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, panel_minimize, panel_toggle_maximize, panel_quit, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window])
+        .invoke_handler(tauri::generate_handler![buddy, ink_wait, set_hot, set_hit_rects, sidecar_send, set_typing, perm_status, perm_request, perm_guide, screen_check, open_settings, onboarding_finish, guide_close, panel_hide, panel_minimize, panel_quit, pick_folder, esc_watch, relaunch, focus_guide, guide_aside, drag_window])
         .on_menu_event(|app, e| match e.id.as_ref() {
             "quit" => clean_exit(app),
             "restart" => spawn_sidecar(app),
