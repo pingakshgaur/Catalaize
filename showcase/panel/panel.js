@@ -579,7 +579,12 @@
     { k: `addkey:${p.id}`, aria: `${p.keySaved ? 'Change the' : 'Add a'} ${p.label} API key` });
 
   // Settings, one page per concern.
-  const SIZE_TIPS = { default: 'My full size.', small: 'Half my size, so I take less of your screen.', cursor: 'I become a little arrow pointer, like your cursor.' };
+  const SIZE_TIPS = {
+    small: 'Compact mini orb — subtle and out of the way.',
+    default: 'Balanced everyday orb with full animations and expressions.',
+    large: 'Big, bold flagship orb with high-detail visuals.',
+    cursor: 'Sleek pixel-arrow / HUD reticle cursor-shaped orb.',
+  };
   // The runnable models, one optgroup per signed-in provider, values 'provider:modelId'; `current` is the selected one ('' for none).
   const modelOptgroups = (current) => state.providers.filter((p) => p.on).map((p) => el('optgroup', { label: p.label },
     p.models.map((m) => el('option', { value: `${p.id}:${m.id}`, textContent: m.name, selected: `${p.id}:${m.id}` === current }))));
@@ -844,14 +849,16 @@
     }
     return [head, tabPanel('look-panel', t, t === 'look'
       ? [
-          group(null, 'Each look has its own colour, name and voice.', null, lookTiles()),
-          group('Animation style', 'Switch between pixelated squares and pixelated dots.', null,
+          group('Avatar Design & Color', 'Choose your companion design — each has its own color, wake word & voice while sharing one brain.', null, lookTiles()),
+          group('Hovering Orb Size', 'Pick how big the floating orb appears on your desktop (or morph it into a cursor-shaped companion).', null,
+            picks('Orb Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)),
+          group('LED Animation Design', 'Switch between techy pixelated squares and circular pixelated dots.', null,
             picks('Animation style', [['squares', 'Pixel Squares'], ['dots', 'Pixel Dots']], pstyle, (x) => act(`pixelstyle:${x}`), 'pixelstyle',
               { squares: 'Crisp techy pixelated-square LED cells.', dots: 'Subtle circular pixelated-dot LED matrix.' })),
         ]
       : [
-          group(null, 'How big I am on your screen.', null, picks('Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)),
-          group('Resting spot', 'Where I calmly perch when you say "go away" or "keep quiet" (say "come back" to dock to your cursor again).', null,
+          group('Hovering Orb Size', 'Small, Default, Large, or Cursor-shaped — live preview updates immediately.', null, picks('Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)),
+          group('Resting spot', 'Where I calmly perch when you say "go away" or "keep quiet" (say "come back" to wake again).', null,
             picks('Resting spot', [['bottom-left', 'Bottom-left (over taskbar)'], ['top-center', 'Upper-center edge']], state.restSpot === 'top-center' ? 'top-center' : 'bottom-left', (x) => act(`restspot:${x}`), 'restspot',
               { 'bottom-left': 'Perches quietly in the bottom-left corner right above your taskbar.', 'top-center': 'Perches quietly at the upper-center edge of your screen.' })),
         ])];
@@ -1392,9 +1399,11 @@
       ];
     } else if (step === 2) {
       content = [
-        el('h2', { className: 'ob-h2', textContent: 'Pick Your AI Companion & LED Style' }),
-        el('p', { className: 'ob-lead', textContent: 'Every avatar has its own signature color, voice, wake word (never "Catalaize"), and customizable personality — while sharing one unified brain.' }),
+        el('h2', { className: 'ob-h2', textContent: 'Pick Your AI Design, Orb Size & LED Style' }),
+        el('p', { className: 'ob-lead', textContent: 'Every avatar has its own signature color, voice, and wake word (never "Catalaize") — pick your favorite design, hovering orb size, and LED matrix style:' }),
         lookTiles(),
+        el('p', { className: 'sub', textContent: 'Hovering Orb Size' }),
+        picks('Orb Size', state.sizes ?? [['small', 'Small'], ['default', 'Default'], ['large', 'Large'], ['cursor', 'Cursor-shaped']], state.size ?? 'default', (x) => act(`size:${x}`), 'ob-size', SIZE_TIPS),
         el('p', { className: 'sub', textContent: 'LED Animation Style' }),
         picks('LED Style', [['squares', 'Pixel Squares'], ['dots', 'Pixel Dots']], state.pixelStyle ?? 'squares', (x) => act(`pixelstyle:${x}`), 'ob-px'),
       ];
@@ -1883,7 +1892,7 @@
       pixelStyle: 'squares', restSpot: 'bottom-left', restTimeoutMin: 5, orbParked: false, sttEngine: 'whisper', roamMode: 'autonomous', orbActions: { rightClick: 'menu', middleClick: 'mute' },
       onboarded: !q.has('onboard'),
       profile: { name: 'Pingaksh', handle: '@pingaksh', role: 'AI Builder', bio: 'Building Catalaize 2.0', color: '#ffd644' },
-      size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
+      size: 'default', sizes: [['small', 'Small'], ['default', 'Default'], ['large', 'Large'], ['cursor', 'Cursor-shaped']],
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
       // ?tts=gemini: Gemini as the voice, its key saved.
       tts: new URLSearchParams(location.search).get('tts') === 'gemini' ? 'gemini' : 'kokoro', geminiKey: new URLSearchParams(location.search).get('tts') === 'gemini', geminiVoice: 'Kore',

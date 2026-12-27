@@ -92,8 +92,10 @@
       // Sidekick acts: little performances with pop-out hands, a pixel speech icon and particles.
       const ACTS = ['wave', 'hype', 'remind', 'upset', 'motivate'];
       const forced = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('act') : null;
-      // Size: 'default', 'small' (half the body) or 'cursor' (a pixel arrow pointer). Text keeps its size either way.
-      let form = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('form')) || 'default', lastEnv = null;
+      // Size: 'small' (compact orb), 'default' (balanced orb), 'large' (flagship large orb), or 'cursor' (pixel arrow / HUD reticle).
+      const VALID_FORMS = ['small', 'default', 'large', 'cursor'];
+      const normForm = (f) => (VALID_FORMS.includes(f) ? f : 'default');
+      let form = normForm(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('form') : null), lastEnv = null;
       let userForm = form;
       // Look: 'jarvis' (jarvis/jarvis.js: a globe of points with a lit heart, and a HUD reticle at cursor size, the
       // default) or a character from jarvis/people.js ('sarah', 'adrian', 'rita', 'ultren', 'glayos'). Moves, sizes and
@@ -515,7 +517,7 @@
         return { sx: sc, sy: sc, rot: style === 'swirl' ? -mo.turn * 0.35 * (1 - mEase(u)) : 0, lift: 0 };
       };
       const morph = (to) => new Promise((res) => {
-        const f = ['small', 'cursor'].includes(to) ? to : 'default';
+        const f = normForm(to);
         if (mo) { const r = mo.res; if (!mo.swapped) swapForm(mo.to); mo = null; r(); }
         if (f === form) { res(); return; }
         const toCursor = f === 'cursor', style = MORPHS.filter((x) => x !== lastMorph)[Math.floor(Math.random() * (MORPHS.length - 1))];
@@ -647,23 +649,25 @@
         wheel: (dy) => plug?.wheel?.(dy),
         get form() { return form; },
         // The user's size. While a drawing holds it as its cursor, it changes back to this one when it's let go.
-        setForm(f) { userForm = ['small', 'cursor'].includes(f) ? f : 'default'; if (!plug?.ghost?.()) swapForm(userForm); },
+        setForm(f) { userForm = normForm(f); if (!plug?.ghost?.()) swapForm(userForm); },
         ghost: () => !!plug?.ghost?.(),
         morph,
         get look() { return look; },
-        setLook(l) { look = pickLook(l); syncPalette(look); jst.spin = 0; jst.tail = null; },
+        setLook(l) { const prev = look; look = pickLook(l); syncPalette(look); jst.spin = 0; jst.tail = null; if (lastEnv && form === 'large' && (prev === 'jarvis') !== (look === 'jarvis')) self.resize(lastEnv); },
         get pixelStyle() { return pixelStyle; },
         setPixelStyle(s) { pixelStyle = s === 'dots' ? 'dots' : 'squares'; },
         resize(env) {
           lastEnv = env;
           const S = Jarvis.unit(env);
-          const base = (S / 110) * (o.pixel ?? 1);
+          const largePeople = form === 'large' && look !== 'jarvis';
+          const base = (S / 110) * (o.pixel ?? 1) * (largePeople ? 1.38 : 1);
           P = K > 1 ? K * Math.max(1, Math.round(base / K)) : Math.max(o.pixel < 1 ? 2 : 3, Math.round(base));
           gw = Math.max(1, Math.ceil(env.w / P)); gh = Math.max(1, Math.ceil(env.h / P));
           IW = gw * K; IH = gh * K;
           off.width = IW; off.height = IH; img = octx.createImageData(IW, IH); u32 = new Uint32Array(img.data.buffer); pd = null;
           if (bloom) { bloom.width = Math.max(1, Math.ceil(gw / 4)); bloom.height = Math.max(1, Math.ceil(gh / 4)); }
-          R = form === 'cursor' ? 26 : clamp(S * 0.15, 28, 140) * (form === 'small' ? 0.5 : 1); m.radius = R * (o.ears || o.antenna ? 1.35 : 1.25);
+          const mult = form === 'small' ? 0.55 : form === 'large' ? 1.48 : 1;
+          R = form === 'cursor' ? 26 : clamp(S * 0.15, 28, 140) * mult; m.radius = R * (o.ears || o.antenna ? 1.35 : 1.25);
         },
         boop() { sq.kick(11); S('boop'); if (ant) ant.forEach((p, i) => { p.vx += rand(-1, 1) * 260 * i; }); if (!forced) startAct('hype', true); },
         grab() { S('grab'); },

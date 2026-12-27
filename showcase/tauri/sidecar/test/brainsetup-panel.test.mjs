@@ -58,6 +58,16 @@ function mountPanel(search = '') {
   const profText = $('#pane-profile').textContent;
   assert.ok(profText.includes('Profile ·') && profText.includes('Master Feature Controls') && profText.includes('Re-run Onboarding Wizard'), 'Profile center renders account, feature controls & onboarding trigger');
 
+  // 2b. Avatars & Style renders all 4 Orb Sizes (Small, Default, Large, Cursor-shaped) + Design & LED Style.
+  $('#nav-appearance').dispatchEvent(new page.Event('click'));
+  await tick(30);
+  const appText = $('#pane-appearance').textContent;
+  assert.ok(appText.includes('Small') && appText.includes('Default') && appText.includes('Large') && appText.includes('Cursor-shaped'), 'All 4 hovering orb sizes rendered on Avatars & Style');
+  assert.ok(appText.includes('Pixel Squares') && appText.includes('Pixel Dots'), 'LED design style options rendered');
+  $('[data-k="size:large"]')?.dispatchEvent(new page.Event('click'));
+  await tick(140);
+  assert.equal($('[data-k="size:large"]')?.getAttribute('aria-checked'), 'true', 'Large orb size selects cleanly');
+
   // 3. Voice & Speech renders Offline Kokoro + Windows SAPI with zero 670 MB download error.
   $('#nav-speaking').dispatchEvent(new page.Event('click'));
   await tick(30);

@@ -203,8 +203,8 @@ const SESSION = LINUX ? linuxSession() : '';
 const WAYLAND = SESSION === 'wayland';
 const POINTER_OK = seesPointer(process.platform, SESSION);
 const HOTKEYS_OK = hasHotkeys(process.platform, SESSION);
-// Cursor size follows the pointer, which a Wayland session can't see over other apps.
-const SIZES = [['default', 'Default'], ['small', 'Small'], ...(POINTER_OK ? [['cursor', 'Cursor']] : [])];
+// Hovering orb sizes: Small, Default, Large, and Cursor-shaped (pointer form disabled only on Wayland).
+const SIZES = [['small', 'Small'], ['default', 'Default'], ['large', 'Large'], ...(POINTER_OK ? [['cursor', 'Cursor-shaped']] : [])];
 const sizeNow = () => (SIZES.some(([s]) => s === config.size) ? config.size : 'default');
 // What the sidekick looks like: JARVIS (a globe of light with a HUD reticle at cursor size, the default) or one of
 // the characters, each with its own Fish Audio voice. The voice comes from the look; a saved fishVoice is no longer
@@ -3422,6 +3422,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       orbParked = false; ui({ kind: 'dock', where: 'cursor', wave: true }); panel();
     } else if (m.action === 'toggle_screen') {
       config.screenHidden = !config.screenHidden; saveConfig(); menu();
+    } else if (m.action === 'cycle_size') {
+      const idx = Math.max(0, SIZES.findIndex(([id]) => id === sizeNow()));
+      const [nextId, nextLabel] = SIZES[(idx + 1) % SIZES.length];
+      config.size = nextId; saveConfig(); ui({ kind: 'size', size: nextId });
+      ui({ kind: 'orb_feedback', text: `SIZE: ${nextLabel.toUpperCase()}` });
+      menu();
     } else if (m.action === 'open_dashboard') {
       send({ type: 'panel_show' });
     } else if (m.action === 'open_profile') {

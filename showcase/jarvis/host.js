@@ -799,6 +799,7 @@
     const parked = !!a?.parked;
     const items = [
       [parked ? 'Wake Orb' : 'Put to Sleep (Taskbar)', parked ? 'wake' : 'sleep'],
+      ['Cycle Orb Size (S / M / L / Cursor)', 'cycle_size'],
       ['Switch Live Voice / Text', 'toggle_mode'],
       ['Mute / Unmute Mic & Voice', 'toggle_mute'],
       ['Hide / Show Screen', 'toggle_screen'],
