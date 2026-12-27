@@ -97,7 +97,7 @@ function mountPanel(search = '') {
   assert.equal($('#onboard-shell').hidden, false, 'onboarding wizard shell becomes visible');
   assert.equal($('#app-split').hidden, true, 'main dashboard split hides during onboarding');
   const expectedTitles = [
-    'Welcome to Catalaize 2.0',
+    'Welcome to Catalaize 3.1',
     'Create Your Profile',
     'Choose Your AI Avatar',
     'Connect Your AI Brain',

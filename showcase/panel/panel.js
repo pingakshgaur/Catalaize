@@ -1345,7 +1345,7 @@
 
   // ---------------------------------------------------------------- Catalaize 2.0.0 Interactive 8-Step Onboarding
   const OB_TITLES = [
-    'Welcome to Catalaize 2.0',
+    'Welcome to Catalaize 3.1',
     'Create Your Profile',
     'Choose Your AI Avatar',
     'Connect Your AI Brain',
@@ -1375,7 +1375,7 @@
     let content = [];
     if (step === 0) {
       content = [
-        el('h2', { className: 'ob-h2', textContent: 'Meet Catalaize 2.0 — Your Living Desktop AI' }),
+        el('h2', { className: 'ob-h2', textContent: 'Meet Catalaize 3.1 — Your Living Desktop AI' }),
         el('p', { className: 'ob-lead', textContent: 'Catalaize is an autonomous, always-on-top desktop AI companion that roams freely across your screen, speaks locally with zero API fees, draws live 2D & 3D visuals, and operates your PC while keeping you in charge of every critical decision.' }),
         el('div', { className: 'ob-grid' },
           el('div', { className: 'ob-card' }, el('strong', { textContent: 'Autonomous Living Orb' }), el('span', { textContent: 'Moves naturally on its own curiosity, reacts to your typing with pixel key bursts & spam-click combos (x2, x3, x4…), and rests over your bottom-left taskbar.' })),
@@ -1464,7 +1464,7 @@
     } else {
       content = [
         el('h2', { className: 'ob-h2', textContent: `You're All Set, ${d.name || state.profile?.name || 'Friend'}!` }),
-        el('p', { className: 'ob-lead', textContent: 'Your personalized Catalaize 2.0 companion is configured and ready. You can click your Profile button at the top-right anytime to tweak preferences, features, or memory.' }),
+        el('p', { className: 'ob-lead', textContent: 'Your personalized Catalaize 3.1 companion is configured and ready. You can click your Profile button at the top-right anytime to tweak preferences, features, or memory.' }),
         el('div', { className: 'ob-grid' },
           el('div', { className: 'ob-card' }, el('strong', { textContent: 'Your Profile' }), el('span', { textContent: `${d.name || 'User'}${d.role ? ` · ${d.role}` : ''}` })),
           el('div', { className: 'ob-card' }, el('strong', { textContent: 'Active Companion' }), el('span', { textContent: `${state.name} (${state.pixelStyle === 'dots' ? 'Pixel Dots' : 'Pixel Squares'})` })),
@@ -1480,10 +1480,10 @@
         link('Skip setup', finish, { k: 'ob-skip' })),
       el('div', { className: 'ob-body' }, ...content),
       el('div', { className: 'ob-foot' },
-        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v2.0.0 · 100% Local & Private' }),
+        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.0 · 100% Local & Private' }),
         step < OB_TITLES.length - 1
           ? btn('Continue →', () => go(step + 1), { kind: 'primary', k: 'ob-next' })
-          : btn('Launch Catalaize 2.0 →', finish, { kind: 'primary', k: 'ob-finish' })));
+          : btn('Launch Catalaize 3.1 →', finish, { kind: 'primary', k: 'ob-finish' })));
   }
   // ---------------------------------------------------------------- Second brain
   // A folder of their notes the chat works from (secondbrain.mjs): an existing one, its locations found by name and
@@ -1849,7 +1849,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '2.0.0', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.1.0', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [
