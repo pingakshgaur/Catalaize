@@ -591,6 +591,8 @@
     // Linux hosts shape the window's click area from these instead of following the cursor (host.js): ptr's answer
     // for a point without moving the pointer, and the patch of screen the canvas covers now (null: nothing drawn).
     R.hitTest = (x, y) => list.some((o) => o.c.hit?.(x, y)) || !!hitAt(x, y) || !!R.panelHit?.(x, y) || !!R.askBarHit?.(x, y) || !!R.homeHit?.(x, y) || !!R.inkHit?.(x, y) || !!R.notchHit?.(x, y, false);
+    // Hover check without mutating pointer/velocity (for host.js stationary poll).
+    R.isHot = (x, y) => !!down || list.some((o) => o.c.mover.dragging || o.c.hit?.(x, y)) || !!hitAt(x, y) || !!R.panelHit?.(x, y) || !!R.askBarHit?.(x, y) || !!R.homeHit?.(x, y) || !!R.inkHit?.(x, y) || !!R.notchHit?.(x, y);
     R.hitBox = () => (cw && ch ? [vx, vy, cw, ch] : null);
     // On the window, not the canvas: the canvas is only as big as what's drawn, and hit areas can reach past it.
     // Clicks on other page elements (the research card) are theirs.
@@ -607,7 +609,7 @@
       const o = hitAt(e.clientX, e.clientY);
       if (!o) return;
       const m = o.c.mover;
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
       down = { o, x: e.clientX, y: e.clientY, t: performance.now() };
       m.dragging = true; m.flung = false; m.grabX = e.clientX - m.x; m.grabY = e.clientY - m.y;
       o.c.grab?.(e.clientX, e.clientY);
@@ -622,8 +624,10 @@
       } else if (m.speed > 220) m.flung = true;
       else { m.mode = 'rest'; m.rest = 1; }
     };
-    canvas.addEventListener('pointerup', release);
-    canvas.addEventListener('pointercancel', () => { if (down) down.o.c.mover.dragging = false; down = null; });
+    const cancelDrag = () => { if (down) down.o.c.mover.dragging = false; down = null; };
+    addEventListener('pointerup', release);
+    addEventListener('pointercancel', cancelDrag);
+    addEventListener('blur', cancelDrag);
 
     let last = performance.now(), skip = false, blank = false, nap = 0, lastSig = '';
     R.wake = () => { if (nap) { clearTimeout(nap); nap = 0; requestAnimationFrame(frame); } };
@@ -759,7 +763,7 @@
         const hit = !c.hidden && Math.hypot(p.x - m.x, p.y - m.y) < m.radius * 1.15;
         T.down = { x: p.x, y: p.y, t: performance.now(), hit };
         if (hit) {
-          canvas.setPointerCapture(e.pointerId);
+          try { canvas.setPointerCapture(e.pointerId); } catch {}
           m.dragging = true; m.flung = false; m.grabX = p.x - m.x; m.grabY = p.y - m.y;
           c.grab?.(p.x, p.y);
         }

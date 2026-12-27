@@ -29,7 +29,7 @@ const goalOf = (name, args) => {
 
 // Select all, or a delete key: a plan that clears what's there.
 const wipes = (args) => (Array.isArray(args?.steps) ? args.steps : []).some((x) => x?.do === 'key'
-  && /^((cmd|command|meta)\+a|delete|backspace|forward_?delete)$/i.test(String(x.key ?? '').replace(/\s/g, '')));
+  && /^((cmd|command|meta|ctrl|control)\+a|delete|backspace|forward_?delete)$/i.test(String(x.key ?? '').replace(/\s/g, '')));
 const sorted = (v) => (Array.isArray(v) ? v.map(sorted)
   : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
 /** What makes two calls "the same action": the tool and its arguments, except that scrolls are the same scroll on the
@@ -130,8 +130,8 @@ export function guardTools(tools, { log = () => {}, request = () => 0, goals = f
         const blind = !err && saysNothing(t.name, raw);
         const sig = err ? `error:${digest(err?.message ?? err)}` : digest(signalOf(raw));
         const prev = blind ? null : lastSig.get(t.name);
-        const same = !blind && last?.key === key && last.sig === sig ? last.same + 1 : 1;
-        last = { key, sig, same, req };
+        const same = !blind && last?.req === req && last?.key === key && last.sig === sig ? last.same + 1 : 1;
+        if (request() === req) last = { key, sig, same, req };
         if (!err && !blind) lastSig.set(t.name, sig);
         const msg = String(err?.message ?? err);
         log('tool_outcome', { id, name: t.name, ok: !err, changed: err || prev == null ? null : sig !== prev, same, ms: Date.now() - t0, ...(err ? { reason: reasonOf(msg), ...(SCREEN_TOOLS.has(t.name) ? { error: errorText(msg) } : {}) } : {}) });

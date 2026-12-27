@@ -18,6 +18,47 @@
     lines: fixed(4, [[0, 0, 0, 0], [8, 8, 8, 8], [4, 4, 4, 4], [12, 12, 12, 12]].map((r, i) => r.map((v) => v + i))),
   };
 
+  // Individual LED palettes and theme accents per look: JARVIS is warm gold/yellow, Ultren stays electric blue,
+  // and each character has its own vibrant signature colour over the light-black charcoal UI.
+  const LOOK_PALETTES = {
+    jarvis: [[24, 18, 4], [128, 86, 8], [228, 168, 22], [255, 214, 68], [255, 248, 204]],
+    ultren: [[6, 16, 28], [20, 88, 168], [56, 168, 255], [120, 216, 255], [226, 246, 255]],
+    glayos: [[24, 12, 6], [136, 56, 16], [234, 114, 34], [255, 164, 78], [255, 236, 214]],
+    sarah: [[24, 8, 18], [134, 34, 88], [228, 84, 156], [255, 148, 204], [255, 232, 244]],
+    adrian: [[6, 22, 14], [20, 112, 68], [52, 202, 124], [116, 248, 178], [224, 255, 238]],
+    rita: [[18, 10, 28], [94, 44, 164], [164, 96, 248], [206, 156, 255], [244, 232, 255]],
+  };
+  const LOOK_THEME = {
+    jarvis: { accent: '#ffd644', hi: '#ffe785', hot: '#fff8cc', mid: '#e4a816', deep: '#6b4a0c', lo: '#e0b31e', ink: '#1f1700', rgb: '255, 214, 68', glowA: '#ffe066', glowB: '#d98a00', led: ['#181204', '#805608', '#e4a816', '#ffd644', '#fff8cc'] },
+    ultren: { accent: '#58b8ff', hi: '#9cd6ff', hot: '#e2f6ff', mid: '#38a8ff', deep: '#1458a8', lo: '#3896e0', ink: '#031b30', rgb: '88, 184, 255', glowA: '#6fd6ff', glowB: '#2a6bff', led: ['#06101c', '#1458a8', '#38a8ff', '#78d8ff', '#e2f6ff'] },
+    glayos: { accent: '#ffa44e', hi: '#ffc68c', hot: '#ffecd6', mid: '#ea7222', deep: '#883810', lo: '#e08128', ink: '#261000', rgb: '255, 164, 78', glowA: '#ffad5c', glowB: '#d95314', led: ['#180c06', '#883810', '#ea7222', '#ffa44e', '#ffecd6'] },
+    sarah: { accent: '#ff85c0', hi: '#ffb8da', hot: '#ffe8f4', mid: '#e4549c', deep: '#862258', lo: '#e05b9c', ink: '#290517', rgb: '255, 133, 192', glowA: '#ff94cc', glowB: '#c42b7c', led: ['#180812', '#862258', '#e4549c', '#ff94cc', '#ffe8f4'] },
+    adrian: { accent: '#66f0a8', hi: '#a3f8cb', hot: '#e0ffee', mid: '#34ca7c', deep: '#147044', lo: '#3cd486', ink: '#042413', rgb: '102, 240, 168', glowA: '#74f8b2', glowB: '#189c58', led: ['#06160e', '#147044', '#34ca7c', '#74f8b2', '#e0ffee'] },
+    rita: { accent: '#c58fff', hi: '#dfc2ff', hot: '#f4e8ff', mid: '#a460f8', deep: '#5e2ca4', lo: '#a062f0', ink: '#1a0630', rgb: '197, 143, 255', glowA: '#ce9cff', glowB: '#7732d9', led: ['#120a1c', '#5e2ca4', '#a460f8', '#ce9cff', '#f4e8ff'] },
+  };
+  Jarvis.LOOK_PALETTES = LOOK_PALETTES;
+  Jarvis.LOOK_THEME = LOOK_THEME;
+  Jarvis.theme = LOOK_THEME.jarvis;
+  const themeListeners = [];
+  Jarvis.onThemeChange = (fn) => {
+    if (typeof fn !== 'function') return;
+    themeListeners.push(fn);
+    try { fn(Jarvis.theme); } catch {}
+  };
+  Jarvis.applyLookTheme = (look, el = typeof document !== 'undefined' ? document.documentElement : null) => {
+    const th = LOOK_THEME[look] ?? LOOK_THEME.jarvis;
+    Jarvis.theme = th;
+    if (el?.style) {
+      el.style.setProperty('--accent', th.accent);
+      el.style.setProperty('--accent-hi', th.hi);
+      el.style.setProperty('--accent-lo', th.lo);
+      el.style.setProperty('--accent-ink', th.ink);
+      el.style.setProperty('--accent-rgb', th.rgb);
+    }
+    Jarvis.glass?.syncTheme?.(th);
+    for (const fn of themeListeners) { try { fn(th); } catch {} }
+  };
+
   Jarvis.ditherKit = (o) => ({
     id: o.id,
     label: o.label,
@@ -25,15 +66,22 @@
     create(env) {
       const { clamp, rand } = Jarvis;
       const S = (n) => Jarvis.sfx?.play(n);
-      const PAL = o.pal, L = PAL.length - 1;
+      const basePal = o.pal;
+      let PAL = basePal, L = PAL.length - 1;
       const { n: PN, t: PT } = PATTERNS[o.pattern ?? 'bayer4'], PM = PN - 1;
       // The dither pattern is pinned to the screen, or to the body while it follows the cursor (tox, toy: its cell),
       // so the shading doesn't crawl across it as it moves.
       let tox = 0, toy = 0;
       const th = (gx, gy) => PT[((gy - toy) & PM) * PN + ((gx - tox) & PM)];
       const K = o.matrix ? 4 : 1;
-      const GAP = PAL[0].map((c) => (c * 0.7) | 0);
+      let GAP = PAL[0].map((c) => (c * 0.7) | 0);
       const SCAN = o.scan ?? 1;
+      let pixelStyle = o.pixelStyle === 'dots' || o.round ? 'dots' : 'squares';
+      const syncPalette = (l) => {
+        PAL = o.perLookColor === false ? basePal : (LOOK_PALETTES[l] ?? basePal);
+        L = PAL.length - 1;
+        GAP = PAL[0].map((c) => (c * 0.7) | 0);
+      };
       const m = new Jarvis.Mover(env, { speed: o.speed ?? 95, accel: 2.4 });
       const face = new Jarvis.Face();
       const sq = new Jarvis.Spring(170, 8);
@@ -54,6 +102,7 @@
       const drawn = (l) => (l === 'jarvis' ? Jarvis.jarvis : Jarvis.people?.[l]);
       const pickLook = (l) => (drawn(l) ? l : drawn('jarvis') ? 'jarvis' : 'classic');
       let look = pickLook(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('look') : null);
+      syncPalette(look);
       const jst = { spin: 0, dt: 0.016 };
       // Each hand springs to its pose in the body's own space (o: its offset from the body), so it moves with the body
       // however fast that goes, and only eases between poses. x, y: where that puts it now.
@@ -84,7 +133,8 @@
       let dx0 = 0, dy0 = 0, dx1 = -1, dy1 = -1, pd = null, rect = null, ready = false;
       const spring = (p, tx, ty, k, c, dt) => { p.vx += ((tx - p.x) * k - p.vx * c) * dt; p.vy += ((ty - p.y) * k - p.vy * c) * dt; p.x += p.vx * dt; p.y += p.vy * dt; };
 
-      // Writes one logical pixel; in matrix mode it becomes a 3x3 dot with a one-subpixel gap.
+      // Writes one logical pixel; in matrix mode it becomes a 3x3 square (squares) or a rounded circular LED dot (dots)
+      // with a one-subpixel gap.
       const setPx = (gx, gy, c, a = 255, solid = false) => {
         if (gx < 0 || gy < 0 || gx >= gw || gy >= gh) return;
         if (mask) { const r = mask(gx, gy); if (!r) return; if (r === 2) c = PAL[L]; }
@@ -92,10 +142,13 @@
         const f = SCAN !== 1 && gy & 1 ? SCAN : 1;
         const r = c[0] * f, g = c[1] * f, b = c[2] * f;
         if (K === 1) { const i = (gy * IW + gx) * 4; d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = a; return; }
+        const dots = pixelStyle === 'dots';
         for (let j = 0; j < K; j++) for (let k = 0; k < K; k++) {
           const i = ((gy * K + j) * IW + gx * K + k) * 4;
-          const on = j < 3 && k < 3 && !((j !== 1) && (k !== 1) && o.round);
-          if (on) { d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = a; }
+          const inCell = j < 3 && k < 3;
+          const corner = j !== 1 && k !== 1;
+          if (inCell && (!dots || !corner)) { d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = a; }
+          else if (inCell && dots && corner && clear && !solid) { d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = (a * 0.34) | 0; }
           else if (!clear || solid) { d[i] = GAP[0]; d[i + 1] = GAP[1]; d[i + 2] = GAP[2]; d[i + 3] = solid ? a : 255; }
         }
       };
@@ -535,8 +588,11 @@
 
       // Plugins (the agent layer) get the kit's drawing helpers and can drive the pose.
       const kit = {
-        o, m, face, sq, hands, PAL, L, th, put, disc, line, setPx, spawn, S, startAct,
+        o, m, face, sq, hands, th, put, disc, line, setPx, spawn, S, startAct,
+        get PAL() { return PAL; }, get L() { return L; },
         get P() { return P; }, get R() { return R; }, get gw() { return gw; }, get gh() { return gh; }, get t() { return t; },
+        get pixelStyle() { return pixelStyle; },
+        setPixelStyle: (s) => { pixelStyle = s === 'dots' ? 'dots' : 'squares'; },
         get busy() { return !!act; },
         appear, vanish,
         stopAct: () => { if (act) { act = null; nextAct = rand(3, 6); } },
@@ -592,16 +648,18 @@
         ghost: () => !!plug?.ghost?.(),
         morph,
         get look() { return look; },
-        setLook(l) { look = pickLook(l); jst.spin = 0; jst.tail = null; },
+        setLook(l) { look = pickLook(l); syncPalette(look); jst.spin = 0; jst.tail = null; },
+        get pixelStyle() { return pixelStyle; },
+        setPixelStyle(s) { pixelStyle = s === 'dots' ? 'dots' : 'squares'; },
         resize(env) {
           lastEnv = env;
           const S = Jarvis.unit(env);
           const base = (S / 110) * (o.pixel ?? 1);
           P = K > 1 ? K * Math.max(1, Math.round(base / K)) : Math.max(o.pixel < 1 ? 2 : 3, Math.round(base));
-          gw = Math.ceil(env.w / P); gh = Math.ceil(env.h / P);
+          gw = Math.max(1, Math.ceil(env.w / P)); gh = Math.max(1, Math.ceil(env.h / P));
           IW = gw * K; IH = gh * K;
           off.width = IW; off.height = IH; img = octx.createImageData(IW, IH); u32 = new Uint32Array(img.data.buffer); pd = null;
-          if (bloom) { bloom.width = Math.ceil(gw / 4); bloom.height = Math.ceil(gh / 4); }
+          if (bloom) { bloom.width = Math.max(1, Math.ceil(gw / 4)); bloom.height = Math.max(1, Math.ceil(gh / 4)); }
           R = form === 'cursor' ? 26 : clamp(S * 0.15, 28, 140) * (form === 'small' ? 0.5 : 1); m.radius = R * (o.ears || o.antenna ? 1.35 : 1.25);
         },
         boop() { sq.kick(11); S('boop'); if (ant) ant.forEach((p, i) => { p.vx += rand(-1, 1) * 260 * i; }); if (!forced) startAct('hype', true); },

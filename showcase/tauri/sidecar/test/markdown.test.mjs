@@ -33,6 +33,14 @@ assert.equal(b[7].head.length, 2);
 assert.equal(b[7].rows[0][1][0].s, '2');
 assert.deepEqual(plain(md.blocks('```\nstill streaming')).map((x) => x.t), ['code'], 'an unclosed fence is code to the end');
 assert.equal(plain(md.blocks('First.\nSecond line.'))[0].c[0].s, 'First. Second line.', 'soft line breaks join');
+{ // Regression: a wrapped list item keeps bold/code/links from its first line instead of flattening them to plain text.
+  const wrapped = plain(md.blocks('- **First** `code` line\n  and *more* text'));
+  assert.equal(wrapped[0].t, 'ul');
+  assert.equal(wrapped[0].items[0].c[0].t, 'b');
+  assert.equal(wrapped[0].items[0].c[2].t, 'code');
+  assert.equal(wrapped[0].items[0].c[4].t, 'i');
+  assert.equal('_raw' in wrapped[0].items[0], false, 'internal _raw is cleaned up');
+}
 
 // flat (speech bubbles)
 const f = md.flat('# Title\n- **bold** and `code`\n[link](https://a.b) ok');

@@ -2,8 +2,8 @@
 
 Effective date: 10 November 2026
 
-Jarvis is an open-source desktop app, a modified version of Roamies by Ken Kai. This page says, in plain words, what
-data Jarvis handles and where it goes.
+Catalaize is an open-source desktop app. This page says, in plain words, what
+data Catalaize handles and where it goes.
 
 ## The short version
 
@@ -18,8 +18,8 @@ key) receives:
 
 - your messages and the conversation so far
 - a "live state" block: the date and time, your time zone, the name or title of the app and window in front,
-  and the facts and commitments Jarvis has saved in memory
-- screenshots or window text, when Jarvis looks at your screen to answer
+  and the facts and commitments Catalaize has saved in memory
+- screenshots or window text, when Catalaize looks at your screen to answer
 
 **Fish Audio** or **Google** (Gemini), whichever you pick as the voice, receives the text of each reply to speak it, only if spoken replies are on. It uses your own key for that service (for Gemini, the Gemini key you added for the AI is used unless you save a separate one for the voice).
 

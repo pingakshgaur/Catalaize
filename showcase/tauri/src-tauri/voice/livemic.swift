@@ -73,6 +73,8 @@ final class LiveMic {
         }
     }
 
+    private var configObs: NSObjectProtocol?
+
     /// Opens the mic (the picked one, else the usual fallbacks). Returns why it couldn't, or nil once it streams.
     func start() -> String? {
         if engine != nil { return nil }
@@ -101,6 +103,12 @@ final class LiveMic {
                 eng.prepare()
                 try eng.start()
                 engine = eng
+                configObs = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: eng, queue: .main) { [weak self] _ in
+                    guard let self, self.engine === eng else { return }
+                    log("live mic: audio configuration changed; restarting")
+                    self.stop()
+                    if let err = self.start() { log("live mic: restart failed: \(err)") }
+                }
                 log("live mic: streaming 16 kHz PCM from \(Int(format.sampleRate)) Hz × \(format.channelCount)")
                 return nil
             } catch {
@@ -112,6 +120,7 @@ final class LiveMic {
     }
 
     func stop() {
+        if let obs = configObs { NotificationCenter.default.removeObserver(obs); configObs = nil }
         guard let eng = engine else { return }
         eng.inputNode.removeTap(onBus: 0)
         eng.stop()

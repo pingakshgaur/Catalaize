@@ -866,6 +866,18 @@ impl Voice {
             Ev::EngineFailed(e) => {
                 self.engine = None;
                 self.engine_error = Some(e);
+                // Nothing will read the buffer any more: stop the take and let go of the audio so it can't grow.
+                self.reading = false;
+                self.wake_reading = false;
+                self.read_len = 0;
+                self.heard_len = 0;
+                self.utter = None;
+                if matches!(self.phase, Phase::Armed | Phase::Holding | Phase::HandsFree | Phase::Finishing) {
+                    self.cancel();
+                } else if self.phase == Phase::Wake {
+                    self.stop_wake();
+                }
+                self.buf.lock().unwrap_or_else(|e| e.into_inner()).clear();
             }
         }
         false

@@ -4,8 +4,19 @@
   const R = window.Jarvis;
   if (!R || typeof document === 'undefined') return;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const ACC = '#78ffe2', HOT = '#e6fffa', MID = '#28c4b8', DEEP = '#0e5c60', EDGE = 'rgba(3,39,34,0.6)';
-  const GLASS = 'rgba(6,22,24,0.94)', TEXT = '#dcfff6', DIM = '#8ab8b0', CORAL = '#ff8a7a', NOTE = '#e9a196';
+  let ACC = '#ffd644', HOT = '#fff8cc', MID = '#e4a816', DEEP = '#6b4a0c', INK_DARK = '#1f1700';
+  const EDGE = 'rgba(20,20,24,0.75)';
+  const GLASS = 'rgba(22,22,26,0.95)', TEXT = '#f4f4f6', DIM = '#9a9aa6', CORAL = '#ff8a7a', NOTE = '#e9a196';
+  const syncTheme = (th) => {
+    if (!th) return;
+    ACC = th.accent || ACC;
+    HOT = th.hot || th.hi || HOT;
+    MID = th.mid || MID;
+    DEEP = th.deep || DEEP;
+    INK_DARK = th.ink || INK_DARK;
+  };
+  if (R.theme) syncTheme(R.theme);
+  R.onThemeChange?.(syncTheme);
   const MONO = '"Martian Mono", "Jarvis Arabic", ui-monospace, monospace';
   const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const rgba = (h, a) => `rgba(${hex(h).join(',')},${a})`;
@@ -46,29 +57,30 @@
   }
 
   const meas = document.createElement('canvas').getContext('2d');
-  const textW = (s, font) => { meas.font = font; return meas.measureText(String(s ?? '')).width; };
+  const textW = (s, font) => { const str = String(s ?? ''); meas.font = R.rtlFont ? R.rtlFont(str, font) : font; return meas.measureText(str).width; };
   // Words typing themselves in; the last couple land white. Returns the full width.
   function typed(c, str, x, y, font, color, u = 1, o = {}) {
     str = String(str ?? '');
     c.save(); c.font = R.rtlFont ? R.rtlFont(str, font) : font; c.textBaseline = o.baseline || 'middle'; c.textAlign = 'left';
     const full = c.measureText(str).width, x0 = o.anchor === 'middle' ? x - full / 2 : o.anchor === 'end' ? x - full : x;
     const n = Math.floor(str.length * clamp(u, 0, 1));
-    if (n >= str.length) { c.fillStyle = color; c.fillText(str, x0, y); }
+    if (n >= str.length || R.rtl?.(str)) { if (n > 0) { c.fillStyle = color; c.fillText(str.slice(0, n), x0, y); } }
     else if (n > 0) { const head = str.slice(0, Math.max(0, n - 2)); c.fillStyle = color; c.fillText(head, x0, y); c.fillStyle = '#ffffff'; c.fillText(str.slice(head.length, n), x0 + c.measureText(head).width, y); }
     c.restore();
     return full;
   }
   // Lines of at most w px (a word wider than a line is broken); past max rows the last one ends in an ellipsis.
   function wrapRows(str, w, font, max = Infinity) {
-    meas.font = font;
+    const raw = String(str ?? '');
+    meas.font = R.rtlFont ? R.rtlFont(raw, font) : font;
     const fits = (t) => meas.measureText(t).width <= w, rows = [];
-    for (const para of String(str ?? '').split('\n')) {
+    for (const para of raw.split('\n')) {
       let row = '';
       for (let wd of para.split(/\s+/).filter(Boolean)) {
         const tr = row ? `${row} ${wd}` : wd;
         if (fits(tr)) { row = tr; continue; }
         if (row) { rows.push(row); row = ''; }
-        while (!fits(wd)) { let k = wd.length - 1; while (k > 1 && !fits(wd.slice(0, k))) k--; rows.push(wd.slice(0, k)); wd = wd.slice(k); }
+        while (wd.length > 1 && !fits(wd)) { let k = wd.length - 1; while (k > 1 && !fits(wd.slice(0, k))) k--; rows.push(wd.slice(0, k)); wd = wd.slice(k); }
         row = wd;
       }
       rows.push(row);
@@ -102,7 +114,7 @@
 
   // A pixel button like the drawings' chips (ink.js): filled is teal with dark ink, otherwise dark glass with a teal
   // edge and light ink. focus adds a bright ring, so the keyboard's choice shows; down presses it into its shadow.
-  const CHIP_F = `700 11px ${MONO}`, INK_DARK = '#032722';
+  const CHIP_F = `700 11px ${MONO}`;
   const mix = (a, b, k) => `rgb(${hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * k)).join(',')})`;
   const chipW = (label) => Math.round(textW(label, CHIP_F) + 22);
   function chip(c, x, y, w, h, label, o = {}) {
@@ -124,5 +136,9 @@
     c.restore();
   }
 
-  R.glass = { ACC, HOT, MID, DEEP, EDGE, GLASS, TEXT, DIM, CORAL, NOTE, MONO, rgba, stepped, steppedPath, chrome, textW, typed, wrapRows, ringPts, pen, chip, chipW, CHIP_H: 23 };
+  R.glass = {
+    get ACC() { return ACC; }, get HOT() { return HOT; }, get MID() { return MID; }, get DEEP() { return DEEP; },
+    EDGE, GLASS, TEXT, DIM, CORAL, NOTE, MONO, rgba, stepped, steppedPath, chrome, textW, typed, wrapRows, ringPts, pen, chip, chipW, CHIP_H: 23,
+    syncTheme,
+  };
 })();

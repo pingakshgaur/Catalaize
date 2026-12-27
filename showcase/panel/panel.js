@@ -7,7 +7,7 @@
   'use strict';
   const $ = (id) => document.getElementById(id);
   const TAURI = window.__TAURI__?.core?.invoke;
-  const invoke = TAURI ?? preview();
+  const invoke = TAURI ?? window.__PANEL_BRIDGE__ ?? preview();
   const send = (msg) => invoke('sidecar_send', { msg }).catch(() => {});
   const hide = () => invoke('panel_hide').catch(() => {});
   // An action from the menu's list. away: it happens on the desktop, so the panel steps aside first.
@@ -16,7 +16,7 @@
   let state = null, tab = 'home', deferred = false;
   // What's open in the panel itself: a key field (provider id, 'fish' or 'gemini'), the row action waiting for its
   // Confirm, each long list's page (pg) and how many rows fit on one (per, measured), Memory's tab and its search.
-  const ui = { key: null, kind: {}, arm: null, add: { label: '', url: '', key: '', images: false }, addSent: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set() };
+  const ui = { key: null, kind: {}, arm: null, add: { label: '', url: '', key: '', images: false }, addSent: null, vadd: { label: '', url: '', key: '', model: 'tts-1', voice: 'alloy', voices: '', sttUrl: '' }, vaddOpen: false, privDraft: {}, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set() };
   let armTimer = 0;
   const disarm = () => { clearTimeout(armTimer); if (ui.arm) { ui.arm = null; return true; } return false; };
 
@@ -229,12 +229,12 @@
     const u = state.update, b = $('head-update'), v = u.available;
     const fresh = u.result?.ok && Date.now() - (u.result.at ?? 0) < FRESH;
     const [label, aria, kind, off] =
-      u.done ? ['Done', `Jarvis ${u.done} is installed. Restarting`, 'ghost', true]
-      : u.installing ? ['Updating…', `Installing Jarvis ${v}`, 'ghost', true]
-      : v ? (u.page ? [`Get ${v}`, `Open the download page for Jarvis ${v}`, 'primary', false] : [`Update to ${v}`, `Install Jarvis ${v} and restart`, 'primary', false])
+      u.done ? ['Done', `Catalaize ${u.done} is installed. Restarting`, 'ghost', true]
+      : u.installing ? ['Updating…', `Installing Catalaize ${v}`, 'ghost', true]
+      : v ? (u.page ? [`Get ${v}`, `Open the download page for Catalaize ${v}`, 'primary', false] : [`Update to ${v}`, `Install Catalaize ${v} and restart`, 'primary', false])
       : u.checking ? ['Checking…', 'Checking for updates', 'ghost', true]
       : u.result?.off ? ['Updates off', 'Updates are off in this build', 'ghost', true]
-      : fresh ? ['Up to date', `Jarvis ${state.version} is up to date`, 'ghost', true]
+      : fresh ? ['Up to date', `Catalaize ${state.version} is up to date`, 'ghost', true]
       : u.result ? ['Check again', "Couldn't check for updates. Check again", 'ghost', false]
       : ['Check for updates', 'Check for updates', 'ghost', false];
     b.hidden = false; b.textContent = label; b.disabled = off;
@@ -248,10 +248,10 @@
   // Quit asks first: the first press turns it into Confirm for 4 s, the second quits.
   const quitB = $('head-quit');
   let quitTimer = 0;
-  const unarmQuit = () => { clearTimeout(quitTimer); quitB.setAttribute('aria-pressed', 'false'); quitB.setAttribute('aria-label', 'Quit Jarvis'); };
+  const unarmQuit = () => { clearTimeout(quitTimer); quitB.setAttribute('aria-pressed', 'false'); quitB.setAttribute('aria-label', 'Quit Catalaize'); };
   quitB.addEventListener('click', () => {
     if (quitB.getAttribute('aria-pressed') === 'true') { unarmQuit(); act('quit'); return; }
-    quitB.setAttribute('aria-pressed', 'true'); quitB.setAttribute('aria-label', 'Confirm: quit Jarvis');
+    quitB.setAttribute('aria-pressed', 'true'); quitB.setAttribute('aria-label', 'Confirm: quit Catalaize');
     quitTimer = setTimeout(unarmQuit, 4000);
   });
   function mark(page, why) {
@@ -266,7 +266,7 @@
   // The same LED renderer as on the desktop and in the setup guide, drawn small: one in the header (Jarvis
   // you have, reacting to what's going on) and one per look on the Appearance page. One loop draws them all,
   // only while the panel is up and each canvas is on screen.
-  const LED = [[4, 16, 18], [14, 92, 96], [40, 196, 184], [120, 255, 226], [230, 255, 250]];
+  const LED = window.Jarvis?.LOOK_PALETTES?.jarvis ?? [[24, 18, 4], [128, 86, 8], [228, 168, 22], [255, 214, 68], [255, 248, 204]];
   const live = new Set();
   let pointer = null; // the cursor in page px, for their eyes
   addEventListener('pointermove', (e) => { pointer = [e.clientX, e.clientY]; }, { passive: true });
@@ -293,15 +293,16 @@
     };
     let K = null, clock = 0, actUntil = 0;
     const me = {
-      pose: null, look, form,
+      pose: null, look, form, pixelStyle: 'squares',
       kit: Jarvis.ditherKit({
-        id: 'panel', label: 'Panel', matrix: true, pixel: 1.3, glow: 0.55, speed: 80, pal: LED,
+        id: 'panel', label: 'Panel', matrix: true, pixel: 1.3, glow: 0.55, speed: 80, perLookColor: true, pal: Jarvis.LOOK_PALETTES?.[look] ?? LED,
         // busy: no acts of its own; pose: whatever's going on, except while it's acting something out.
         plugin: (kit) => { K = kit; return { busy: () => true, pose: () => (clock < actUntil ? null : POSES[me.pose]?.(clock) ?? null) }; },
       }).create(env),
       act(name) { if (!K || REDUCED.matches) return; K.startAct(name); actUntil = clock + (ACT_SECS[name] ?? 3); },
       setLook(l) { if (l === me.look) return; me.look = l; me.kit.setLook(l); },
       setForm(f) { if (f === me.form) return; me.form = f; me.kit.setForm(f); },
+      setPixelStyle(s) { const v = s === 'dots' ? 'dots' : 'squares'; if (v === me.pixelStyle) return; me.pixelStyle = v; me.kit.setPixelStyle?.(v); },
       appear(v = 'materialize') { me.kit.appear(REDUCED.matches ? 'crt' : v, w / 2, h * y); },
       step(dt) {
         clock += dt; env.t += dt; env.reduced = REDUCED.matches;
@@ -321,14 +322,17 @@
     live.add({ me, canvas });
     return me;
   }
-  let lastFrame = 0;
+  let lastFrame = 0, rafId = 0;
   function loop(now) {
-    requestAnimationFrame(loop);
+    rafId = 0;
+    if (document.hidden || $('frame').classList.contains('shut')) { lastFrame = 0; return; }
     const dt = Math.min(1 / 30, (now - (lastFrame || now)) / 1000); lastFrame = now;
-    if (document.hidden || $('frame').classList.contains('shut')) return;
     for (const { me, canvas } of live) if (canvas.isConnected && canvas.offsetParent) me.step(dt);
+    rafId = requestAnimationFrame(loop);
   }
-  requestAnimationFrame(loop);
+  function startLoop() { if (!rafId && !document.hidden && !$('frame').classList.contains('shut')) rafId = requestAnimationFrame(loop); }
+  document.addEventListener('visibilitychange', startLoop);
+  startLoop();
 
   // The header's Jarvis: your look, reacting to what's going on. A short line beside it when something changes.
   // The same size and detail as the look tiles (fewer dots than that and the faces turn to noise).
@@ -342,12 +346,15 @@
     quipTimer = setTimeout(() => { q.classList.remove('on'); n.classList.remove('quiet'); }, secs * 1000);
   }
   function react() {
+    window.Jarvis?.applyLookTheme?.(state.look);
     if (!avatar) return;
     avatar.pose = state.busy ? 'think' : state.status.state === 'off' ? 'concerned' : null;
     if (seen.look && state.look !== seen.look) { avatar.setLook(state.look); avatar.act('wave'); quip(QUIPS[state.look] ?? 'Hi!'); }
     else avatar.setLook(state.look);
     avatar.setForm(state.size);
-    if (state.update.available && state.update.available !== seen.update && seen.look) { avatar.act('hype'); quip(`Jarvis ${state.update.available} is here!`); }
+    avatar.setPixelStyle(state.pixelStyle ?? 'squares');
+    for (const [k, t] of tiles) if (k !== '_group') t.r?.setPixelStyle(state.pixelStyle ?? 'squares');
+    if (state.update.available && state.update.available !== seen.update && seen.look) { avatar.act('hype'); quip(`Catalaize ${state.update.available} is here!`); }
     seen.look = state.look; seen.update = state.update.available;
   }
 
@@ -424,21 +431,37 @@
       let base = Math.floor((h - over(shut)) / unit);
       if (seen?.h === h && seen.unit === unit) base = Math.min(base, seen.n);
       ui.base[k] = { h, unit, n: base };
-      const per = Math.max(3, base - Math.ceil(over(rows.filter(open)) / unit));
+      const per = Math.max(1, base - Math.ceil(over(rows.filter(open)) / unit));
       if (per !== ui.per[box.dataset.pager]) { ui.per[box.dataset.pager] = per; changed = true; }
     }
     return changed;
   }
 
   // ---------------------------------------------------------------- Memory
-  // Two tabs, What I remember and Commitments, each a page at a time; Get to know me at the end of the tab row.
+  // Three tabs: What I remember, Commitments, and Self-Evolution (how Catalaize adapts to you every day).
   function memory() {
-    const on = ui.mtab === 'commits' ? 'commits' : 'facts';
+    const on = ui.mtab === 'commits' ? 'commits' : ui.mtab === 'evolution' ? 'evolution' : 'facts';
     return [
       el('div', { className: 'mhead' },
-        tabRow('Memory', 'mem-panel', [['facts', 'What I remember'], ['commits', 'Commitments']], on, (id) => { ui.mtab = id; }),
+        tabRow('Memory', 'mem-panel', [['facts', 'What I remember'], ['commits', 'Commitments'], ['evolution', 'Evolution']], on, (id) => { ui.mtab = id; }),
         link('Get to know me', () => act('intro', true), { k: 'intro', disabled: state.intro })),
-      ...(on === 'commits' ? commitList() : factList()),
+      ...(on === 'commits' ? commitList() : on === 'evolution' ? evolutionList() : factList()),
+    ];
+  }
+  function evolutionList() {
+    const ev = state.evolution ?? { enabled: true, generation: '1.0', daysActive: 1, interactions: 0, mathVerified: 0, mathCorrected: 0, pacing: 'balanced', tone: 'neutral', decisionStyle: 'balanced', topDomains: [], lessons: [] };
+    const lessons = ev.lessons ?? [];
+    return [
+      el('div', { className: 'group', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-evolution' },
+        group(`Catalaize Brain · Gen ${ev.generation}`, `Shared across all AI avatars · Day ${ev.daysActive} · ${ev.interactions} interactions · ${ev.mathVerified} math checks (${ev.mathCorrected} self-corrected).`, null,
+          toggle('Continuous self-improvement', 'Learns your speaking, writing, thinking, and decision-making style locally every day.', !!ev.enabled, () => act('evolution:toggle'), 'evo-toggle'),
+          el('div', { className: 'setting' }, el('span', {}, 'Learned user style', el('small', { className: 'wrap', textContent: `Pacing: ${ev.pacing} · Tone: ${ev.tone} · Decisions: ${ev.decisionStyle}${ev.topDomains?.length ? ` · Focus: ${ev.topDomains.join(', ')}` : ''}` })))),
+        group('Active self-correction lessons', 'Applied automatically across every avatar so Catalaize improves every day.', lessons.length || null,
+          lessons.length ? el('ul', { className: 'list', 'aria-label': 'Self-correction lessons' }, lessons.map((l) => el('li', { className: 'item mem' },
+            el('span', { className: 'text', dir: 'auto', textContent: `[${l.category}] ${l.text}`, title: l.text }),
+            el('span', { className: 'row-btns icons' }, iconArmed('x', 'Forget', `evo-f:${l.id}`, `evolution:forget:${l.id}`, `Forget lesson: ${l.text}`)))))
+            : el('p', { className: 'empty', textContent: 'No corrections yet — as you talk and correct me, I learn and evolve here.' }))),
+      foot(el('div', { className: 'links' }, armed('Reset self-evolution', 'Confirm reset', 'evo-reset', 'evolution:reset', 'Reset self-evolution profile')), null),
     ];
   }
   // ---------------------------------------------------------------- Abilities
@@ -592,23 +615,50 @@
         el('span', { className: 'acct-name' }, p.label, p.on ? el('span', { className: 'led on', role: 'img', 'aria-label': p.method === 'local' ? 'Connected' : 'Signed in', 'data-tip': p.method === 'local' ? 'Connected' : 'Signed in' }) : null),
         p.on ? el('span', { className: 'row-btns' },
           p.key ? changeKey(p) : null,
-          ui.key === p.id ? null : armed(p.signedIn && !p.keySaved ? 'Sign out' : 'Remove', 'Confirm', `signout:${p.id}`, `signout:${p.id}`, `Remove ${p.label} from Jarvis`))
+          ui.key === p.id ? null : armed(p.signedIn && !p.keySaved ? 'Sign out' : 'Remove', 'Confirm', `signout:${p.id}`, `signout:${p.id}`, `Remove ${p.label} from Catalaize`))
           : state.loggingIn === p.id ? el('span', { className: 'waiting', textContent: 'Signing in…' })
           : p.method === 'oauth' ? (p.key ? el('span', { className: 'links' }, signIn(p), addKey(p)) : signIn(p))
           : addKey(p)),
       p.method === 'key' || p.key ? keyForm(p.id, p.label, (key, kind) => send({ type: 'panel_key', provider: p.id, kind, key }), p.kinds) : null)),
     { label: 'Accounts', pin: accounts.findIndex((p) => p.id === ui.key) });
-    // Tabs, so each part fits the window: the model you talk to, hybrid models, subagents, backups and the accounts. The
-    // middle three need a signed-in account; with none, the page opens on Accounts.
+    // Tabs, so each part fits the window: the model you talk to, hybrid models, subagents, backups, custom APIs, and accounts.
     const hybrid = hybridGroup(), crew = subagentGroup(), backups = fallbackGroup();
-    const tabs = [['default', 'Default'], hybrid ? ['hybrid', 'Hybrid'] : null, crew ? ['crew', 'Subagents'] : null, backups ? ['backups', 'Backups'] : null, ['accounts', 'Accounts']].filter(Boolean);
+    const tabs = [['default', 'Default'], hybrid ? ['hybrid', 'Hybrid'] : null, crew ? ['crew', 'Subagents'] : null, backups ? ['backups', 'Backups'] : null, ['custom', 'Custom APIs'], ['accounts', 'Accounts']].filter(Boolean);
     const t = pageTab('model', tabs, on.length ? 'default' : 'accounts');
     const head = el('div', { className: 'mhead' }, tabRow('Model', 'model-panel', tabs, t, (id) => { ui.tabs.model = id; }));
+    if (t === 'custom') return [head, tabPanel('model-panel', t, customApiSection(servers))];
     if (t === 'accounts') return [head, tabPanel('model-panel', t, el('div', { className: 'group paged' }, el('div', { className: 'ghead' }, el('p', { textContent: 'Sign in to use their models.' })), box)), foot(null, nav)];
     return [head, tabPanel('model-panel', t, ...(t === 'hybrid' ? [hybrid] : t === 'crew' ? [crew] : t === 'backups' ? [backups] : [group(null, 'Which AI answers you.', null,
       select ?? el('p', { className: 'empty', textContent: 'Sign in on the Accounts tab first.' }),
       effortRow('default', model, true),
       toggle('Lite mode', 'For small or local models. Fewer features.', state.lite, () => act('lite'), 'lite'))]))];
+  }
+  // Dedicated Add / Remove Custom API section inside the Models tab (OpenAI-compatible cloud or local endpoints).
+  function customApiSection(servers) {
+    const custom = servers.filter((s) => s.custom);
+    const a = ui.add;
+    const field = (id, prop, label, o = {}) => el('span', { className: 'px field' }, el('input', {
+      id, value: a[prop], 'aria-label': label, placeholder: o.placeholder ?? label, type: o.type ?? 'text', autocomplete: 'off', spellcheck: false, maxLength: o.max ?? 200,
+      on: { input: (e) => { a[prop] = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') save(); } },
+    }));
+    const save = () => {
+      const label = a.label.trim(), url = a.url.trim();
+      if (!label) return $('capi-name')?.focus();
+      if (!url) return $('capi-url')?.focus();
+      ui.addSent = servers.length;
+      if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
+      send({ type: 'panel_local_add', label, baseUrl: url, key: a.key.trim(), images: a.images });
+    };
+    return [
+      group('Add custom API', 'Add any OpenAI-compatible API (OpenRouter, Groq, Together, DeepSeek, vLLM, llama.cpp…).', null,
+        el('div', { className: 'addserver' },
+          el('div', { className: 'keyform' }, field('capi-name', 'label', 'API name', { placeholder: 'Name (e.g. Groq / OpenRouter)', max: 40 }), field('capi-url', 'url', 'Base URL', { placeholder: 'https://api.example.com/v1', max: 500 })),
+          el('div', { className: 'keyform' }, field('capi-key', 'key', 'API key', { placeholder: 'API key (optional for local)', type: 'password', max: 1000 }), btn('Add API', save, { kind: 'primary', k: 'capi-save' })),
+          toggle('Models support images (vision)', 'Enable so Catalaize can send screenshots to this API.', a.images, () => { a.images = !a.images; render('capi-img'); }, 'capi-img'))),
+      group('Saved custom APIs', 'Connect or remove your custom model endpoints.', custom.length || null,
+        custom.length ? el('ul', { className: 'list', 'aria-label': 'Saved custom APIs' }, custom.map((x) => serverRow(x)))
+          : el('p', { className: 'empty', textContent: 'No custom APIs added yet.' })),
+    ];
   }
   // Hybrid models: a fast default for chatting, and the jobs that switch to a model picked here, then back. Shown once
   // an account is signed in. Each job's value is '' (the default model) or 'provider:modelId'.
@@ -722,14 +772,60 @@
         toggle('Its models can see images', 'Most servers don\'t say, so tell me.', a.images, () => { a.images = !a.images; render(`img:${ADD}`); }, `img:${ADD}`)) : null);
   }
   function appearancePage() {
-    const tabs = [['look', 'Look'], ['size', 'Size']], t = pageTab('appearance', tabs);
+    const tabs = [['look', 'Look'], ['persona', 'Persona'], ['size', 'Size']], t = pageTab('appearance', tabs);
     const head = el('div', { className: 'mhead' }, tabRow('Appearance', 'look-panel', tabs, t, (id) => { ui.tabs.appearance = id; }));
+    const pstyle = state.pixelStyle === 'dots' ? 'dots' : 'squares';
+    if (t === 'persona') {
+      const p = state.persona ?? { current: { tone: 'calm-refined', emotion: 'composed', speed: 1.0, verbosity: 'balanced', vocabulary: 'intermediate', characteristics: '' }, tones: [['calm-refined', 'Calm & refined']], emotions: [['composed', 'Composed']], verbosities: [['brief', 'Short statements'], ['balanced', 'Balanced'], ['elaborate', 'Elaborated sentences']], vocabularies: [['simple', 'Very simple grammar'], ['intermediate', 'Intermediate vocab'], ['advanced', 'Rich & advanced vocab']], speeds: [0.8, 0.9, 1.0, 1.1, 1.2, 1.3] };
+      const cur = p.current;
+      const sendPatch = (patch) => send({ type: 'panel_persona', patch });
+      const draftKey = `persona_${state.look}`;
+      const traitsVal = ui.privDraft[draftKey] ?? (cur.characteristics || '');
+      const saveTraits = () => {
+        const val = (ui.privDraft[draftKey] ?? traitsVal).trim();
+        delete ui.privDraft[draftKey];
+        if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
+        sendPatch({ characteristics: val });
+      };
+      return [head, tabPanel('look-panel', t, [
+        group(`${state.name}'s personality & speaking style`, 'Customize this avatar\'s voice cadence, tone, grammar, and traits. All avatars share the same unified brain & memory.', null,
+          el('div', { className: 'setting' }, el('span', {}, 'Tone'),
+            el('span', { className: 'px field select' }, el('select', { 'aria-label': 'Avatar tone', 'data-k': 'persona-tone', on: { change: (e) => sendPatch({ tone: e.target.value }) } },
+              p.tones.map(([id, label]) => el('option', { value: id, textContent: label, selected: id === cur.tone }))))),
+          el('div', { className: 'setting' }, el('span', {}, 'Emotion'),
+            el('span', { className: 'px field select' }, el('select', { 'aria-label': 'Avatar emotion', 'data-k': 'persona-emotion', on: { change: (e) => sendPatch({ emotion: e.target.value }) } },
+              p.emotions.map(([id, label]) => el('option', { value: id, textContent: label, selected: id === cur.emotion }))))),
+          el('p', { className: 'sub', textContent: 'Word speed' }),
+          picks('Word speed', p.speeds.map((s) => [String(s), `${s}x`]), String(cur.speed), (x) => sendPatch({ speed: Number(x) }), 'persona-speed'),
+          el('p', { className: 'sub', textContent: 'Sentence style' }),
+          picks('Sentence style', p.verbosities, cur.verbosity, (x) => sendPatch({ verbosity: x }), 'persona-verb'),
+          el('p', { className: 'sub', textContent: 'Grammar & vocabulary' }),
+          picks('Grammar & vocabulary', p.vocabularies, cur.vocabulary, (x) => sendPatch({ vocabulary: x }), 'persona-vocab'),
+          el('p', { className: 'sub', textContent: 'Characteristics & speaking quirks' }),
+          el('div', { className: 'keyform' },
+            el('span', { className: 'px field' }, el('input', {
+              id: 'persona-traits', type: 'text', value: traitsVal, placeholder: 'Custom personality traits…', 'aria-label': 'Custom personality traits', maxLength: 400, autocomplete: 'off', spellcheck: false,
+              on: { input: (e) => { ui.privDraft[draftKey] = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') saveTraits(); } },
+            })),
+            btn('Save', saveTraits, { k: 'persona-save' })),
+          el('div', { className: 'links' }, link(`Reset ${state.name} to default`, () => { delete ui.privDraft[draftKey]; act('persona:reset'); }, { k: 'persona-reset' }))),
+      ])];
+    }
     return [head, tabPanel('look-panel', t, t === 'look'
-      ? group(null, 'Each look has its own name and voice.', null, lookTiles())
-      : group(null, 'How big I am on your screen.', null, picks('Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)))];
+      ? [
+          group(null, 'Each look has its own colour, name and voice.', null, lookTiles()),
+          group('Animation style', 'Switch between pixelated squares and pixelated dots.', null,
+            picks('Animation style', [['squares', 'Pixel Squares'], ['dots', 'Pixel Dots']], pstyle, (x) => act(`pixelstyle:${x}`), 'pixelstyle',
+              { squares: 'Crisp techy pixelated-square LED cells.', dots: 'Subtle circular pixelated-dot LED matrix.' })),
+        ]
+      : [
+          group(null, 'How big I am on your screen.', null, picks('Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)),
+          group('Resting spot', 'Where I calmly perch when you say "go away" or "keep quiet" (say "come back" to dock to your cursor again).', null,
+            picks('Resting spot', [['bottom-left', 'Bottom-left (over taskbar)'], ['top-center', 'Upper-center edge']], state.restSpot === 'top-center' ? 'top-center' : 'bottom-left', (x) => act(`restspot:${x}`), 'restspot',
+              { 'bottom-left': 'Perches quietly in the bottom-left corner right above your taskbar.', 'top-center': 'Perches quietly at the upper-center edge of your screen.' })),
+        ])];
   }
-  // The looks as live tiles: each one's character, playing, at the size picked below. Kept between renders (a state update mustn't restart
-  // them); hovering or focusing one makes it wave; picking it makes it cheer.
+  // The looks as live tiles: each one's character, playing in its own signature colour, at the size and pixel style picked.
   const tiles = new Map();
   function lookTiles() {
     const g = tiles.get('_group') ?? el('div', { className: 'looks', role: 'radiogroup', 'aria-label': 'Look' });
@@ -739,6 +835,8 @@
       if (!t) {
         const cv = el('canvas', { 'aria-hidden': 'true' });
         const b = el('button', { className: 'px looktile', type: 'button', role: 'radio', 'data-k': `look:${id}` }, cv, el('span', { className: 'name', textContent: name }));
+        const accent = window.Jarvis?.LOOK_THEME?.[id]?.accent;
+        if (accent) b.style.setProperty('--tile-accent', accent);
         const r = liveJarvis(cv, 104, 76, { look: id, y: 0.55, form: state.size });
         t = { b, r, waved: 0 };
         const wave = () => { if (r && Date.now() - t.waved > 3500) { t.waved = Date.now(); r.act('wave'); } };
@@ -749,9 +847,10 @@
         r?.appear('crt');
       }
       t.r?.setForm(state.size);
+      t.r?.setPixelStyle(state.pixelStyle ?? 'squares');
       const on = state.look === id;
       t.b.setAttribute('aria-checked', String(on)); t.b.tabIndex = on ? 0 : -1;
-      t.b.dataset.tip = on ? `I'm ${name} now.` : `Switch me to ${name}, with ${name}'s own voice.`;
+      t.b.dataset.tip = on ? `I'm ${name} now.` : `Switch me to ${name}, with ${name}'s own colour and voice.`;
       return t.b;
     }));
     return g;
@@ -775,11 +874,70 @@
       ) : null,
     ];
   }
-  const TTS_NAMES = { fish: 'Fish Audio', gemini: 'Gemini', voicestudio: 'VoiceStudio' };
+  const TTS_NAMES = { kokoro: 'Local (Free)', custom: 'Custom API', fish: 'Fish Audio', gemini: 'Gemini', voicestudio: 'VoiceStudio' };
+  function kokoroRows() {
+    const k = state.kokoro ?? { ok: false, voices: [], voice: 'bm_george', message: 'Built-in offline speech (Kokoro v1.0 + Whisper Small).' };
+    const dl = k.download?.status === 'downloading';
+    const status = dl ? `Downloading ${k.download.model || 'offline models'}…` : k.message || (k.ok ? 'Ready offline · Unlimited (no Ollama)' : 'Models not bundled yet');
+    return [
+      el('div', { className: 'setting' },
+        el('span', {}, 'Built-in Local Speech (No Ollama)', el('small', { className: k.ok ? 'ok' : '', textContent: status }),
+          el('small', { className: 'wrap', textContent: 'TTS: kokoro-multi-lang-v1_0 · STT: sherpa-onnx-whisper-small (<100ms local CPU)' })),
+        el('span', { className: 'row-btns' },
+          !k.ok && !dl ? link('Download models', () => act('kokoro_download'), { k: 'kokoro_download' }) : null,
+          link('Check', () => act('kokoro_check'), { k: 'kokoro_check' }))),
+      k.voices?.length ? el('div', { className: 'reveal', 'data-anim': 'kokoro-voice' },
+        el('p', { className: 'sub', textContent: `Local voice for ${state.name} (free & unlimited)` }),
+        el('span', { className: 'px field select' },
+          el('select', { 'aria-label': 'Local Kokoro voice', 'data-k': 'kokorovoice', on: { change: (e) => act(`kokorovoice:${e.target.value}`) } },
+            k.voices.map((v) => el('option', { value: v.id, textContent: `${v.name} · ${v.style}`, selected: v.id === k.voice }))))) : null,
+    ];
+  }
+  function customVoiceRows() {
+    const list = state.customVoiceApis ?? [];
+    const activeId = state.customVoiceId || list[0]?.id || '';
+    const v = ui.vadd;
+    const field = (id, prop, label, o = {}) => el('span', { className: 'px field' }, el('input', {
+      id, value: v[prop], 'aria-label': label, placeholder: o.placeholder ?? label, type: o.type ?? 'text', autocomplete: 'off', spellcheck: false, maxLength: o.max ?? 200,
+      on: { input: (e) => { v[prop] = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') save(); } },
+    }));
+    const save = () => {
+      if (!v.label.trim()) return $('cv-label')?.focus();
+      if (!v.url.trim()) return $('cv-url')?.focus();
+      if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
+      send({ type: 'panel_custom_voice_add', label: v.label.trim(), baseUrl: v.url.trim(), key: v.key.trim(), model: v.model.trim(), voice: v.voice.trim(), voices: v.voices.trim(), sttUrl: v.sttUrl.trim() });
+      ui.vadd = { label: '', url: '', key: '', model: 'tts-1', voice: 'alloy', voices: '', sttUrl: '' };
+      ui.vaddOpen = false;
+    };
+    return [
+      list.length ? el('ul', { className: 'list', 'aria-label': 'Custom voice APIs' }, list.map((x) => {
+        const picked = x.id === activeId;
+        return el('li', { className: 'acct' },
+          el('div', { className: 'setting' },
+            el('span', { className: 'acct-name' }, x.label, picked ? el('span', { className: 'led on', role: 'img', 'aria-label': 'Active' }) : null,
+              el('small', { textContent: `${x.model} · voice: ${x.voice} · ${x.baseUrl}` })),
+            el('span', { className: 'row-btns' },
+              picked ? null : link('Use', () => act(`customvoice:pick:${x.id}`), { k: `cv-use:${x.id}` }),
+              armed('Remove', 'Confirm', `cv-rm:${x.id}`, `customvoice:remove:${x.id}`, `Remove ${x.label}`))),
+          picked && x.voices?.length ? el('span', { className: 'px field select' },
+            el('select', { 'aria-label': `Voice for ${x.label}`, 'data-k': `cv-v:${x.id}`, on: { change: (e) => act(`customvoice:voice:${x.id}:${e.target.value}`) } },
+              x.voices.map((vn) => el('option', { value: vn, textContent: vn, selected: vn === x.voice })))) : null);
+      })) : el('p', { className: 'empty', textContent: 'No custom voice APIs yet. Add any OpenAI-compatible TTS or Live Speech endpoint below.' }),
+      el('div', { className: 'setting' },
+        el('span', {}, 'Add custom voice / live speech API', el('small', { textContent: 'OpenAI TTS, Groq, ElevenLabs proxy, Kokoro-FastAPI, Speaches…' })),
+        link(ui.vaddOpen ? 'Cancel' : 'Add API', () => { ui.vaddOpen = !ui.vaddOpen; render('cv-add-btn'); }, { k: 'cv-add-btn' })),
+      ui.vaddOpen ? el('div', { className: 'addserver', 'data-anim': 'cv-form' },
+        el('div', { className: 'keyform' }, field('cv-label', 'label', 'Voice API name', { placeholder: 'Name (e.g. Groq / Kokoro API)', max: 40 }), field('cv-url', 'url', 'TTS endpoint URL', { placeholder: 'https://api.openai.com/v1/audio/speech', max: 500 })),
+        el('div', { className: 'keyform' }, field('cv-key', 'key', 'API key', { placeholder: 'API key (saved securely)', type: 'password', max: 1000 }), field('cv-model', 'model', 'Model', { placeholder: 'Model (e.g. tts-1)', max: 80 })),
+        el('div', { className: 'keyform' }, field('cv-voice', 'voice', 'Default voice', { placeholder: 'Voice (e.g. alloy, bm_george)', max: 80 }), field('cv-voices', 'voices', 'Extra voices', { placeholder: 'Voices list (comma-separated)', max: 400 })),
+        el('div', { className: 'keyform' }, field('cv-stt', 'sttUrl', 'Optional live/STT URL', { placeholder: 'Optional STT URL (e.g. /v1/audio/transcriptions)', max: 500 }), btn('Save API', save, { kind: 'primary', k: 'cv-save' }))) : null,
+    ];
+  }
   function speakingPage() {
-    // The service that speaks, each with its own key: Fish Audio's voice is the look's and it has models to pick
-    // from; Gemini has a list of voices and two models; VoiceStudio runs on this computer and needs no key.
-    const tts = TTS_NAMES[state.tts] ? state.tts : 'fish', T = TTS_NAMES[tts], local = tts === 'voicestudio', hasKey = local || !!state[`${tts}Key`];
+    // The service that speaks: Local Free (Kokoro + Whisper Small, no Ollama), Custom API, Fish Audio, Gemini, or VoiceStudio.
+    const tts = TTS_NAMES[state.tts] ? state.tts : 'fish', T = TTS_NAMES[tts];
+    const local = tts === 'voicestudio', kokoro = tts === 'kokoro', custom = tts === 'custom';
+    const hasKey = local || kokoro || (custom ? !!(state.customVoiceApis?.length) : !!state[`${tts}Key`]);
     // Gemini can speak with the key the AI already has (the Model page), until the voice gets one of its own.
     const shared = tts === 'gemini' && hasKey && !!state.geminiShared;
     return [
@@ -788,14 +946,26 @@
           { classic: 'I listen, think, then speak, one sentence at a time.', live: 'A hands-free Gemini Live call: talk over me any time.' })),
       group('Spoken replies', 'Hear me as well as read me.', null,
         picks('Replies', [['text', 'Text only'], ['voice', 'Voice and text']], state.replies, (x) => {
-          if (x === 'voice' && !hasKey) { ui.key = tts; render(`key-${tts}`); note(`Add a ${T} key to hear me talk.`); return; }
+          if (x === 'voice' && !hasKey) {
+            if (custom) { ui.vaddOpen = true; render('cv-add-btn'); note('Add a Custom Voice API below to hear me talk.'); return; }
+            ui.key = tts; render(`key-${tts}`); note(`Add a ${T} key to hear me talk.`); return;
+          }
           act(`replies:${x}`);
         }, 'replies', { text: 'I answer in writing only.', voice: `I say my answers out loud too, in the voice below${hasKey ? '' : `. Needs a ${T} key`}.` }),
         el('p', { className: 'sub', textContent: 'Voice provider' }),
         picks('Voice provider', Object.entries(TTS_NAMES), tts, (x) => {
-          if (x !== 'voicestudio' && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); } // its key field opens with it
+          if ((x === 'fish' || x === 'gemini') && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); }
+          if (x === 'custom' && !(state.customVoiceApis?.length)) { ui.vaddOpen = true; }
           act(`tts:${x}`);
-        }, 'tts', { fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.', gemini: "Google's voices: pick one of 30. Billed to your Google AI Studio account.", voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there. Nothing leaves your computer.' }),
+        }, 'tts', {
+          kokoro: 'Built-in free & unlimited offline TTS + STT (kokoro-multi-lang-v1_0 + sherpa-onnx-whisper-small). Runs with zero Ollama and <100ms latency.',
+          custom: 'Use your own API key and endpoint for custom TTS or Live Speech providers with multiple voice switching.',
+          fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.',
+          gemini: "Google's voices: pick one of 30. Billed to your Google AI Studio account.",
+          voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there. Nothing leaves your computer.',
+        }),
+        kokoro ? el('div', { className: 'reveal', 'data-anim': 'kokoro' }, kokoroRows()) : null,
+        custom ? el('div', { className: 'reveal', 'data-anim': 'custom-voice' }, customVoiceRows()) : null,
         local ? el('div', { className: 'reveal', 'data-anim': 'studio' }, studioRows()) : null,
         local ? el('div', { className: 'reveal', 'data-anim': 'studio-speak' },
           el('p', { className: 'sub', textContent: 'How much it speaks' }),
@@ -819,12 +989,12 @@
             Object.fromEntries(state.fishModels.map((c) => [c.id, `${WHY_LONG[c.id] ?? ''} ${price(c)}`.trim()]))),
           el('p', { className: `why${state.fishFree ? ' late' : ''}`, textContent: state.fishFree ? "No credit left, so it's on Fish's free tier" : WHY[state.fishModel] ?? '' }),
         ) : null,
-        local ? null : el('div', { className: 'setting' },
+        local || kokoro || custom ? null : el('div', { className: 'setting' },
           el('span', {}, `${T} key`, el('small', { textContent: shared ? 'Shared with the Model page' : hasKey ? `Saved in ${where()}` : 'Needed for spoken replies' })),
           el('span', { className: 'row-btns' },
             link(ui.key === tts ? 'Cancel' : shared ? 'Use another' : hasKey ? 'Change' : 'Add', () => toggleKey(tts), { k: `addkey:${tts}`, aria: hasKey ? `Change the ${T} key` : `Add a ${T} key` }),
             hasKey && !shared && ui.key !== tts ? armed('Remove', 'Confirm', `${tts}key-remove`, `${tts}key_remove`, `Remove the ${T} key`) : null)),
-        local ? null : keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key }))),
+        local || kokoro || custom ? null : keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key }))),
     ];
   }
   // Which mic I listen on (from #59, by overspend1): automatic (the system's default, or on a Mac the built-in mic while
@@ -862,12 +1032,44 @@
   // A command shows only after copying it failed, so it can be copied by hand.
   const BIND_ROWS = [['talk', 'Talk to me'], ['summon', 'Show or hide me'], ['ask', 'Ask me'], ['list', 'Your list'], ['panel', 'This panel']];
   // Talking to me, and when the mic opens without a key.
+  function privacyTab() {
+    const pr = state.privacy ?? { micMuted: false, aiMuted: false, screenHidden: false, commands: {}, labels: {} };
+    const order = ['muteMic', 'muteAi', 'unmuteAi', 'hideScreen', 'showScreen', 'restCorner', 'comeBack'];
+    return [
+      group('Live privacy controls', 'Toggle directly or speak your commands below (prefixing my name like "Jarvis mute me" always works).', null,
+        toggle('Mute my mic', pr.micMuted ? 'Mic is muted — I am not listening to voice input.' : 'Mic is active when you talk.', !!pr.micMuted, () => act('privacy:mic'), 'privacy-mic'),
+        toggle('Mute AI voice', pr.aiMuted ? 'Muted — replying in text only.' : 'Spoken replies allowed.', !!pr.aiMuted, () => act('privacy:ai'), 'privacy-ai'),
+        toggle('Hide screen from AI', pr.screenHidden ? 'Screen hidden — screenshots and window reads are blocked.' : 'AI can see your screen when you ask.', !!pr.screenHidden, () => act('privacy:screen'), 'privacy-screen')),
+      group('Modifiable voice commands', 'Comma-separated spoken phrases that trigger each action immediately.', null,
+        order.map((key) => {
+          const meta = pr.labels?.[key] ?? { label: key, hint: '' };
+          const saved = (pr.commands?.[key] ?? []).join(', ');
+          const val = ui.privDraft[key] ?? saved;
+          const save = () => {
+            const text = (ui.privDraft[key] ?? saved).trim();
+            delete ui.privDraft[key];
+            if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
+            send({ type: 'panel_privacy_cmd', action: key, phrases: text });
+          };
+          return el('div', { className: 'slot' },
+            el('div', { className: 'setting' }, el('span', {}, meta.label, el('small', { className: 'wrap', textContent: meta.hint }))),
+            el('div', { className: 'keyform' },
+              el('span', { className: 'px field' }, el('input', {
+                id: `priv-${key}`, value: val, 'aria-label': `${meta.label} phrases`, placeholder: saved, type: 'text', autocomplete: 'off', spellcheck: false, maxLength: 300,
+                on: { input: (e) => { ui.privDraft[key] = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') save(); } },
+              })),
+              btn('Save', save, { k: `priv-save:${key}` })));
+        }),
+        el('div', { className: 'links' }, link('Reset voice commands to defaults', () => { ui.privDraft = {}; act('privacy:reset'); }, { k: 'privacy-reset' }))),
+    ];
+  }
   function listeningPage() {
     const v = state.voice;
-    if (!v) return [group('Listening', 'Voice input isn’t available on this computer.', null)];
+    if (!v) return [group('Listening', 'Voice input isn’t available on this computer.', null), ...privacyTab()];
     const needs = (hint) => (v.on ? hint : 'Needs Voice control on');
-    const tabs = [['talking', 'Talking'], ['handsfree', 'Hands-free']], t = pageTab('listening', tabs);
+    const tabs = [['talking', 'Talking'], ['handsfree', 'Hands-free'], ['privacy', 'Privacy']], t = pageTab('listening', tabs);
     const head = el('div', { className: 'mhead' }, tabRow('Listening', 'listen-panel', tabs, t, (id) => { ui.tabs.listening = id; }));
+    if (t === 'privacy') return [head, tabPanel('listen-panel', t, privacyTab())];
     return [head, tabPanel('listen-panel', t, t === 'talking'
       ? group(null, 'Speak instead of typing.', null,
         toggle('Voice control', v.download
@@ -977,8 +1179,9 @@
           picks('Where I appear', [['off', 'Beside the cursor'], ['drop', 'Capsule'], ...(state.notchReal ? [['spread', 'Notch']] : [])], state.notch, (x) => act(`notch_${x}`), 'notch',
             { off: 'Everything beside your cursor, as usual.', spread: 'Everything in the notch, widening sideways.', drop: state.notchReal ? 'Everything in a capsule that drops from the notch.' : 'Everything in a capsule at the top of the screen.' })) : null,
         state.gameMode != null ? toggle('Game mode', 'In a fullscreen game, I move to a panel at the edge of the screen.', state.gameMode, () => act('gamemode'), 'gamemode') : null,
-        toggle('Allow file edits and commands', 'Change files and run commands', state.actions, () => act('actions'), 'actions'),
-        state.actions ? toggle('Skip Allow prompts', 'Go ahead without asking first. Blocked steps stay blocked.', state.skipAllow, () => act('skipallow'), 'skipallow') : null,
+        toggle('Allow file edits and commands', 'Operate keyboard, mouse, apps, files & commands on voice command', state.actions, () => act('actions'), 'actions'),
+        toggle('1 FPS screen vision (Skydive mode)', 'Continuously sees screen at 1 FPS in RAM for instant context (skips password managers & hidden screens; critical decisions always ask your approval).', !!state.vision?.on, () => act('livevision'), 'livevision'),
+        state.actions ? toggle('Skip routine Allow prompts', 'Skips routine confirmations. Critical financial, account, publishing & security decisions ALWAYS ask you first.', state.skipAllow, () => act('skipallow'), 'skipallow') : null,
         state.learnSkills != null ? toggle('Learn skills', 'After a long task that worked, I keep the how-to for next time.', state.learnSkills, () => act('learnskills'), 'learnskills') : null,
         state.login ? toggle('Open at login', null, state.login.on, () => act('login'), 'login') : null,
         state.sync ? el('div', { className: 'setting' },
@@ -1093,7 +1296,7 @@
     const sb = ui.sb, b = state.secondBrain ?? {}, create = sb.mode === 'create';
     const nameField = el('span', { className: 'px field' }, el('input', {
       id: 'sb-name', value: sb.name, placeholder: 'Second brain', 'aria-label': 'Name of the new second brain folder', type: 'text', autocomplete: 'off', spellcheck: false, maxLength: 80,
-      on: { input: (e) => { sb.name = e.target.value.replace(/[\\/:]/g, ''); sbDefaults(); clearTimeout(sbTimer); sbTimer = setTimeout(() => sbCheck(), 250); } } }));
+      on: { input: (e) => { const clean = e.target.value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ''); if (e.target.value !== clean) e.target.value = clean; sb.name = clean; sbDefaults(); clearTimeout(sbTimer); sbTimer = setTimeout(() => sbCheck(), 250); } } }));
     const using = b.using?.root;
     const save = () => send({ type: 'secondbrain', op: create ? 'create' : 'save', form: sb.form });
     return [
@@ -1280,6 +1483,7 @@
   });
   window.__panelOpen = (fromBottom = false) => {
     body.classList.remove('shut', 'shutting', 'opening');
+    startLoop();
     // Jarvis switches on with the panel, and waves if it's been a while.
     if (avatar) { avatar.kit.vanish(null, true); setTimeout(() => { avatar.appear(); if (Date.now() - seen.opened > 10 * 60e3) setTimeout(() => avatar.act('wave'), 500); seen.opened = Date.now(); }, REDUCED.matches ? 0 : 120); }
     body.classList.toggle('from-bottom', !!fromBottom);
@@ -1325,7 +1529,7 @@
 
   // ---------------------------------------------------------------- browser preview
   function preview() {
-    document.title = 'Jarvis panel (preview with sample data)';
+    document.title = 'Catalaize panel (preview with sample data)';
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
@@ -1369,11 +1573,47 @@
         { name: 'everything', remote: false, where: 'npx -y @modelcontextprotocol/server-everything', enabled: true, state: 'error', toolCount: 0, error: 'spawn npx ENOENT' },
         { name: 'files', remote: false, where: 'npx -y @modelcontextprotocol/server-filesystem ~/Desktop', enabled: false, state: 'off', toolCount: 0, error: null }],
       name: 'JARVIS', look: 'jarvis', looks: [['jarvis', 'JARVIS'], ['glayos', 'GlayOS'], ['ultren', 'Ultren'], ['sarah', 'Sarah'], ['adrian', 'Adrian'], ['rita', 'Rita X']],
+      pixelStyle: 'squares',
       size: 'default', sizes: [['default', 'Default'], ['small', 'Small'], ['cursor', 'Cursor']],
       replies: 'voice', fishKey: true, fishModel: 'drama-3', fishFree: false,
       // ?tts=gemini: Gemini as the voice, its key saved.
-      tts: new URLSearchParams(location.search).get('tts') === 'gemini' ? 'gemini' : 'fish', geminiKey: new URLSearchParams(location.search).get('tts') === 'gemini', geminiVoice: 'Kore',
+      tts: new URLSearchParams(location.search).get('tts') === 'gemini' ? 'gemini' : 'kokoro', geminiKey: new URLSearchParams(location.search).get('tts') === 'gemini', geminiVoice: 'Kore',
       geminiVoices: [['Zephyr', 'Bright'], ['Puck', 'Upbeat'], ['Charon', 'Informative'], ['Kore', 'Firm']].map(([id, style]) => ({ id, style })),
+      kokoro: {
+        ok: true, bundled: true, ttsReady: true, sttReady: true, voice: 'bm_george',
+        message: 'Bundled with app · Offline & unlimited (<100ms, no Ollama)',
+        voices: [
+          { id: 'bm_george', name: 'George (British)', style: 'Warm British butler' },
+          { id: 'am_onyx', name: 'Onyx (Deep)', style: 'Deep & commanding' },
+          { id: 'af_heart', name: 'Heart (US)', style: 'Warm & expressive' },
+          { id: 'am_michael', name: 'Michael (US)', style: 'Relaxed & steady' },
+          { id: 'bf_alice', name: 'Alice (British)', style: 'Cool & articulate' },
+          { id: 'af_bella', name: 'Bella (US)', style: 'Sharp & confident' },
+          { id: 'hf_alpha', name: 'Alpha (Hindi)', style: 'Hindi female' },
+          { id: 'ef_dora', name: 'Dora (Spanish)', style: 'Spanish female' },
+        ],
+      },
+      customVoiceApis: [
+        { id: 'openai-tts', label: 'OpenAI TTS (Sample)', baseUrl: 'https://api.openai.com/v1/audio/speech', model: 'tts-1', voice: 'alloy', voices: ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'] },
+      ],
+      customVoiceId: 'openai-tts',
+      privacy: {
+        micMuted: false, aiMuted: false, screenHidden: false,
+        commands: {
+          muteMic: ['mute me', 'mute my mic', 'turn off my mic', 'switch off mic', 'stop listening'],
+          muteAi: ['mute yourself', 'mute urself', 'be quiet', 'stop talking'],
+          unmuteAi: ['unmute yourself', 'unmute urself', 'talk again'],
+          hideScreen: ['hide screen', 'hide my screen', 'stop sharing screen', 'privacy mode'],
+          showScreen: ['show screen', 'show my screen', 'share screen'],
+        },
+        labels: {
+          muteMic: { label: 'Mute my mic', hint: 'Stops the AI from listening to your microphone.' },
+          muteAi: { label: 'Mute AI voice', hint: 'Silences spoken replies while keeping text.' },
+          unmuteAi: { label: 'Unmute AI voice', hint: 'Turns spoken replies back on.' },
+          hideScreen: { label: 'Hide screen from AI', hint: 'Blocks screenshots, window reads, and live screen frames.' },
+          showScreen: { label: 'Show screen to AI', hint: 'Allows the AI to see your screen again.' },
+        },
+      },
       // &shared: speaking with the AI's Gemini key, none saved for the voice.
       geminiShared: new URLSearchParams(location.search).has('shared'), geminiModel: 'gemini-3.8-flash-lite-tts',
       geminiModels: [{ id: 'gemini-3.8-flash-lite-tts', name: 'Flash Lite', per10s: 0.0015 }, { id: 'gemini-3.8-flash-tts', name: 'Flash', per10s: 0.00225 }],
@@ -1434,8 +1674,69 @@
       // A look change comes back as new state, as from the sidecar, so Jarvis's reaction can be seen.
       if (args.msg?.type === 'copy_problem') setTimeout(() => window.__panel({ kind: 'copied', which: 'problem', ok: q.get('copy') !== 'fail' }), 150);
       const id = args.msg?.id ?? '';
+      if (id.startsWith('model:')) {
+        const rest = id.slice(6), sep = rest.indexOf(':');
+        if (sep > 0) {
+          const pid = rest.slice(0, sep), mid = rest.slice(sep + 1);
+          const p = s.providers.find((x) => x.id === pid), m = p?.models.find((x) => x.id === mid);
+          if (p && m) s.model = { provider: pid, id: mid, name: m.name, providerLabel: p.label };
+        }
+        setTimeout(() => window.__panel({ kind: 'state', state: s }), 60);
+      }
+      if (id.startsWith('replies:')) { s.replies = id.slice(8); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('voicemode_')) { s.voiceMode = id.slice(10); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('geminivoice:')) { s.geminiVoice = id.slice(12); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('geminimodel:')) { s.geminiModel = id.slice(12); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('fishmodel:')) { s.fishModel = id.slice(10); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'kokoro_check' || id === 'kokoro_download') { setTimeout(() => window.__panel({ kind: 'note', text: 'Offline speech models ready (kokoro-multi-lang-v1_0 + sherpa-onnx-whisper-small).' }), 80); }
+      if (id === 'voice' && s.voice) { s.voice.on = !s.voice.on; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'wakeword' && s.voice) { s.voice.wakeWord = !s.voice.wakeWord; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'snoozelisten' && s.voice) { s.voice.snoozeListen = !s.voice.snoozeListen; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'mutetalk' && s.voice) { s.voice.mute = !s.voice.mute; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id.startsWith('mic:') && s.voice) { s.voice.mic = id.slice(4); setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'sound') { s.sound = !s.sound; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'actions') { s.actions = !s.actions; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'skipallow') { s.skipAllow = !s.skipAllow; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'learnskills') { s.learnSkills = !s.learnSkills; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'morningbrief' && s.brief) { s.brief.on = !s.brief.on; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'brieftodoist' && s.brief) { s.brief.todoist = !s.brief.todoist; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'privacy:reset' && s.privacy) {
+        s.privacy.commands = {
+          muteMic: ['mute me', 'mute my mic', 'turn off my mic', 'switch off mic', 'stop listening'],
+          muteAi: ['mute yourself', 'mute urself', 'be quiet', 'stop talking'],
+          unmuteAi: ['unmute yourself', 'unmute urself', 'talk again'],
+          hideScreen: ['hide screen', 'hide my screen', 'stop sharing screen', 'privacy mode'],
+          showScreen: ['show screen', 'show my screen', 'share screen'],
+        };
+        setTimeout(() => { window.__panel({ kind: 'state', state: s }); window.__panel({ kind: 'note', text: 'Privacy voice commands reset to defaults.' }); }, 60);
+      }
       if (id.startsWith('size:')) { s.size = id.slice(5); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (id.startsWith('pixelstyle:')) { s.pixelStyle = id.slice(11) === 'dots' ? 'dots' : 'squares'; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id.startsWith('tts:')) { s.tts = id.slice(4); s.studio = s.tts === 'voicestudio' ? STUDIO[q.get('studio')] ?? STUDIO.on : null; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (id.startsWith('kokorovoice:') && s.kokoro) { s.kokoro.voice = id.slice(12); setTimeout(() => window.__panel({ kind: 'state', state: s }), 80); }
+      if (id.startsWith('customvoice:pick:')) { s.customVoiceId = id.slice(17); setTimeout(() => window.__panel({ kind: 'state', state: s }), 80); }
+      if (id.startsWith('customvoice:remove:')) { const rid = id.slice(19); s.customVoiceApis = s.customVoiceApis.filter((x) => x.id !== rid); if (s.customVoiceId === rid) s.customVoiceId = s.customVoiceApis[0]?.id ?? ''; setTimeout(() => window.__panel({ kind: 'state', state: s }), 80); }
+      if (id.startsWith('customvoice:voice:')) { const rest = id.slice(18), i = rest.indexOf(':'); if (i > 0) { const cid = rest.slice(0, i), v = rest.slice(i + 1); s.customVoiceApis = s.customVoiceApis.map((x) => (x.id === cid ? { ...x, voice: v } : x)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 80); } }
+      if (id === 'privacy:mic') { s.privacy.micMuted = !s.privacy.micMuted; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'privacy:ai') { s.privacy.aiMuted = !s.privacy.aiMuted; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (id === 'privacy:screen') { s.privacy.screenHidden = !s.privacy.screenHidden; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (args.msg?.type === 'panel_local_add') {
+        const nid = args.msg.label.toLowerCase().replace(/[^a-z0-9]+/g, '-') || `api-${Date.now()}`;
+        s.localServers = [...s.localServers, { id: nid, label: args.msg.label, custom: true, baseUrl: args.msg.baseUrl, on: true, note: '' }];
+        setTimeout(() => { window.__panel({ kind: 'state', state: s }); window.__panel({ kind: 'note', text: `Added custom API “${args.msg.label}”.` }); }, 80);
+      }
+      if (id.startsWith('local:remove:')) { const rid = id.slice(13); s.localServers = s.localServers.filter((x) => !(x.custom && x.id === rid)).map((x) => (x.id === rid ? { ...x, on: false } : x)); setTimeout(() => window.__panel({ kind: 'state', state: s }), 80); }
+      if (args.msg?.type === 'panel_custom_voice_add') {
+        const nid = args.msg.label.toLowerCase().replace(/[^a-z0-9]+/g, '-') || `voice-${Date.now()}`;
+        const vs = (args.msg.voices || args.msg.voice || 'alloy').split(',').map((x) => x.trim()).filter(Boolean);
+        const item = { id: nid, label: args.msg.label, baseUrl: args.msg.baseUrl, model: args.msg.model || 'tts-1', voice: args.msg.voice || vs[0] || 'alloy', voices: vs.length ? vs : ['alloy'] };
+        s.customVoiceApis = [...s.customVoiceApis, item]; s.customVoiceId = nid;
+        setTimeout(() => { window.__panel({ kind: 'state', state: s }); window.__panel({ kind: 'note', text: `Added custom voice API “${item.label}”.` }); }, 80);
+      }
+      if (args.msg?.type === 'panel_privacy_cmd' && s.privacy?.commands?.[args.msg.action]) {
+        s.privacy.commands[args.msg.action] = args.msg.phrases.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+        setTimeout(() => { window.__panel({ kind: 'state', state: s }); window.__panel({ kind: 'note', text: 'Updated privacy voice commands.' }); }, 80);
+      }
       if (id.startsWith('studiovoice:') && s.studio) { s.studio.voice = id.slice(12) === 'default' ? null : id.slice(12); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'secondbrainclear') { s.secondBrain = { saved: null, using: null, missing: false, found: [] }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       // The Second brain page's checks and saves, answered with sample results (everything there, or to be made).

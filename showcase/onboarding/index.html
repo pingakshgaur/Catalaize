@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Welcome to Jarvis</title>
+<title>Welcome to Catalaize</title>
 <link rel="stylesheet" href="onboarding.css">
 </head>
 <body>
@@ -56,17 +56,10 @@
 
     <section class="step" id="step-ai" data-name="Connect AI" aria-labelledby="h-2" hidden>
       <h1 id="h-2">Give me a brain</h1>
-      <div class="providers two" id="ai-version" role="radiogroup" aria-label="Which version of Jarvis"></div>
+      <div class="providers two" id="ai-version" role="radiogroup" aria-label="Which version of Catalaize"></div>
       <p class="lead" id="ai-lead">Sign in with an AI account you have. Using GG Coder? You're already in.</p>
       <div class="providers" id="providers"></div>
       <div class="providers keys" id="key-providers" hidden></div>
-      <form class="inline" id="code-form" hidden>
-        <label for="code-input" id="code-label">Paste the code from your browser</label>
-        <div class="field-row">
-          <span class="px field"><input id="code-input" autocomplete="off" spellcheck="false"></span>
-          <button class="px btn primary" type="submit">Submit</button>
-        </div>
-      </form>
       <form class="inline" id="key-form" hidden>
         <div class="label-row">
           <label for="key-input" id="key-label">API key</label>
@@ -84,7 +77,7 @@
 
     <section class="step" id="step-voice" data-name="Replies" aria-labelledby="h-voice" hidden>
       <h1 id="h-voice">How should I reply?</h1>
-      <p class="lead" id="voice-lead">Text shows in my bubbles. Voice also says it out loud. Change it any time in the Jarvis panel.</p>
+      <p class="lead" id="voice-lead">Text shows in my bubbles. Voice also says it out loud. Change it any time in the Catalaize panel.</p>
       <div class="providers two" id="replies" role="radiogroup" aria-labelledby="h-voice"></div>
       <div class="tts-row" id="tts-row" hidden>
         <span id="tts-h">Spoken by</span>
@@ -102,7 +95,7 @@
       <form class="inline" id="fish-form" hidden>
         <div class="label-row">
           <label for="fish-input" id="fish-label">Fish Audio API key</label>
-          <button class="link" type="button" id="fish-link">Get a free key (affiliate link)</button>
+          <button class="link" type="button" id="fish-link">Get a free key</button>
         </div>
         <div class="field-row">
           <span class="px field"><input id="fish-input" type="password" placeholder="Paste your key" autocomplete="off" spellcheck="false" maxlength="1000" aria-describedby="fish-note"></span>
@@ -175,17 +168,17 @@
 
     <section class="step" id="step-chat" data-name="About you" aria-labelledby="chat-q" hidden>
       <p class="count" id="chat-count"></p>
-      <h1 id="chat-q">Getting to know you</h1>
-      <p class="lead chat-lead" id="chat-lead"></p>
+      <h1 id="chat-q" dir="auto">Getting to know you</h1>
+      <p class="lead chat-lead" id="chat-lead" dir="auto"></p>
       <p class="waiting chat-busy" id="chat-busy" hidden><span class="led busy"></span> Thinking</p>
       <!-- Each turn read out once it's all in, not word by word as it reveals. -->
       <p class="sr-only" id="chat-say" aria-live="polite"></p>
       <form class="inline chat-form" id="chat-form" hidden>
         <label for="chat-input" class="sr-only">Your answer</label>
         <div class="field-row">
-          <span class="px field"><input id="chat-input" maxlength="500" autocomplete="off" placeholder="Type your answer…"></span>
+          <span class="px field"><input id="chat-input" dir="auto" maxlength="500" autocomplete="off" placeholder="Type your answer…"></span>
         </div>
-        <p class="chat-hint" id="chat-hint" hidden></p>
+        <p class="chat-hint" id="chat-hint" dir="auto" hidden></p>
         <p class="chat-talk" id="chat-talk" hidden><span>Or hold</span> <span id="chat-talk-keys"></span> <span>and talk</span><span class="meter" id="chat-meter" aria-hidden="true"></span></p>
       </form>
       <div class="chat-facts" id="chat-facts" hidden>
@@ -204,7 +197,7 @@
         </div>
       </div>
       <p class="error" id="brain-error" role="alert" hidden></p>
-      <p class="note">It stays on this computer. Change it any time on the Second brain page of the Jarvis panel.</p>
+      <p class="note">It stays on this computer. Change it any time on the Second brain page of the Catalaize panel.</p>
     </section>
     <section class="step" id="step-find" data-name="Find me" aria-labelledby="h-4" hidden>
       <h1 id="h-4">Find me up here</h1>
@@ -219,6 +212,15 @@
       <button class="link" type="button" id="find-show" hidden>Always show my icon</button>
       <dl class="recap" id="recap"></dl>
     </section>
+
+    <form class="inline" id="code-form" hidden>
+      <label for="code-input" id="code-label">Paste the code from your browser</label>
+      <div class="field-row">
+        <span class="px field"><input id="code-input" dir="auto" autocomplete="off" spellcheck="false"></span>
+        <button class="px btn primary" type="submit">Submit</button>
+        <button class="px btn ghost" type="button" id="code-cancel">Cancel</button>
+      </div>
+    </form>
 
     <footer class="nav">
       <button class="btn text" type="button" id="back">Back</button>

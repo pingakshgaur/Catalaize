@@ -45,10 +45,16 @@ fn with_bitmap(w: i32, h: i32, draw: impl FnOnce(HDC) -> bool) -> Option<Shot> {
             ReleaseDC(None, screen);
             return None;
         };
+        let n = (w as usize).checked_mul(h as usize).and_then(|v| v.checked_mul(4));
+        if bits.is_null() || n.is_none() {
+            let _ = DeleteObject(bmp.into());
+            let _ = DeleteDC(mem);
+            ReleaseDC(None, screen);
+            return None;
+        }
         let old = SelectObject(mem, bmp.into());
         let ok = draw(mem);
-        let n = (w * h * 4) as usize;
-        let mut rgba = std::slice::from_raw_parts(bits as *const u8, n).to_vec();
+        let mut rgba = if ok { std::slice::from_raw_parts(bits as *const u8, n.unwrap()).to_vec() } else { Vec::new() };
         SelectObject(mem, old);
         let _ = DeleteObject(bmp.into());
         let _ = DeleteDC(mem);

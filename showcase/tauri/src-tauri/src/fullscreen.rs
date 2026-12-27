@@ -47,7 +47,7 @@ pub(crate) fn watch(app: AppHandle) {
                 return;
             }
             n = n.wrapping_add(1);
-            let on = game_in_front();
+            let on = game_in_front(&app);
             let was = GAME.swap(on, Ordering::Relaxed);
             if on != was {
                 eprintln!("[fullscreen] game {}", if on { "in front" } else { "gone" });
@@ -70,18 +70,32 @@ pub(crate) fn watch(app: AppHandle) {
     });
 }
 
+/// Frontmost application's PID, read on the main thread (AppKit requires main-thread access).
+fn frontmost_pid(app: &AppHandle) -> Option<i32> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let _ = app.run_on_main_thread(move || {
+        let pid = autoreleasepool(|_| unsafe {
+            let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let front: *mut AnyObject = msg_send![ws, frontmostApplication];
+            if front.is_null() {
+                None
+            } else {
+                let p: i32 = msg_send![front, processIdentifier];
+                Some(p)
+            }
+        });
+        let _ = tx.send(pid);
+    });
+    rx.recv_timeout(Duration::from_millis(250)).ok().flatten()
+}
+
 /// The app in front has a window above the normal level covering a whole screen.
-fn game_in_front() -> bool {
+fn game_in_front(app: &AppHandle) -> bool {
+    let Some(pid) = frontmost_pid(app) else { return false };
+    if pid == std::process::id() as i32 {
+        return false;
+    }
     autoreleasepool(|_| unsafe {
-        let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
-        let front: *mut AnyObject = msg_send![ws, frontmostApplication];
-        if front.is_null() {
-            return false;
-        }
-        let pid: i32 = msg_send![front, processIdentifier];
-        if pid == std::process::id() as i32 {
-            return false;
-        }
         let displays = displays();
         let list = CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | EXCLUDE_DESKTOP, 0);
         if list.is_null() {

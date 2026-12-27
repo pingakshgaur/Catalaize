@@ -7,8 +7,12 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 /** 'dot' | 'circle' | 'scribble' | 'underline' | 'line' | 'curve' */
 export function shapeOf(pts) {
   if (!pts?.length) return null;
-  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
-  const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  const w = maxX - minX, h = maxY - minY;
   const diag = Math.hypot(w, h);
   if (diag < 12) return 'dot';
   let len = 0, turns = 0, prev = null;

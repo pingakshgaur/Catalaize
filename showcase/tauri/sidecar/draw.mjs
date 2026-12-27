@@ -3,7 +3,7 @@
 // small SMILES reader for molecules, a small LaTeX reader for maths, the layering of flow diagrams and the countries a
 // map can show. No model-written code ever runs: the overlay only draws these structures.
 import { z } from 'zod';
-import { checkUrl } from './safety.mjs';
+import { checkFetch } from './safety.mjs';
 import { COUNTRIES } from './countries.mjs';
 
 export const LIMITS = { beats: 12, marks: 40, points: 200, parts3d: 40, atoms: 120, photoBytes: 800_000, iconBytes: 64_000,
@@ -323,11 +323,16 @@ export async function resolveTargets(beats, look) {
           let hits = await look.textAll(m.at.text);
           // within: only the ones in that part of the screenshot (x, y its centre, w, h its size).
           if (m.at.within) {
-            const { x, y, w, h } = m.at.within, a = await look.pixel(x - w / 2, y - h / 2), z2 = await look.pixel(x + w / 2, y + h / 2);
+            const { x, y, w, h } = m.at.within;
+            if (w <= 0 || h <= 0) throw new Error('within needs positive w and h.');
+            const a = await look.pixel(x - w / 2, y - h / 2), z2 = await look.pixel(x + w / 2, y + h / 2);
             hits = hits.filter(({ bounds: [bx, by, bw, bh] }) => bx + bw / 2 >= a[0] && bx + bw / 2 <= z2[0] && by + bh / 2 >= a[1] && by + bh / 2 <= z2[1]);
           }
           if (!hits.length) throw new Error(`"${m.at.text}" isn't on screen${m.at.within ? ' in that area' : ''}.`);
-          return hits.slice(0, m.at.every ? LIMITS.marks : 1).map((h) => ({ ...m, from: j, at: { rect: h.bounds.map((v) => Math.round(v)), r: shapeRadius(h.bounds[2], h.bounds[3], 'text', m.r), role: 'text', name: String(m.at.text) } }));
+          const extra = {};
+          if (m.to && hasAt(m.to)) extra.to = await resolveTarget(m.to, look);
+          if (m.tie && hasAt(m.tie)) extra.tie = await resolveTarget(m.tie, look);
+          return hits.slice(0, m.at.every ? LIMITS.marks : 1).map((h) => ({ ...m, ...extra, from: j, at: { rect: h.bounds.map((v) => Math.round(v)), r: shapeRadius(h.bounds[2], h.bounds[3], 'text', m.r), role: 'text', name: String(m.at.text) } }));
         }
         // from: which of the beat's marks it was made from (every can turn one into several).
         const o = { ...m, from: j };
@@ -454,7 +459,7 @@ export const describeParts = (entries) => entries.map(([id, p]) => `${id} ${p.de
 async function getChecked(url, { fetchImpl = fetch, max, accept }) {
   let at = String(url), res;
   for (let hop = 0; ; hop++) {
-    const v = checkUrl(at);
+    const v = await checkFetch(at);
     if (v.level === 'block') throw new Error(`Blocked for safety: ${v.reason}`);
     res = await fetchImpl(at, { headers: { 'user-agent': 'Jarvis-Sidekick', accept }, redirect: 'manual', signal: AbortSignal.timeout(10_000) });
     const next = res.status >= 300 && res.status < 400 && res.headers.get('location');
@@ -465,7 +470,21 @@ async function getChecked(url, { fetchImpl = fetch, max, accept }) {
   if (!res.ok) throw new Error(`${res.status} from ${new URL(at).hostname}`);
   const len = +(res.headers.get('content-length') ?? 0);
   if (max && len > max) throw new Error('That picture is too big.');
-  const buf = Buffer.from(await res.arrayBuffer());
+  let buf;
+  if (max && res.body?.getReader) {
+    const reader = res.body.getReader(), chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) { await reader.cancel().catch(() => {}); throw new Error('That picture is too big.'); }
+      chunks.push(value);
+    }
+    buf = Buffer.concat(chunks, total);
+  } else {
+    buf = Buffer.from(await res.arrayBuffer());
+  }
   if (max && buf.length > max) throw new Error('That picture is too big.');
   return { buf, type: String(res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase(), url: at };
 }
@@ -518,7 +537,7 @@ export function createPhotos({ fetchImpl = fetch, max = 12 } = {}) {
     get: async (m) => seen.get(key(m)) ?? photoFor({ query: m.query, url: m.url }, { fetchImpl }),
   };
 }
-const icons = new Map();
+const icons = new Map(), MAX_ICONS = 200;
 /** A site's favicon as a data URL (cached), or null: the overlay draws a dot instead. */
 export async function faviconFor(link, { fetchImpl = fetch } = {}) {
   let host;
@@ -526,6 +545,7 @@ export async function faviconFor(link, { fetchImpl = fetch } = {}) {
   if (icons.has(host)) return icons.get(host);
   const got = await imageData(`https://${host}/favicon.ico`, { fetchImpl, max: LIMITS.iconBytes }).catch(() => null);
   icons.set(host, got);
+  while (icons.size > MAX_ICONS) icons.delete(icons.keys().next().value);
   return got;
 }
 
@@ -551,7 +571,7 @@ export function parseSmiles(s) {
   while (i < str.length) {
     const ch = str[i];
     if (ch === '(') { if (prev == null) fail('a branch before any atom'); stack.push(prev); i++; continue; }
-    if (ch === ')') { if (!stack.length) fail('a ) without its ('); prev = stack.pop(); i++; continue; }
+    if (ch === ')') { if (!stack.length) fail('a ) without its ('); if (bond != null) fail('a bond right before )'); prev = stack.pop(); i++; continue; }
     if (ch === '-' || ch === '=' || ch === '#' || ch === ':') { if (bond != null) fail('two bonds in a row'); bond = { '-': 1, '=': 2, '#': 3, ':': 1.5 }[ch]; i++; continue; }
     if (/[0-9%]/.test(ch)) {
       if (prev == null) fail('a ring number before any atom');
@@ -560,6 +580,8 @@ export function parseSmiles(s) {
       if (rings.has(n)) {
         const o = rings.get(n); rings.delete(n);
         if (o.at === prev) fail('a ring closing on itself');
+        if (bond != null && o.bond != null && bond !== o.bond) fail('mismatched ring bond orders');
+        if (bonds.some((x) => (x.a === o.at && x.b === prev) || (x.a === prev && x.b === o.at))) fail('duplicate bond between atoms');
         const order = bond ?? o.bond ?? (atoms[o.at].arom && atoms[prev].arom ? 1.5 : 1);
         bonds.push({ a: o.at, b: prev, order }); bond = null;
       } else { rings.set(n, { at: prev, bond }); bond = null; }
@@ -700,12 +722,20 @@ export function resolveRegion(m) {
   const pins = (m.pins ?? []).filter((p) => Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180);
   let box = null, named = false;
   const join = (b) => { box = box ? [Math.min(box[0], b[0]), Math.min(box[1], b[1]), Math.max(box[2], b[2]), Math.max(box[3], b[3])] : [...b]; };
-  for (const piece of String(m.region ?? '').split(/,|;|\band\b|&/i).map(normName).filter(Boolean)) {
-    const r = REGIONS[REGION_ALSO[piece] ?? piece];
-    if (r) { join(r); named = true; continue; }
-    let i;
-    try { i = findCountry(piece); } catch (e) { throw new Error(`region: ${e.message} Regions by name: ${Object.keys(REGIONS).join(', ')}.`); }
-    join(COUNTRIES[i].b);
+  for (const chunk of String(m.region ?? '').split(/,|;/).map(normName).filter(Boolean)) {
+    // Check whole chunk before splitting on "and"/"&" so countries like "Bosnia and Herzegovina" or "Trinidad and Tobago" resolve intact.
+    const wholeR = REGIONS[REGION_ALSO[chunk] ?? chunk];
+    if (wholeR) { join(wholeR); named = true; continue; }
+    let wholeIdx = null;
+    try { wholeIdx = findCountry(chunk); } catch {}
+    if (wholeIdx != null) { join(COUNTRIES[wholeIdx].b); continue; }
+    for (const piece of chunk.split(/\band\b|&/i).map(normName).filter(Boolean)) {
+      const r = REGIONS[REGION_ALSO[piece] ?? piece];
+      if (r) { join(r); named = true; continue; }
+      let i;
+      try { i = findCountry(piece); } catch (e) { throw new Error(`region: ${e.message} Regions by name: ${Object.keys(REGIONS).join(', ')}.`); }
+      join(COUNTRIES[i].b);
+    }
   }
   const fitted = !!box;
   // Pins are always in view; shaded countries too unless a region was named (a few countries coloured in on a world map).
@@ -753,7 +783,15 @@ export function parseTex(src) {
   const sym = (ch, k) => node({ t: 's', s: ch, k });
   const ws = () => { while (i < s.length && /\s/.test(s[i])) i++; };
   // What a command takes: {…}, or the single thing after it (\frac12, x^2).
-  const arg = (depth) => { ws(); if (i >= s.length) fail('something is missing at the end'); return atom(depth, true) ?? arg(depth); };
+  const arg = (depth) => {
+    for (let skipped = 0; skipped <= LIMITS.tex; skipped++) {
+      ws();
+      if (i >= s.length) fail('something is missing at the end');
+      const a = atom(depth, true);
+      if (a != null) return a;
+    }
+    fail('too long for one step; split it over two');
+  };
   const braced = (depth) => { ws(); if (s[i] !== '{') fail('expected {'); return atom(depth); };
   const fence = () => {
     ws();

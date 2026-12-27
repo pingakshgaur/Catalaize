@@ -7,10 +7,10 @@ const mac = aboutJarvis({ ...base, mac: true, snap: true, pointer: true, voice: 
 const win = aboutJarvis(base);
 const linux = aboutJarvis({ ...base, linux: true, voice: true, wake: true });
 assert.match(mac, /lives in the menu bar at the top of the screen/);
-assert.match(mac, /Show JARVIS, Ask JARVIS…, Ask About an Area…, Stop, Quit Jarvis/);
+assert.match(mac, /Show JARVIS, Ask JARVIS…, Ask About an Area…, Stop, Quit Catalaize/);
 assert.match(mac, /Look: JARVIS, GlayOS or Sarah/);
 assert.match(mac, /Wake word \(say "Hey Jarvis"/);
-assert.match(mac, /Voice Provider: Fish Audio, Gemini or VoiceStudio/);
+assert.match(mac, /Voice Provider:.*Fish Audio, Gemini or VoiceStudio/);
 assert.match(win, /bottom right of the taskbar/);
 assert.ok(!/Ask About an Area|Wake word|Voice Control|Cursor, a little arrow/.test(win), 'features this copy lacks are left out');
 assert.match(linux, /AppIndicator extension/);

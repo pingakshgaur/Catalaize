@@ -2,10 +2,10 @@
 // (voice/main.swift, WakeWord.setName) applies the same rule; this one turns a typed name into one to save, or says
 // why not, before it gets that far.
 export const DEFAULT_WAKE_NAME = 'Jarvis';
-// Words people say all the time: as a wake name, "Hey there"-style chatter would wake Jarvis.
+// Words people say all the time — plus Catalaize/Catalyze (the software name, never an AI wake word).
 const COMMON = new Set(['hello', 'there', 'okay', 'yeah', 'thanks', 'sorry', 'right', 'what', 'this', 'that', 'with', 'have',
   'just', 'like', 'about', 'would', 'could', 'really', 'maybe', 'guys', 'everyone', 'everybody', 'buddy', 'listen', 'look',
-  'siri', 'alexa', 'google']);
+  'siri', 'alexa', 'google', 'catalaize', 'catalyze']);
 
 /** Typed text → { ok: true, name } (name '' means back to Jarvis) or { ok: false, why }. */
 export function cleanWakeName(raw) {
@@ -20,4 +20,13 @@ export function cleanWakeName(raw) {
   return { ok: true, name: w[0].toUpperCase() + w.slice(1).toLowerCase() };
 }
 
-export const wakeName = (config) => config?.wakeName || DEFAULT_WAKE_NAME;
+// The selected AI avatar's single-word wake name (e.g. "Rita X" → "Rita", "JARVIS" → "Jarvis").
+// Never listens for "Catalaize" or "Catalyze" — only the selected AI avatar's own name (or user's explicit wakeName).
+const AVATAR_WAKE = { jarvis: 'Jarvis', glayos: 'Glayos', ultren: 'Ultren', sarah: 'Sarah', adrian: 'Adrian', rita: 'Rita' };
+export const avatarWakeName = (look) => AVATAR_WAKE[look] || DEFAULT_WAKE_NAME;
+export const wakeName = (config) => {
+  const custom = config?.wakeName;
+  if (custom && !/^catal(?:ai|y)ze$/i.test(custom)) return custom;
+  if (config?.look && AVATAR_WAKE[config.look]) return AVATAR_WAKE[config.look];
+  return DEFAULT_WAKE_NAME;
+};

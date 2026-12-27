@@ -20,7 +20,7 @@ export function snoozeUntil(until, due, now = Date.now()) {
     if (d.getTime() <= now) d.setDate(d.getDate() + 1);
     t = d.getTime();
   } else {
-    const rel = /^\d+(\.\d+)?\s*[a-z]+/.test(s) ? `in ${s}` : s; // "10 minutes" is "in 10 minutes"
+    const rel = /^(?:\d+(?:\.\d+)?\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)\s*)+$/.test(s) ? `in ${s}` : s; // "10 minutes" is "in 10 minutes"
     t = parseDue(rel, now);
   }
   return t != null && t > now ? t : undefined;

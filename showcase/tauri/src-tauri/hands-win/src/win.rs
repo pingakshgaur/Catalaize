@@ -133,7 +133,9 @@ fn file_description(path: &str) -> Option<String> {
     let mut langs = vec![];
     if let Some((ptr, len)) = query("\\VarFileInfo\\Translation") {
         for i in 0..(len as usize / 4) {
-            let (lang, cp) = unsafe { (*(ptr as *const u16).add(i * 2), *(ptr as *const u16).add(i * 2 + 1)) };
+            let off = i * 4;
+            let lang = u16::from_ne_bytes(unsafe { [*(ptr.add(off)), *(ptr.add(off + 1))] });
+            let cp = u16::from_ne_bytes(unsafe { [*(ptr.add(off + 2)), *(ptr.add(off + 3))] });
             langs.push(format!("{lang:04x}{cp:04x}"));
         }
     }
@@ -141,7 +143,10 @@ fn file_description(path: &str) -> Option<String> {
     for l in langs {
         if let Some((ptr, len)) = query(&format!("\\StringFileInfo\\{l}\\FileDescription")) {
             if len > 1 {
-                let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr as *const u16, len as usize - 1) });
+                let words: Vec<u16> = (0..(len as usize - 1))
+                    .map(|i| u16::from_ne_bytes(unsafe { [*(ptr.add(i * 2)), *(ptr.add(i * 2 + 1))] }))
+                    .collect();
+                let s = String::from_utf16_lossy(&words);
                 let s = s.trim_matches(char::from(0)).trim().to_string();
                 if !s.is_empty() {
                     return Some(s);
@@ -161,7 +166,11 @@ pub fn proc_names(pid: u32) -> (String, String) {
     }
     let path = exe_path(pid).unwrap_or_default();
     let file = path.rsplit(['\\', '/']).next().unwrap_or("").to_string();
-    let exe = file.strip_suffix(".exe").or_else(|| file.strip_suffix(".EXE")).unwrap_or(&file).to_string();
+    let exe = if file.len() >= 4 && file[file.len() - 4..].eq_ignore_ascii_case(".exe") {
+        file[..file.len() - 4].to_string()
+    } else {
+        file.clone()
+    };
     let app = file_description(&path).filter(|d| !d.eq_ignore_ascii_case(&file)).unwrap_or_else(|| exe.clone());
     let v = (if app.is_empty() { "?".into() } else { app }, exe);
     cache.lock().unwrap().insert(pid, v.clone());
@@ -355,7 +364,14 @@ pub fn front_hands_off() -> Option<&'static str> {
     if class_of(h) == "ApplicationFrameWindow" {
         pid = real_pid(h, pid);
     }
-    hands_off(&proc_names(pid).1)
+    let (_, exe) = proc_names(pid);
+    if let Some(name) = hands_off(&exe) {
+        return Some(name);
+    }
+    if exe.eq_ignore_ascii_case("ApplicationFrameHost") && text_of(h).eq_ignore_ascii_case("Settings") {
+        return Some("Settings");
+    }
+    None
 }
 
 pub fn win_info(w: &Win) -> Value {
@@ -445,9 +461,37 @@ pub fn bring_to_front(w: &Win) -> bool {
     front_pid() == Some(w.pid)
 }
 
-/// The topmost window (not Jarvis) under a screen point.
+/// The topmost visible window (not Jarvis) under a screen point — includes small/tool windows so HANDS_OFF
+/// dialogs and popups cannot be clicked through.
 pub fn window_at(x: f64, y: f64) -> Option<Win> {
-    windows().into_iter().find(|w| w.r.contains(x, y))
+    top_level().into_iter().find_map(|h| {
+        unsafe {
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || cloaked(h) {
+                return None;
+            }
+        }
+        let class = class_of(h);
+        if SHELL.contains(&class.as_str()) {
+            return None;
+        }
+        let r = px_to_pt(frame_px(h));
+        if !r.contains(x, y) {
+            return None;
+        }
+        let mut pid = pid_of(h);
+        let title = text_of(h);
+        if class == "ApplicationFrameWindow" {
+            pid = real_pid(h, pid);
+        }
+        let (mut app, exe) = proc_names(pid);
+        if is_jarvis(pid, &exe) {
+            return None;
+        }
+        if exe.eq_ignore_ascii_case("ApplicationFrameHost") && !title.is_empty() {
+            app = title.clone();
+        }
+        Some(Win { id: h.0 as isize as i64, pid, app, exe, title, r })
+    })
 }
 
 pub fn front_title() -> String {

@@ -21,7 +21,8 @@ pub struct Resampler {
 
 impl Resampler {
     pub fn new(rate: u32) -> Self {
-        Resampler { step: rate as f64 / RATE as f64, next: 0.0, base: 0, hist: Vec::new() }
+        let safe_rate = rate.max(1);
+        Resampler { step: safe_rate as f64 / RATE as f64, next: 0.0, base: 0, hist: Vec::new() }
     }
 
     pub fn push(&mut self, input: &[f32], out: &mut Vec<f32>) {
@@ -81,7 +82,9 @@ impl Sink {
         if let Some(r) = self.resampler.as_mut() {
             r.push(&self.mono, &mut self.out);
         }
-        self.buf.lock().unwrap().extend_from_slice(&self.out);
+        let mut guard = self.buf.lock().unwrap_or_else(|e| e.into_inner());
+        guard.extend_from_slice(&self.out);
+        drop(guard);
         let _ = self.tx.send(Ev::Level(level));
     }
 }
@@ -147,6 +150,9 @@ pub fn read_wav(path: &Path) -> Result<(Vec<f32>, u32), String> {
     let raw: Vec<f32> = match spec.sample_format {
         hound::SampleFormat::Float => r.samples::<f32>().map(|s| s.unwrap_or(0.0)).collect(),
         hound::SampleFormat::Int => {
+            if spec.bits_per_sample == 0 || spec.bits_per_sample > 32 {
+                return Err(format!("unsupported WAV bit depth: {}", spec.bits_per_sample));
+            }
             let scale = (1i64 << (spec.bits_per_sample - 1)) as f32;
             r.samples::<i32>().map(|s| s.unwrap_or(0) as f32 / scale).collect()
         }

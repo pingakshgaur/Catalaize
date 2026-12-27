@@ -31,6 +31,7 @@ export function describe(name, args = {}) {
     case 'snooze_reminder': return ['Snoozing a reminder', 'Snoozed a reminder'];
     case 'use_skill': return [`Following ${short(args.name)}`, `Followed ${short(args.name)}`];
     case 'save_skill': return [`Learning ${short(args.name)}`, `Learned: ${short(args.name)}`];
+    case 'install_skill': return [args.name ? `Installing ${short(args.name)}` : 'Installing a skill', args.name ? `Installed ${short(args.name)}` : 'Installed a skill'];
     case 'forget_skill': return ['Forgetting a skill', 'Forgot a skill'];
     case 'add_connection': return args.name ? [`Connecting ${short(args.name)}`, `Connected ${short(args.name)}`] : ['Checking connections', 'Checked connections'];
     case 'remove_connection': return [`Removing ${short(args.name)}`, `Removed ${short(args.name)}`];
@@ -40,7 +41,7 @@ export function describe(name, args = {}) {
     case 'update_job': return args.action === 'run_now' ? ['Starting a job', 'Started a job'] : ['Updating a job', 'Updated a job'];
     case 'open': {
       const t = String(args.target ?? '');
-      const what = /^https?:\/\//i.test(t) ? host(t) : short(base(t));
+      const what = /^https?:\/\//i.test(t) ? host(t) : /^mailto:/i.test(t) ? 'an email' : short(base(t));
       return [`Opening ${what}`, `Opened ${what}`];
     }
     default: return null;

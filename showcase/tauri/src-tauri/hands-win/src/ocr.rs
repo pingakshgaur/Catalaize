@@ -35,7 +35,7 @@ pub fn ocr_find(win: Option<&Win>, needle: &str, all: bool) -> Result<Vec<Value>
     let src = if long > max {
         let k = max as f64 / long as f64;
         let img = RgbaImage::from_raw(shot.w as u32, shot.h as u32, shot.rgba.clone()).ok_or("bad picture")?;
-        let r = image::imageops::resize(&img, (shot.w as f64 * k) as u32, (shot.h as f64 * k) as u32, FilterType::Triangle);
+        let r = image::imageops::resize(&img, ((shot.w as f64 * k).round() as u32).max(1), ((shot.h as f64 * k).round() as u32).max(1), FilterType::Triangle);
         small = Shot { w: r.width() as usize, h: r.height() as usize, rgba: r.into_raw() };
         &small
     } else {

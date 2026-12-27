@@ -10,17 +10,19 @@ export const LISTEN_MS = 12_000;
  * question with the area's image. → 'spoken', 'typed' or 'dropped' (Escape).
  */
 export async function listenThenAsk({ pending, drop, voice, listen, ask, enqueue, ms = LISTEN_MS, step = 150 }) {
+  const mine = pending();
+  if (!mine) return 'dropped';
   if (voice) {
-    pending().waitingVoice = true;
+    mine.waitingVoice = true;
     listen();
     const t0 = Date.now();
-    while (pending()?.waitingVoice && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, step));
-    if (!pending()) return 'spoken';
-    pending().waitingVoice = false;
+    while (pending() === mine && mine.waitingVoice && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, step));
+    if (pending() !== mine) return 'spoken';
+    mine.waitingVoice = false;
   }
   const q = await ask({ placeholder: 'What about this?' });
   const s = pending();
-  if (!s) return 'spoken'; // already sent by voice
+  if (s !== mine) return 'spoken'; // already sent by voice or replaced
   drop();
   if (q === null) return 'dropped';
   enqueue(q.trim() || 'What is this? Explain it simply.', { image: s.image });

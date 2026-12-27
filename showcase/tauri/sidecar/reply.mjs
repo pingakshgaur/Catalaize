@@ -96,7 +96,7 @@ export class ThoughtFilter {
       const gap = this.buf.indexOf('\n\n\n');
       if (!plan || (para >= 0 && (gap < 0 || para < gap))) { this.state = 'pass'; out += this.held + this.buf; this.buf = ''; this.held = ''; return out; }
       if (gap < 0) {
-        if (this.held.length + this.buf.length > BODY_MAX) { this.state = 'pass'; out += this.held + this.buf; this.buf = ''; }
+        if (this.held.length + this.buf.length > BODY_MAX) { this.state = 'pass'; out += this.held + this.buf; this.buf = ''; this.held = ''; }
         return out;
       }
       this.buf = this.buf.slice(gap + 3).replace(/^\n+/, ''); this.state = 'start'; // dropped: look for another one

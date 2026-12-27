@@ -58,7 +58,8 @@ export function rematch(expected, fresh, id) {
   if (!(expected.label ?? '').trim()) return null; // nothing to recognise it by
   const [ex, ey] = expected.bounds ?? [0, 0];
   const hits = fresh.filter((c) => same(expected, c));
-  hits.sort((a, b) => Math.hypot(a.bounds[0] - ex, a.bounds[1] - ey) - Math.hypot(b.bounds[0] - ex, b.bounds[1] - ey));
+  const dist = (c) => (Array.isArray(c.bounds) && c.bounds.length >= 2 ? Math.hypot(c.bounds[0] - ex, c.bounds[1] - ey) : Infinity);
+  hits.sort((a, b) => dist(a) - dist(b));
   return hits[0] ?? null;
 }
 

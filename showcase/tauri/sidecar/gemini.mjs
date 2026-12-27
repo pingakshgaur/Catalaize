@@ -139,6 +139,7 @@ export class GeminiVoice {
       const text = new TextDecoder();
       let rest = '', got = false;
       const line = (l) => {
+        if (this.state === 'done') return;
         // Server-sent events: only the "data:" lines matter ("event:" repeats what's in them; "[DONE]" ends it).
         const s = l.replace(/^data:\s*/, '').trim();
         if (s[0] !== '{') return;
@@ -156,8 +157,12 @@ export class GeminiVoice {
         if (this.state === 'done') return;
         const lines = (rest + text.decode(part, { stream: true })).split('\n');
         rest = lines.pop();
-        for (const l of lines) line(l);
+        for (const l of lines) {
+          if (this.state === 'done') return;
+          line(l);
+        }
       }
+      if (this.state === 'done') return;
       line(rest);
       if (!got) throw new Error('Gemini sent no audio');
     } catch (e) {

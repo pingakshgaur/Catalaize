@@ -13,34 +13,35 @@ const verdict = (level, reason = '') => ({ level, reason });
 
 // Secrets: keys, tokens, passwords, browser cookies and the keychain. Never read, never sent anywhere.
 const SECRET = [
-  /(^|\/)\.ssh(\/|$)/, /(^|\/)\.gnupg(\/|$)/, /(^|\/)\.aws(\/|$)/, /(^|\/)\.azure(\/|$)/, /(^|\/)\.kube\/config$/,
-  /(^|\/)\.docker\/config\.json$/, /(^|\/)\.netrc$/, /(^|\/)\.npmrc$/, /(^|\/)\.pypirc$/, /(^|\/)\.git-credentials$/,
-  /(^|\/)\.config\/gh(\/|$)/, /(^|\/)\.config\/gcloud(\/|$)/, /(^|\/)\.gg\/auth\.json$/, /(^|\/)Jarvis\/Data\/secrets\.json$/i, /(^|\/)\.tauri(\/|$)/,
-  /(^|\/)Library\/Keychains(\/|$)/, /(^|\/)Library\/Cookies(\/|$)/, /\/(Cookies|Login Data|Web Data)(-journal)?$/,
-  /(^|\/)\.env(\.[\w-]+)?$/, /\.(pem|p12|pfx|key|keystore|jks)$/i, /(^|\/)id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/,
-  /(^|\/)\.(bash|zsh|fish)_history$/, /(^|\/)\.zsh_sessions(\/|$)/,
+  /(^|\/)\.ssh(\/|$)/i, /(^|\/)\.gnupg(\/|$)/i, /(^|\/)\.aws(\/|$)/i, /(^|\/)\.azure(\/|$)/i, /(^|\/)\.kube\/config$/i,
+  /(^|\/)\.docker\/config\.json$/i, /(^|\/)\.netrc$/i, /(^|\/)\.npmrc$/i, /(^|\/)\.pypirc$/i, /(^|\/)\.git-credentials$/i,
+  /(^|\/)\.config\/gh(\/|$)/i, /(^|\/)\.config\/gcloud(\/|$)/i, /(^|\/)\.gg\/auth\.json$/i, /(^|\/)Jarvis\/Data\/secrets\.json$/i, /(^|\/)\.tauri(\/|$)/i,
+  /(^|\/)Library\/Keychains(\/|$)/i, /(^|\/)Library\/Cookies(\/|$)/i, /\/(Cookies|Login Data|Web Data)(-journal)?$/i,
+  /(^|\/)\.env(\.[\w-]+)?$/i, /\.(pem|p12|pfx|key|keystore|jks)$/i, /(^|\/)id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i,
+  /(^|\/)\.(bash|zsh|fish)_history$/i, /(^|\/)\.zsh_sessions(\/|$)/i,
   /(^|\/)AppData\/(Roaming\/Microsoft\/(Credentials|Protect|Crypto)|Local\/Microsoft\/Credentials)(\/|$)/i, /\/(User Data|Profiles)\/.*\/(Cookies|Login Data|logins\.json|key4\.db)$/i,
   // Linux: GNOME's keyring and KDE's wallet, pass, the NSS certificate store and Firefox's saved logins and cookies.
-  /(^|\/)\.local\/share\/(keyrings|kwalletd)(\/|$)/, /(^|\/)\.password-store(\/|$)/, /(^|\/)\.pki(\/|$)/,
-  /(^|\/)\.mozilla\/.*\/(cookies\.sqlite|logins\.json|key4\.db|cert9\.db)$/,
+  /(^|\/)\.local\/share\/(keyrings|kwalletd)(\/|$)/i, /(^|\/)\.password-store(\/|$)/i, /(^|\/)\.pki(\/|$)/i,
+  /(^|\/)\.mozilla\/.*\/(cookies\.sqlite|logins\.json|key4\.db|cert9\.db)$/i,
 ];
 // Other apps' private data and synced libraries: reading these sets off macOS privacy prompts.
 const PRIVATE = [
-  /(^|\/)Library\/(Containers|Group Containers|Application Support\/com\.apple\.TCC|Mail|Messages|Safari|Calendars|Photos|Accounts)(\/|$)/,
-  /(^|\/)Pictures\/Photos Library\.photoslibrary(\/|$)/, /(^|\/)Music\/(Music|iTunes)(\/|$)/,
+  /(^|\/)Library\/(Containers|Group Containers|Application Support\/com\.apple\.TCC|Mail|Messages|Safari|Calendars|Photos|Accounts)(\/|$)/i,
+  /(^|\/)Pictures\/Photos Library\.photoslibrary(\/|$)/i, /(^|\/)Music\/(Music|iTunes)(\/|$)/i,
   /(^|\/)AppData\/Local\/Packages(\/|$)/i,
 ];
 // Writing here could let something run on its own later, or break the Mac.
 const NO_WRITE = [
-  /(^|\/)\.(zshrc|zprofile|zshenv|zlogin|bashrc|bash_profile|profile|login|inputrc)$/, /(^|\/)\.config\/fish(\/|$)/,
-  /(^|\/)Library\/(LaunchAgents|LaunchDaemons|StartupItems|Preferences|Keychains|Application Support\/com\.apple)(\/|$)/,
-  /(^|\/)\.gitconfig$/, /(^|\/)\.ssh(\/|$)/, /(^|\/)\.gg(\/|$)/, /(^|\/)Jarvis\/(Skills|Data)(\/|$)/i, /(^|\/)\.tauri(\/|$)/, /\.app(\/|$)/, /(^|\/)crontab$/,
+  /(^|\/)\.(zshrc|zprofile|zshenv|zlogin|bashrc|bash_profile|profile|login|inputrc)$/i, /(^|\/)\.config\/fish(\/|$)/i,
+  /(^|\/)Library\/(LaunchAgents|LaunchDaemons|StartupItems|Preferences|Keychains|Application Support\/com\.apple)(\/|$)/i,
+  /(^|\/)\.gitconfig$/i, /(^|\/)\.config\/git\/config$/i, /(^|\/)\.git\/(hooks(\/|$)|config$)/i, /(^|\/)\.cargo\/config(\.toml)?$/i,
+  /(^|\/)\.ssh(\/|$)/i, /(^|\/)\.gg(\/|$)/i, /(^|\/)Jarvis\/(Skills|Data)(\/|$)/i, /(^|\/)\.tauri(\/|$)/i, /\.app(\/|$)/i, /(^|\/)crontab$/i,
   /\/Start Menu\/Programs\/Startup(\/|$)/i, /(^|\/)Documents\/(Windows)?PowerShell\/.*profile\.ps1$/i, /^[a-z]:\/(Windows|Program Files( \(x86\))?|ProgramData)(\/|$)/i,
   // Linux: what starts at login (autostart entries, systemd user units, session environment), app launchers and
   // D-Bus services (each names a program the desktop runs), and the X session's startup files.
-  /(^|\/)\.config\/(autostart|autostart-scripts|systemd|environment\.d|plasma-workspace\/(env|shutdown))(\/|$)/,
-  /(^|\/)\.local\/share\/(systemd|dbus-1|applications|kservices[56]?)(\/|$)/, /\.desktop$/i,
-  /(^|\/)\.(xprofile|xinitrc|xsession|xsessionrc|pam_environment|bash_login|bash_logout)$/,
+  /(^|\/)\.config\/(autostart|autostart-scripts|systemd|environment\.d|plasma-workspace\/(env|shutdown))(\/|$)/i,
+  /(^|\/)\.local\/share\/(systemd|dbus-1|applications|kservices[56]?)(\/|$)/i, /\.desktop$/i,
+  /(^|\/)\.(xprofile|xinitrc|xsession|xsessionrc|pam_environment|bash_login|bash_logout)$/i,
 ];
 const SYSTEM_ROOTS = ['/System', '/usr', '/bin', '/sbin', '/etc', '/private', '/Library', '/Applications', '/var', '/opt', '/cores'];
 
@@ -49,11 +50,19 @@ const norm = (p, home) => {
   const abs = s === '~' ? h : s.startsWith('~/') ? path.join(h, s.slice(2)) : isAbs(s) ? s : path.join(h, s);
   return path.normalize(abs).replace(/(.)\/$/, '$1');
 };
-const rel = (abs, home) => { const h = slash(home); return abs === h ? '' : abs.startsWith(h + '/') ? abs.slice(h.length + 1) : abs; };
+// Windows ignores trailing dots and spaces on path segments (e.g. "profile.ps1." or ".ssh.").
+const cleanSegs = (p) => p.split('/').map((seg) => (seg === '.' || seg === '..' ? seg : seg.replace(/[. ]+$/, '') || seg)).join('/');
+const rel = (abs, home) => {
+  const h = slash(home);
+  if (abs === h || abs.toLowerCase() === h.toLowerCase()) return '';
+  if (abs.startsWith(h + '/')) return abs.slice(h.length + 1);
+  if (abs.toLowerCase().startsWith(h.toLowerCase() + '/')) return abs.slice(h.length + 1);
+  return abs;
+};
 // Where a path really leads once symlinks are followed (also a dangling link, or a path not made yet): a link in a
-// harmless folder can point into ~/.ssh or a startup file.
+// harmless folder can point into ~/.ssh or a startup file. Returns null if symlink depth exceeds 8 (fail closed).
 function realOf(abs, depth = 0) {
-  if (depth > 8) return abs;
+  if (depth > 8) return null;
   try { return slash(fs.realpathSync.native(abs)); } catch {}
   const rest = [];
   let at = abs;
@@ -73,7 +82,16 @@ function realOf(abs, depth = 0) {
 // The same path and where it really leads: every rule is checked against both.
 // Windows puts a drive on a /-path (/tmp → D:/tmp) and may change letter case: that's the same path, not a link.
 const samePath = (a, b) => { const k = (p) => (process.platform === 'win32' ? p.replace(/^[a-z]:(?=\/)/i, '').toLowerCase() : p); return k(a) === k(b); };
-const bothOf = (abs) => { const r = realOf(abs); return samePath(r, abs) ? [abs] : [abs, r]; };
+const resolveBoth = (abs) => {
+  const r = realOf(abs);
+  if (r === null) return { paths: [abs], tooDeep: true };
+  return { paths: samePath(r, abs) ? [abs] : [abs, r], tooDeep: false };
+};
+const bothOf = (abs) => resolveBoth(abs).paths;
+const matchesAny = (list, paths, home) => paths.some((a) => {
+  const c = cleanSegs(a);
+  return list.some((re) => re.test(rel(a, home)) || re.test(a) || (c !== a && (re.test(rel(c, home)) || re.test(c))));
+});
 
 // Buttons that delete, pay, send or sign out: Sidekick needs the user's yes before clicking one,
 // even if it was asked to "show" it. Kept in sync with RISKY in hands/main.swift.
@@ -96,6 +114,25 @@ export function redactArgs(name, args = {}) {
   if (name === 'use_connection') return { ...args, args: len(args.args) };
   if (name === 'save_skill') return { ...args, steps: len(args.steps) };
   if (name === 'schedule_job') return { ...args, brief: len(args.brief) };
+  if (name === 'run_command') return { ...args, command: len(args.command) };
+  if (name === 'send_agent') return { ...args, brief: len(args.brief) };
+  if (name === 'tell_agent') return { ...args, message: len(args.message) };
+  if (name === 'draw' && Array.isArray(args.beats)) {
+    return {
+      ...args,
+      beats: args.beats.map((b) => (b && Array.isArray(b.marks)
+        ? {
+            ...b,
+            marks: b.marks.map((m) => {
+              if (!m || typeof m !== 'object') return m;
+              if (m.kind === 'type' || m.kind === 'copy') return { ...m, text: len(m.text) };
+              if (m.kind === 'button' && m.action?.do === 'copy') return { ...m, action: { ...m.action, value: len(m.action.value) } };
+              return m;
+            }),
+          }
+        : b)),
+    };
+  }
   return args;
 }
 /** A tool call's 'tool' line in the activity log, the same for Classic and Live: its arguments through redactArgs. */
@@ -104,11 +141,18 @@ export const toolLog = ({ turn, id, name, args }) => ({ turn, id, name, args: re
 /** read_file / list_files / search_files. Returns { level, reason, path }. */
 export function checkRead(p, home, { recursive = false } = {}) {
   home = slash(home);
-  const abs = norm(p, home), all = bothOf(abs), hit = (list) => all.some((a) => list.some((re) => re.test(rel(a, home)) || re.test(a)));
-  if (hit(SECRET)) return { ...verdict(BLOCK, `${p} holds passwords or keys, so I never read it.`), path: abs };
-  if (hit(PRIVATE)) return { ...verdict(BLOCK, `${p} is another app's private data. Reading it sets off macOS privacy prompts.`), path: abs };
-  if (recursive && (abs === home || abs === '/' || /^[a-z]:$/i.test(abs) || abs === path.join(home, 'Library') || abs === path.join(home, 'AppData') || /^(\/Users|\/Volumes|\/home|[a-z]:\/Users)$/i.test(abs))) {
-    return { ...verdict(BLOCK, `Searching all of ${p} reaches into other apps' data and sets off macOS privacy prompts. Pick a specific folder, or use Spotlight (mdfind) to find files by name.`), path: abs };
+  const abs = norm(p, home), { paths: all, tooDeep } = resolveBoth(abs);
+  if (tooDeep) return { ...verdict(BLOCK, `${p} has too many nested links, so I won't read it.`), path: abs };
+  if (matchesAny(SECRET, all, home)) return { ...verdict(BLOCK, `${p} holds passwords or keys, so I never read it.`), path: abs };
+  if (matchesAny(PRIVATE, all, home)) return { ...verdict(BLOCK, `${p} is another app's private data. Reading it sets off macOS privacy prompts.`), path: abs };
+  if (recursive) {
+    const hl = home.toLowerCase();
+    const broad = all.some((a) => {
+      const al = a.toLowerCase();
+      return al === hl || al === '/' || /^[a-z]:\/?$/i.test(al) || al === path.join(hl, 'library') || al === path.join(hl, 'appdata')
+        || /^(\/users|\/volumes|\/home|[a-z]:\/users)$/i.test(al);
+    });
+    if (broad) return { ...verdict(BLOCK, `Searching all of ${p} reaches into other apps' data and sets off macOS privacy prompts. Pick a specific folder, or use Spotlight (mdfind) to find files by name.`), path: abs };
   }
   return { ...verdict(SAFE), path: abs };
 }
@@ -122,8 +166,13 @@ const foldCase = (p) => p.toLowerCase();
 export function inReadOnly(p, home, readOnly = []) {
   if (!readOnly?.length) return false;
   home = slash(home);
-  const all = bothOf(norm(p, home)).map(foldCase);
-  return readOnly.some((d) => { const o = norm(d, home); return [o, realOf(o)].map(foldCase).some((r) => all.some((a) => a === r || a.startsWith(r + '/'))); });
+  const res = resolveBoth(norm(p, home));
+  if (res.tooDeep) return true;
+  const all = res.paths.flatMap((x) => [foldCase(x), foldCase(cleanSegs(x))]);
+  return readOnly.some((d) => {
+    const o = norm(d, home), ro = realOf(o);
+    return [o, ...(ro ? [ro] : [])].map(foldCase).some((r) => all.some((a) => a === r || a.startsWith(r + '/')));
+  });
 }
 
 /** write_file. Existing files need a yes; secrets, startup files and system folders never. `own`: a folder that is
@@ -131,17 +180,21 @@ export function inReadOnly(p, home, readOnly = []) {
  *  `readOnly`: folders nothing may be written in (see inReadOnly). */
 export function checkWrite(p, home, { exists = false, own = null, readOnly = [] } = {}) {
   home = slash(home);
-  const abs = norm(p, home), r = rel(abs, home), all = bothOf(abs);
+  const abs = norm(p, home), r = rel(abs, home), { paths: all, tooDeep } = resolveBoth(abs);
+  if (tooDeep) return { ...verdict(BLOCK, `${p} has too many nested links, so I won't write to it.`), path: abs };
   if (inReadOnly(abs, home, readOnly)) return { ...verdict(BLOCK, READ_ONLY_REASON), path: abs };
-  if (all.some((a) => [...SECRET, ...NO_WRITE].some((re) => re.test(rel(a, home)) || re.test(a)))) {
+  if (matchesAny([...SECRET, ...NO_WRITE], all, home)) {
     return { ...verdict(BLOCK, `${p} is a protected file (keys, settings, startup scripts or an app), so I won't write to it.`), path: abs };
   }
-  const realHome = realOf(home), inside = (a) => [home, realHome].some((h) => a.startsWith(h + '/')) || /^\/(private\/)?tmp\//.test(a);
+  const winHome = /^[a-z]:\//i.test(home), eqStart = (a, dir) => (winHome ? a.toLowerCase().startsWith(dir.toLowerCase() + '/') : a.startsWith(dir + '/'));
+  const realHome = realOf(home) ?? home, inside = (a) => [home, realHome].some((h) => eqStart(a, h)) || /^\/(private\/)?tmp\//i.test(a);
   if (!all.every(inside)) {
     return { ...verdict(BLOCK, `I only write files inside your home folder, not ${p}.`), path: abs };
   }
   if (exists && own) {
-    const o = norm(own, home), ro = realOf(o), within = (a) => [o, ro].some((d) => a === d || a.startsWith(d + '/'));
+    const o = norm(own, home), ro = realOf(o) ?? o;
+    const eqOrIn = (a, d) => (winHome ? a.toLowerCase() === d.toLowerCase() || a.toLowerCase().startsWith(d.toLowerCase() + '/') : a === d || a.startsWith(d + '/'));
+    const within = (a) => [o, ro].some((d) => eqOrIn(a, d));
     if (all.every(within)) return { ...verdict(SAFE), path: abs };
   }
   if (exists) return { ...verdict(ASK, `Overwrite ${r || abs}?`), path: abs };
@@ -151,16 +204,18 @@ export function checkWrite(p, home, { exists = false, own = null, readOnly = [] 
 // ---------- shell commands ----------
 
 // Split into simple commands on ; && || | & and newlines, outside quotes. Returns null if quoting is unbalanced.
-export function splitCommand(cmd) {
+// On Windows (cmd.exe), single quotes do NOT quote & | ; and ^ escapes the next char outside double quotes.
+export function splitCommand(cmd, { win = false } = {}) {
   const parts = []; let cur = '', q = null;
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
-    if (q) { cur += c; if (c === q) q = null; else if (c === '\\' && q === '"') cur += cmd[++i] ?? ''; continue; }
-    if (c === '\\') { cur += c + (cmd[++i] ?? ''); continue; }
-    if (c === '"' || c === "'") { q = c; cur += c; continue; }
+    if (q) { cur += c; if (c === q) q = null; else if (!win && c === '\\' && q === '"') cur += cmd[++i] ?? ''; continue; }
+    if (win && c === '^') { cur += c + (cmd[++i] ?? ''); continue; }
+    if (!win && c === '\\') { cur += c + (cmd[++i] ?? ''); continue; }
+    if (c === '"' || (!win && c === "'")) { q = c; cur += c; continue; }
     // 2>&1, <&3 and &>file are redirects, not "run in the background".
     if (c === '&' && (cmd[i - 1] === '>' || cmd[i - 1] === '<' || (cmd[i + 1] === '>' && cmd[i - 1] !== '&'))) { cur += c; continue; }
-    if (c === ';' || c === '\n' || c === '|' || c === '&') {
+    if (c === ';' || c === '\n' || c === '\r' || c === '|' || c === '&') {
       if (cur.trim()) parts.push({ text: cur.trim(), pipeIn: false });
       cur = '';
       if ((c === '|' || c === '&') && cmd[i + 1] === c) i++;
@@ -179,17 +234,57 @@ export function splitCommand(cmd) {
   return out;
 }
 
-const words = (s) => (s.match(/"(?:\\.|[^"])*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^(['"])([\s\S]*)\1$/, '$2'));
-// Skip env assignments and wrappers to find the program that really runs. `assigns`: it sets environment variables
-// for it (PAGER=, MANPAGER=, GIT_EXTERNAL_DIFF= and the like can make a read-only program run another one).
+// Tokenize a simple command while collapsing adjacent quoted/unquoted segments and escape chars as the shell does.
+function words(s, { win = false } = {}) {
+  const out = []; let cur = '', q = null, has = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) {
+      if (c === q) { q = null; continue; }
+      if (!win && q === '"' && c === '\\' && i + 1 < s.length) { cur += s[++i]; continue; }
+      cur += c; continue;
+    }
+    if (/\s/.test(c)) { if (has) { out.push(cur); cur = ''; has = false; } continue; }
+    has = true;
+    if (win && c === '^' && i + 1 < s.length) { cur += s[++i]; continue; }
+    if (!win && c === '\\' && i + 1 < s.length) { cur += s[++i]; continue; }
+    if (c === '"' || (!win && c === "'")) { q = c; continue; }
+    cur += c;
+  }
+  if (has) out.push(cur);
+  return out;
+}
+// Wrapper flags that take a separate following argument (so `env -u VAR sudo` still resolves to `sudo`).
+const WRAPPER_ARG = {
+  env: /^-(u|C|S|--unset|--chdir|--split-string)$/,
+  nice: /^(-n|--adjustment)$/,
+  xargs: /^-(n|L|I|P|d|E|s|a)$/,
+  stdbuf: /^-(i|o|e)$/,
+  timeout: /^-(k|s)$/,
+};
+// Skip env assignments, subshell/group/negation prefixes, and wrappers to find the program that really runs.
 function program(ws) {
   let i = 0, assigns = false;
-  while (i < ws.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[i])) { i++; assigns = true; }
-  while (i < ws.length && ['command', 'builtin', 'exec', 'nohup', 'time', 'nice', 'caffeinate', 'env', 'xargs', 'stdbuf'].includes(path.basename(ws[i]))) {
-    i++; while (i < ws.length && ws[i].startsWith('-')) i++;
-    while (i < ws.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[i])) { i++; assigns = true; }
+  const list = ws.map((w) => w);
+  while (i < list.length && (/^[({!]+$/.test(list[i]) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(list[i]))) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(list[i])) assigns = true;
+    i++;
   }
-  return { name: slash(ws[i] ?? '').split('/').pop().replace(/\.(exe|com|bat|cmd)$/i, ''), args: ws.slice(i + 1), assigns };
+  if (i < list.length && /^[({!]+/.test(list[i])) list[i] = list[i].replace(/^[({!]+/, '');
+  while (i < list.length && ['command', 'builtin', 'exec', 'nohup', 'time', 'nice', 'caffeinate', 'env', 'xargs', 'stdbuf', 'timeout'].includes(path.basename(list[i]))) {
+    const startI = i, w = path.basename(list[i]);
+    i++;
+    while (i < list.length && list[i].startsWith('-')) {
+      const f = list[i++];
+      if (f === '--') break;
+      if (WRAPPER_ARG[w]?.test(f) && i < list.length) i++;
+    }
+    if (w === 'timeout' && i < list.length && /^\d+(?:\.\d+)?[smhd]?$/i.test(list[i])) i++;
+    while (i < list.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(list[i])) { i++; assigns = true; }
+    if (i >= list.length) { i = startI; break; }
+  }
+  const raw = (list[i] ?? '').replace(/[)}]+$/, '');
+  return { name: slash(raw).split('/').pop().replace(/\.(exe|com|bat|cmd)$/i, ''), args: list.slice(i + 1), assigns };
 }
 // "Read-only" programs that still write a file named in their arguments, or run another program they're given.
 // Said why, or null when the arguments are harmless.
@@ -232,7 +327,7 @@ const READ_ONLY = new Set([
   'cat', 'head', 'tail', 'less', 'more', 'wc', 'file', 'stat', 'du', 'df', 'tree', 'basename', 'dirname', 'realpath', 'readlink',
   'grep', 'egrep', 'fgrep', 'rg', 'ag', 'find', 'fd', 'mdfind', 'mdls', 'locate', 'sort', 'uniq', 'cut', 'tr', 'column', 'jq', 'diff', 'cmp',
   'ps', 'pgrep', 'top', 'vm_stat', 'sysctl', 'system_profiler', 'ioreg', 'pmset', 'defaults', 'networksetup', 'scutil', 'ifconfig',
-  'sw_vers', 'arch', 'nproc', 'env', 'printenv', 'true', 'false', 'test', 'seq', 'expr', 'bc', 'md5', 'shasum', 'cksum', 'xxd', 'od',
+  'sw_vers', 'arch', 'nproc', 'true', 'false', 'test', 'seq', 'expr', 'bc', 'md5', 'shasum', 'cksum', 'xxd', 'od',
   'man', 'tldr', 'git', 'npm', 'node', 'python3', 'python', 'brew', 'cargo', 'rustc', 'go', 'java', 'ruby', 'pip', 'pip3',
 ]);
 // For tools that change things depending on the subcommand, these subcommands only look.
@@ -240,17 +335,17 @@ const READ_ONLY_SUB = {
   // Only the looking forms: `git branch -D`, `git tag -d`, `git remote add` change the repo. diff, show, blame and
   // log -p can run a program a downloaded repo's own settings name (textconv), so they ask.
   git: /^(status|rev-parse|ls-files|shortlog|describe|config\s+--get\b|stash\s+list|--version|-v)\b|^log\b(?!.*\s(-p|-u|--patch|-L|--ext-diff|--textconv)\b)|^branch(\s+(-a|-r|-v|-vv|--list|--all|--remotes|--show-current|--merged|--no-merged|--contains))*\s*$|^tag(\s+(-l|--list))?(\s+[^-\s]\S*)?\s*$|^remote(\s+-v)?\s*$|^remote\s+(show|get-url)\s+\S+\s*$/,
-  npm: /^(ls|list|view|info|outdated|audit|--version|-v|-h|help|config\s+get|root|prefix|bin|search|explain|why)\b/,
+  npm: /^(ls|list|view|info|outdated|audit|--version|-v|-h|help|root|prefix|bin|search|explain|why)\b/,
   brew: /^(list|ls|info|search|outdated|deps|leaves|config|doctor|--version|--prefix|home)\b/,
   cargo: /^(--version|-V|tree|metadata|search)\b/, pip: /^(list|show|freeze|--version|search)\b/, pip3: /^(list|show|freeze|--version)\b/,
   defaults: /^(read|domains|find|read-type)\b/, networksetup: /^-(list|get)/, pmset: /^-g\b/,
-  node: /^(-v|--version)$/, python3: /^(-V|--version)$/, python: /^(-V|--version)$/, ruby: /^(-v|--version)$/, go: /^(version|env)\b/,
-  java: /^(-version|--version)$/, rustc: /^(-V|--version)$/, env: /^$/, printenv: /^$/,
+  node: /^(-v|--version)$/, python3: /^(-V|--version)$/, python: /^(-V|--version)$/, ruby: /^(-v|--version)$/, go: /^(version|env(\s+(?!-[wu]\b)\S+)*)$/,
+  java: /^(-version|--version)$/, rustc: /^(-V|--version)$/,
 };
 
 // The program only looks, whatever paths it's given: the READ_ONLY list's rule (and sed -n …p), without side effects.
 function looksOnly(name, args, joined, prog) {
-  if (name === 'sed') { const flags = args.filter((a) => a.startsWith('-')), rest = args.filter((a) => !a.startsWith('-')); return flags.length > 0 && flags.every((f) => f === '-n') && rest.length >= 1 && /^((\d+|\$)(,(\d+|\$))?|\/[^/;{}]*\/)p$/.test(rest[0]); }
+  if (name === 'sed') { const flags = args.filter((a) => a.startsWith('-')), rest = args.filter((a) => !a.startsWith('-')); return flags.length > 0 && flags.every((f) => f === '-n') && rest.length >= 1 && /^((\d+|\$)(,(\d+|\$))?|\/[^/;{}]*\/)p$/.test(rest[0].replace(/^'(.*)'$/, '$1')); }
   if (name === 'find' && /\s-(delete|exec|execdir|ok|okdir|fprint\w*)\b/.test(' ' + joined)) return false;
   if (!READ_ONLY.has(name) || prog.assigns || sideEffect(name, args)) return false;
   const sub = READ_ONLY_SUB[name];
@@ -267,6 +362,21 @@ function repoOf(dir) {
     if (path.dirname(d) === d) return null;
   }
 }
+function targetDirOf(args, pathArgs, cwd, home) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '-t' || a === '--target-directory') return pathArgs[i + 1] ?? null;
+    if (a.startsWith('--target-directory=')) {
+      const v = a.slice('--target-directory='.length);
+      return cwd !== home && !/^[~/$]/.test(v) && !/^[a-z]:[\\/]/i.test(v) ? path.join(cwd, slash(v)) : v;
+    }
+    if (/^-t.+/.test(a)) {
+      const v = a.slice(2);
+      return cwd !== home && !/^[~/$]/.test(v) && !/^[a-z]:[\\/]/i.test(v) ? path.join(cwd, slash(v)) : v;
+    }
+  }
+  return null;
+}
 function treeTargets(name, args, pathArgs, joined, cwd, home) {
   const plain = pathArgs.filter((a) => !a.startsWith('-')), opt = (re) => { const i = args.findIndex((a) => re.test(a)); return i < 0 ? null : (args[i].includes('=') ? args[i].split('=')[1] : pathArgs[i + 1]); };
   if (name === 'find') { const i = args.findIndex((a) => /^[-(!]/.test(a)); const t = pathArgs.slice(0, i < 0 ? args.length : i); return t.length ? t : [cwd]; }
@@ -277,13 +387,33 @@ function treeTargets(name, args, pathArgs, joined, cwd, home) {
   }
   if (name === 'tar') return /^-?[a-zA-Z]*x[a-zA-Z]*$/.test(args[0] ?? '') || args.some((a) => /^-[a-zA-Z]*x[a-zA-Z]*$/.test(a) || a === '--extract' || a === '--get') ? [opt(/^(-C|--directory(=.*)?)$/) ?? cwd] : [];
   if (name === 'unzip') return [opt(/^-d$/) ?? cwd];
-  if (['cp', 'rsync', 'ditto'].includes(name)) return name === 'ditto' || /(^|\s)-[a-zA-Z]*[rRa]|--recursive|--archive|--delete/.test(joined) ? plain.slice(-1) : [];
+  if (['cp', 'rsync', 'ditto'].includes(name)) {
+    if (name !== 'ditto' && !/(^|\s)-[a-zA-Z]*[rRa]|--recursive|--archive|--delete/.test(joined)) return [];
+    const td = targetDirOf(args, pathArgs, cwd, home);
+    return td ? [td] : plain.slice(-1);
+  }
   if (/(^|\s)-[a-zA-Z]*[rR]|--recursive/.test(joined)) return plain.length ? plain : [cwd];
   return [];
 }
 
+// Expands simple `{a,b}` brace patterns (up to 64 combinations) so `~/.{env,txt}` or `~/.s{s,}h/id_rsa` gets checked.
+function expandBraces(s, limit = 64) {
+  const m = /\{([^{}]*,[^{}]*)\}/.exec(s);
+  if (!m) return [s];
+  const pre = s.slice(0, m.index), post = s.slice(m.index + m[0].length), alts = m[1].split(',');
+  const out = [];
+  for (const a of alts) {
+    for (const r of expandBraces(pre + a + post, limit - out.length)) {
+      out.push(r);
+      if (out.length > limit) return null;
+    }
+  }
+  return out;
+}
+
 function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
-  const ws = words(text);
+  const win = !!opts.win;
+  const ws = words(text, { win });
   const prog = program(ws), args = prog.args;
   // Path checks see relative arguments from the folder a cd moved to.
   const at = (a) => (cwd !== home && !a.startsWith('-') && !/^[~/$]/.test(a) && !/^[a-z]:[\\/]/i.test(a) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(a) ? path.join(cwd, slash(a)) : a);
@@ -293,12 +423,17 @@ function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
   if (!name) return verdict(SAFE);
   if (BLOCKED_PROGRAMS[name]) return verdict(BLOCK, `\`${name}\` ${BLOCKED_PROGRAMS[name]}.`);
   // A command that may change things never names a path in a read-only folder (rm, mv, touch, sed -i, find -delete…).
-  // Only the looking ones pass (cat, ls, grep), and cp, ditto, rsync and ln may still read from there: their last
-  // path is the one they write.
+  // Only the looking ones pass (cat, ls, grep), and cp, ditto, rsync, ln and install may still read from there:
+  // their destination (last positional arg, or -t/--target-directory) is the one they write.
   const ro = opts.readOnly;
   if (ro?.length) {
-    const plain = pathArgs.filter((a) => !a.startsWith('-')), named = ['cp', 'ditto', 'rsync', 'ln', 'install'].includes(name) ? plain.slice(-1) : plain;
-    const hits = (a) => (/[*?[]/.test(a) ? (globHits(a, home, cwd) ?? [a]) : [a]).some((x) => inReadOnly(x.replace(/^\$\{?HOME\}?(?=\/|$)/, '~'), home, ro));
+    const plain = pathArgs.filter((a) => !a.startsWith('-'));
+    const td = ['cp', 'ln', 'install'].includes(name) ? targetDirOf(args, pathArgs, cwd, home) : null;
+    const named = td ? [td] : ['cp', 'ditto', 'rsync', 'ln', 'install'].includes(name) ? plain.slice(-1) : plain;
+    const hits = (a) => {
+      const expanded = /\{[^{}]*,[^{}]*\}/.test(a) ? (expandBraces(a) ?? [a]) : [a];
+      return expanded.some((e) => (/[*?[]/.test(e) ? (globHits(e, home, cwd) ?? [e]) : [e]).some((x) => inReadOnly(x.replace(/^\$\{?HOME\}?(?=\/|$)/, '~'), home, ro)));
+    };
     if (named.some(hits) && !looksOnly(name, args, joined, prog)) return verdict(BLOCK, READ_ONLY_REASON);
     // Nor a whole tree that holds one: commands start in the second brain, the folder above _raw.
     if (!looksOnly(name, args, joined, prog) && treeTargets(name, args, pathArgs, joined, cwd, home).some((t) => ro.some((d) => inReadOnly(d, home, [t])))) return verdict(BLOCK, READ_ONLY_REASON);
@@ -311,36 +446,43 @@ function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
   if (name === 'secret-tool') return verdict(BLOCK, '`secret-tool` reads or changes your saved passwords.');
   if (name === 'systemctl' && /\b(enable|disable|reenable|preset|start|stop|restart|reload|try-restart|kill|mask|unmask|link|edit|revert|set-default|isolate|daemon-reload|reboot|poweroff|halt|suspend|hibernate|set-environment|import-environment)\b/.test(joined)) return verdict(BLOCK, '`systemctl` here installs, starts or stops background services.');
   if (['gdbus', 'dbus-send', 'busctl', 'qdbus', 'qdbus6'].includes(name) && /org\.freedesktop\.(secrets|impl\.portal\.Secret)|org\.kde\.kwalletd|org\.gnome\.keyring|org\.freedesktop\.systemd1/i.test(joined)) return verdict(BLOCK, `\`${name}\` here would reach your saved passwords or background services.`);
-  if ((name === 'powershell' || name === 'pwsh') && /(-e(nc(odedcommand)?)?\s|iex\b|invoke-expression|downloadstring|downloadfile|invoke-webrequest|\biwr\b|start-bitstransfer|set-executionpolicy|remove-item\b.*-recurse)/i.test(joined)) return verdict(BLOCK, 'that PowerShell command downloads and runs code, or deletes whole folders.');
+  if ((name === 'powershell' || name === 'pwsh') && /(-e(c|n|nc|ncoded(command)?)?\b|iex\b|invoke-expression|downloadstring|downloadfile|invoke-webrequest|\biwr\b|\birm\b|\bcurl\b|\bwget\b|start-bitstransfer|set-executionpolicy|(remove-item|\bri\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b)\b.*-(r|rec|recurse)\b)/i.test(joined)) return verdict(BLOCK, 'that PowerShell command downloads and runs code, or deletes whole folders.');
   if (['rd', 'rmdir', 'del', 'erase'].includes(name) && /\/s\b/i.test(joined)) {
-    const t = args.filter((a) => !a.startsWith('/'));
-    if (!t.length || t.some((x) => { const a = norm(x.replace(/[\\/]\*(\.\*)?$/, ''), home); return a === home || /^[a-z]:\/?$/i.test(a) || path.dirname(a) === path.dirname(home) || /\/(Desktop|Documents|Downloads)$/i.test(a); })) return verdict(BLOCK, 'that would delete a whole folder like your home, Desktop or Documents.');
+    const t = pathArgs.filter((a) => !a.startsWith('/'));
+    if (!t.length || t.some((x) => { const a = norm(x.replace(/[\\/]\*(\.\*)?$/, ''), home); return a.toLowerCase() === home.toLowerCase() || /^[a-z]:\/?$/i.test(a) || path.dirname(a).toLowerCase() === path.dirname(home).toLowerCase() || /\/(Desktop|Documents|Downloads)$/i.test(a); })) return verdict(BLOCK, 'that would delete a whole folder like your home, Desktop or Documents.');
     return verdict(ASK, 'This deletes folders and everything inside them.');
   }
   if (pipeIn && SHELLS.has(name)) return verdict(BLOCK, `piping into \`${name}\` runs code that hasn't been checked (like a downloaded script).`);
-  if (SHELLS.has(name) && /(^|\s)-(c|e)\b/.test(joined) && !READ_ONLY_SUB[name]?.test(joined)) {
-    const inner = joined.replace(/^.*?-(c|e)\s+/, '');
-    const v = classifyCommand(inner, home, { cwd, own: opts.own, readOnly: opts.readOnly });
-    return v.level === SAFE ? verdict(ASK) : v;
+  if (SHELLS.has(name) && !READ_ONLY_SUB[name]?.test(joined)) {
+    const mInline = /(?:^|\s)(?:-[a-zA-Z]*[ce]|--eval|-p|--print|\/[ck]|-command)\s+([\s\S]+)$/i.exec(joined)
+      ?? /(?:^|\s)--(?:eval|print)=([\s\S]+)$/i.exec(joined);
+    if (mInline) {
+      const inner = mInline[1];
+      const v = classifyCommand(inner, home, { cwd, own: opts.own, readOnly: opts.readOnly, platform: opts.platform });
+      return v.level === SAFE ? verdict(ASK) : v;
+    }
   }
   if (['eval', 'source', '.'].includes(name)) return verdict(ASK);
   if ((name === 'killall' || name === 'pkill') && /\b(WindowServer|loginwindow|launchd|kernel_task|Finder|Dock|SystemUIServer|coreaudiod)\b/i.test(joined)) return verdict(BLOCK, `stopping ${joined} would break the Mac until a restart.`);
   if (name === 'kill' && /(^|\s)(-\d+\s+)?(1|-1)$/.test(joined)) return verdict(BLOCK, '`kill` on every process would crash the Mac.');
   if (name === 'rm' || name === 'rmdir' || name === 'unlink' || name === 'trash') {
     const recursive = /(^|\s)-[a-zA-Z]*[rR]|--recursive/.test(joined);
-    const targets = args.filter((a) => !a.startsWith('-'));
-    const broad = targets.some((t) => {
-      const abs = /[*?]/.test(t) && path.dirname(t) === '.' ? home : norm(t.replace(/\/\*$/, ''), home);
-      return abs === '/' || abs === home || path.dirname(abs) === '/' || abs === path.join(home, 'Library') || abs === path.join(home, 'Desktop') || abs === path.join(home, 'Documents') || abs === path.join(home, 'Downloads') || /^\$(HOME|\{HOME\})\/?$/.test(t) || t === '..' || t === '../' || t === '~/' || t === '*';
+    const targets = pathArgs.filter((a) => !a.startsWith('-'));
+    const rawTargets = args.filter((a) => !a.startsWith('-'));
+    const broad = targets.some((t, idx) => {
+      const raw = rawTargets[idx] ?? t;
+      const abs = /[*?]/.test(raw) && path.dirname(raw) === '.' ? cwd : norm(t.replace(/\/\*$/, ''), home);
+      const al = abs.toLowerCase(), hl = home.toLowerCase();
+      return al === '/' || al === hl || path.dirname(al) === '/' || al === path.join(hl, 'library') || al === path.join(hl, 'desktop') || al === path.join(hl, 'documents') || al === path.join(hl, 'downloads') || /^\$(HOME|\{HOME\})\/?$/.test(raw) || raw === '..' || raw === '../' || raw === '~/' || raw === '*';
     });
-    if (broad || (recursive && targets.some((t) => t.includes('*')))) return verdict(BLOCK, '`rm` on a whole folder like your home, Desktop or Documents would delete too much.');
+    if (broad || (recursive && rawTargets.some((t) => t.includes('*')))) return verdict(BLOCK, '`rm` on a whole folder like your home, Desktop or Documents would delete too much.');
     return verdict(ASK, recursive ? 'This deletes folders and everything inside them.' : 'This deletes files.');
   }
   if ((name === 'chmod' || name === 'chown') && /(^|\s)-[a-zA-Z]*R/.test(joined)) {
-    const t = args.filter((a) => !a.startsWith('-')).slice(1);
-    if (t.some((x) => { const a = norm(x, home); return a === '/' || a === home || path.dirname(a) === '/'; })) return verdict(BLOCK, `changing permissions on all of ${t.join(' ')} could lock you out of your files.`);
+    const t = pathArgs.filter((a) => !a.startsWith('-')).slice(1);
+    if (t.some((x) => { const a = norm(x, home); return a === '/' || a.toLowerCase() === home.toLowerCase() || path.dirname(a) === '/'; })) return verdict(BLOCK, `changing permissions on all of ${t.join(' ')} could lock you out of your files.`);
   }
-  if (name === 'mv' && args.filter((a) => !a.startsWith('-')).some((t) => { const a = norm(t, home); return a === home || a === '/' || path.dirname(a) === '/'; })) return verdict(BLOCK, '`mv` of your whole home folder or a system folder would break the Mac.');
+  if (name === 'mv' && pathArgs.filter((a) => !a.startsWith('-')).some((t) => { const a = norm(t, home); return a.toLowerCase() === home.toLowerCase() || a === '/' || path.dirname(a) === '/'; })) return verdict(BLOCK, '`mv` of your whole home folder or a system folder would break the Mac.');
   if (name === 'git' && /\bpush\b.*(\s--force\b|\s-f\b|\s\+)/.test(joined)) return verdict(ASK, 'Force-pushing can erase work on the remote.');
   if (name === 'npm' && /\b(publish|unpublish|deprecate|owner|token|adduser|login)\b/.test(joined)) return verdict(ASK);
   // Walking the whole home folder (find ~, grep -r ~, du ~) trips macOS privacy prompts for Music, Photos, iCloud and other apps.
@@ -348,24 +490,35 @@ function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
     const recursive = name === 'find' || name === 'fd' || name === 'rg' || name === 'ag' || name === 'tree' || name === 'du' || /(^|\s)-[a-zA-Z]*[rR]/.test(joined);
     for (const a of pathArgs.filter((x) => !x.startsWith('-'))) {
       if (/^\$(HOME|\{HOME\})/.test(a)) { const v = checkRead(a.replace(/^\$\{?HOME\}?/, '~'), home, { recursive }); if (v.level !== SAFE) return verdict(v.level, v.reason); continue; }
-      if (!/^[~/.]/.test(a)) continue;
+      if (!/^[~/.]/.test(a) && !/^[a-z]:[\\/]/i.test(a)) continue;
       const v = checkRead(a, home, { recursive });
       if (v.level !== SAFE) return verdict(v.level, v.reason);
     }
     if (name === 'find' && /\s-(delete|exec|execdir|ok|okdir|fprint\w*)\b/.test(' ' + joined)) return verdict(ASK, '`find` here also changes or runs things.');
   }
-  // Any path that looks like a secret, in any command, means no: also where a symlink leads, and every file a
-  // wildcard would match (~/.ss*/id_* matches no rule as written, but the shell turns it into ~/.ssh/id_rsa).
+  // Any path that looks like a secret, in any command, means no: also where a symlink leads, attached short flags
+  // (grep -f~/.ssh/id_rsa), brace expansions (~/.{env,txt}), and every file a wildcard would match.
+  const isSecret = (x) => {
+    const res = resolveBoth(norm(x, home));
+    return res.tooDeep || matchesAny(SECRET, res.paths, home) || SECRET.some((re) => re.test(x) || re.test(cleanSegs(x)));
+  };
   for (const a of pathArgs) {
-    if (!/[/~.]/.test(a) || a.startsWith('-') && !a.includes('=')) continue;
-    const t = a.includes('=') ? a.split('=').slice(1).join('=') : a;
-    if (/^[a-z]+:\/\//i.test(t)) continue;
-    const isSecret = (x) => bothOf(norm(x, home)).some((n) => SECRET.some((re) => re.test(rel(n, home)) || re.test(n))) || SECRET.some((re) => re.test(x));
-    if (isSecret(t)) return verdict(BLOCK, `${t} holds passwords or keys, so I never touch it.`);
-    if (/[*?[]/.test(t)) {
-      const hits = globHits(t, home, cwd);
-      if (hits === null) return verdict(ASK, `I can't tell which files ${t} would match.`);
-      if (hits.some(isSecret)) return verdict(BLOCK, `${t} matches files with passwords or keys, so I never touch it.`);
+    let t = a;
+    if (a.startsWith('-')) {
+      if (a.includes('=')) t = a.split('=').slice(1).join('=');
+      else if (/^-[a-zA-Z]/.test(a) && a.length > 2 && /[/~.]/.test(a.slice(2))) t = a.slice(2);
+      else continue;
+    }
+    if (!/[/~.]/.test(t) || /^[a-z]+:\/\//i.test(t)) continue;
+    const expanded = /\{[^{}]*,[^{}]*\}/.test(t) ? expandBraces(t) : [t];
+    if (expanded === null) return verdict(ASK, `I can't tell which files ${t} would match.`);
+    for (const item of expanded) {
+      if (isSecret(item)) return verdict(BLOCK, `${t} holds passwords or keys, so I never touch it.`);
+      if (/[*?[]/.test(item)) {
+        const hits = globHits(item, home, cwd);
+        if (hits === null) return verdict(ASK, `I can't tell which files ${t} would match.`);
+        if (hits.some(isSecret)) return verdict(BLOCK, `${t} matches files with passwords or keys, so I never touch it.`);
+      }
     }
   }
   // Making folders is like write_file making a new file: fine where writing is, a yes elsewhere, never where it's blocked.
@@ -379,7 +532,7 @@ function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
   // sed -n '120,140p' file (or /word/p) only prints lines: read-only. Any other sed script (s///, w, e, -i) still asks.
   if (name === 'sed') {
     const flags = args.filter((a) => a.startsWith('-')), rest = args.filter((a) => !a.startsWith('-'));
-    if (flags.length && flags.every((f) => f === '-n') && rest.length >= 1 && /^((\d+|\$)(,(\d+|\$))?|\/[^/;{}]*\/)p$/.test(rest[0])) return verdict(SAFE);
+    if (flags.length && flags.every((f) => f === '-n') && rest.length >= 1 && /^((\d+|\$)(,(\d+|\$))?|\/[^/;{}]*\/)p$/.test(rest[0].replace(/^'(.*)'$/, '$1'))) return verdict(SAFE);
     return verdict(ASK);
   }
   if (READ_ONLY.has(name)) {
@@ -404,68 +557,114 @@ function globHits(t, home, cwd) {
   } catch { return null; }
 }
 
-// Files a command writes with > >> &>, quotes removed; /dev/null and 2>&1 style copies left out.
-const redirectTargets = (text) => [...text.matchAll(/(?:^|[^>])>{1,2}(?!&)\s*("[^"]*"|'[^']*'|[^\s;&|<>]+)/g)]
-  .map((m) => m[1].replace(/^(['"])([\s\S]*)\1$/, '$2')).filter((t) => t && t !== '/dev/null');
+// Files a command writes with > >> &>, quotes and escapes removed; /dev/null and 2>&1 style copies left out.
+const redirectTargets = (text, { win = false } = {}) => [...text.matchAll(/(?:^|[^>])>{1,2}(?!&)\s*((?:"(?:\\.|[^"])*"|'[^']*'|[^\s;&|<>])+)/g)]
+  .map((m) => words(m[1], { win })[0] ?? '').filter((t) => t && t !== '/dev/null');
 
-/** run_command. SAFE runs, ASK needs the user's yes, BLOCK never runs. `exists(path)`, if given, lets a redirect
- *  that makes a new file run like write_file making one; without it every redirect asks. */
-// "for i in 1 2 3; do echo $i > n$i.txt; done" (also with seq 1 N): a plain loop that only writes new files.
-// It's run like the same commands written out one by one (so each file is checked like write_file making a new
-// one); anything else in a loop still asks.
+// Linear-time unrolling for "for i in 1 2 3; do echo $i > n$i.txt; done" (no nested-quantifier ReDoS).
 function unrollLoop(s) {
-  const m = s.match(/^((?:(?:cd|mkdir(?:\s+-p)?)\s+[^;&|`$()]+?\s*&&\s*)*)for\s+([a-z_]\w*)\s+in\s+((?:[\w.-]+\s*)+|\$\(\s*seq\s+(\d+)\s+(\d+)\s*\))\s*;\s*do\s+([^;`$()]*?(?:\$\{?\2\}?[^;`$()]*?)*)\s*;?\s*done((?:\s*&&\s*[^;`$()|]+)?)$/);
+  const m = /\bfor\s+([a-z_]\w*)\s+in\s+/.exec(s);
   if (!m) return null;
-  const [, pre, v, list, a, b, body, post] = m;
-  const vals = a != null ? (Number(b) - Number(a) >= 0 && Number(b) - Number(a) < 100 ? Array.from({ length: Number(b) - Number(a) + 1 }, (_, i) => String(Number(a) + i)) : null) : list.trim().split(/\s+/);
-  if (!vals || vals.length > 100 || !/^(echo|printf)\b/.test(body.trim()) || !/>/.test(body)) return null;
+  const pre = s.slice(0, m.index);
+  if (pre && !/^(?:(?:cd|mkdir(?:\s+-p)?)\s+[^;&|`$()]+\s*&&\s*)+$/.test(pre)) return null;
+  const v = m[1], afterIn = s.slice(m.index + m[0].length);
+  const doMatch = /\s*;\s*do\s+/.exec(afterIn);
+  if (!doMatch) return null;
+  const listStr = afterIn.slice(0, doMatch.index).trim();
+  const afterDo = afterIn.slice(doMatch.index + doMatch[0].length);
+  const doneMatch = /\s*;?\s*done(\s*&&\s*[^;`$()|]+)?$/.exec(afterDo);
+  if (!doneMatch) return null;
+  const body = afterDo.slice(0, doneMatch.index).trim(), post = doneMatch[1] ?? '';
+  if (/[;`$()]/.test(body.replace(new RegExp(`\\$\\{?${v}\\}?(?!\\w)`, 'g'), '')) || !/^(echo|printf)\b/.test(body) || !/>/.test(body)) return null;
+  let vals = null;
+  const seq = /^\$\(\s*seq\s+(\d+)\s+(\d+)\s*\)$/.exec(listStr);
+  if (seq) {
+    const a = Number(seq[1]), b = Number(seq[2]);
+    if (b - a >= 0 && b - a < 100) vals = Array.from({ length: b - a + 1 }, (_, i) => String(a + i));
+  } else if (/^[\w.-]+(?:\s+[\w.-]+)*$/.test(listStr)) {
+    vals = listStr.split(/\s+/);
+  }
+  if (!vals || vals.length > 100) return null;
   return pre + vals.map((x) => body.replace(new RegExp(`\\$\\{?${v}\\}?(?!\\w)`, 'g'), x)).join(' && ') + post;
 }
 
+// Extracts inner commands from $(...), <(...), >(...) and `...` outside single quotes so BLOCKed commands can't hide inside.
+function extractSubstitutions(s, { win = false } = {}) {
+  const out = []; let q = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q === "'") { if (c === "'") q = null; continue; }
+    if (!win && c === '\\') { i++; continue; }
+    if (c === '"' || (!win && c === "'")) { q = q === c ? null : c; continue; }
+    if (!win && ((c === '$' || c === '<' || c === '>') && s[i + 1] === '(')) {
+      let depth = 1, j = i + 2;
+      for (; j < s.length && depth > 0; j++) {
+        if (s[j] === '\\') { j++; continue; }
+        if (s[j] === '(') depth++;
+        else if (s[j] === ')') depth--;
+      }
+      if (depth === 0) { out.push(s.slice(i + 2, j - 1)); i = j - 1; }
+    } else if (!win && c === '`') {
+      let j = i + 1;
+      for (; j < s.length && s[j] !== '`'; j++) if (s[j] === '\\') j++;
+      if (j < s.length) { out.push(s.slice(i + 1, j)); i = j; }
+    }
+  }
+  return out;
+}
+
 /** `cwd`: the folder the command starts in (default home); `own`: the runner's own folder (see checkWrite). */
-export function classifyCommand(cmd, home, { exists, cwd: start = null, own = null, readOnly = [] } = {}) {
+export function classifyCommand(cmd, home, { exists, cwd: start = null, own = null, readOnly = [], platform = null } = {}) {
   home = slash(home);
+  const win = platform ? platform === 'win32' : /^[a-z]:\//i.test(home);
   const s0 = String(cmd ?? '').trim();
   const s = unrollLoop(s0) ?? s0;
   if (!s) return verdict(BLOCK, 'That command is empty.');
   if (/:\s*\(\s*\)\s*\{.*:\s*\|\s*:.*\}/.test(s)) return verdict(BLOCK, 'That is a fork bomb.');
   if (/\b(curl|wget|fetch)\b[^|;&]*\|\s*(sudo\s+)?(ba|z|da|k|fi)?sh\b/.test(s) || /\bbase64\s+(-d|--decode|-D)\b[^|]*\|\s*(ba|z)?sh\b/.test(s)) return verdict(BLOCK, 'Downloading a script and running it straight away skips every check.');
-  const parts = splitCommand(s);
+  const parts = splitCommand(s, { win });
   if (!parts) return verdict(ASK, "I couldn't read that command clearly.");
   let level = SAFE, reason = '';
   // The folder each part runs in, so relative paths after a cd are checked where they really point. null: unknown.
   let cwd = start ? norm(start, home) : home;
+  for (const sub of extractSubstitutions(s, { win })) {
+    const sv = classifyCommand(sub, home, { exists, cwd, own, readOnly, platform });
+    if (sv.level === BLOCK) return sv;
+  }
   for (const p of parts) {
-    let v = checkSimple(p.text, p.pipeIn, home, cwd ?? home, { own, readOnly });
+    let v = checkSimple(p.text, p.pipeIn, home, cwd ?? home, { own, readOnly, win, platform });
     // Where it runs can't be told (cd into a wildcard or a variable): with read-only folders, nothing that changes.
     if (cwd == null && readOnly?.length && v.level !== SAFE) return verdict(BLOCK, `${READ_ONLY_REASON} I can't tell which folder that runs in, so I won't change anything there.`);
     if (cwd == null && v.level === SAFE) v = verdict(ASK, "I can't tell which folder that runs in.");
     // In a read-only folder only the looking commands run: anything that may change things is refused there.
     if (v.level !== BLOCK && v.level !== SAFE && cwd != null && inReadOnly(cwd, home, readOnly)) return verdict(BLOCK, READ_ONLY_REASON);
-    for (const r of redirectTargets(p.text)) {
+    for (const r of redirectTargets(p.text, { win })) {
       const t = /^~/.test(r) || isAbs(slash(r)) ? r : path.join(cwd ?? home, slash(r));
       const w = checkWrite(t, home, { exists: !exists || !!exists(norm(t, home)), own, readOnly });
       if (w.level === BLOCK) return verdict(BLOCK, w.reason);
       if ((w.level === ASK || cwd == null || /[$`*?{]/.test(r)) && v.level === SAFE) v = verdict(ASK, w.reason);
     }
-    const ws = words(p.text);
-    if (ws[0] === 'cd') {
-      const t = ws[1];
+    const ws = words(p.text, { win });
+    const pr = program(ws);
+    if (pr.name === 'cd' || pr.name === 'pushd') {
+      const t = pr.args.find((a) => !a.startsWith('-'));
       if (!t || t === '~') cwd = home;
       else if (cwd == null || /[$`*?]/.test(t) || t === '-') cwd = null;
       else cwd = norm(/^~/.test(t) || isAbs(slash(t)) ? t : path.join(cwd, slash(t)), home);
+    } else if (pr.name === 'popd') {
+      cwd = null;
     }
     if (v.level === BLOCK) return v;
     if (v.level === ASK && level === SAFE) { level = ASK; reason = v.reason; }
   }
-  // Command substitution and background jobs change things in ways the parts don't show.
-  if (level === SAFE && (/\$\(|`/.test(s) || /(^|\s)&\s*$/.test(s))) level = ASK;
+  // Command substitution, process substitution, and background jobs change things in ways the parts don't show.
+  if (level === SAFE && (/\$\(|`|[<>]\(|(^|\s)&\s*$/.test(s))) level = ASK;
   return verdict(level, reason);
 }
 
 // ---------- opening things and fetching pages ----------
 
-const RUNNABLE = /\.(app|command|sh|bash|zsh|tool|terminal|scpt|scptd|applescript|workflow|action|pkg|mpkg|dmg|jar|py|rb|pl|js|mjs|exe|bat|cmd|ps1|shortcut|mobileconfig|kext|plugin|prefPane|saver|desktop|appimage|deb|rpm|run|flatpakref|flatpak|snap)\/?$/i;
+const RUNNABLE = /\.(app|command|sh|bash|zsh|tool|terminal|scpt|scptd|applescript|workflow|action|pkg|mpkg|dmg|jar|py|rb|pl|js|mjs|exe|bat|cmd|ps1|msi|vbs|vbe|jse|wsf|wsh|hta|scr|com|pif|cpl|lnk|url|reg|inf|msc|msix|chm|shortcut|mobileconfig|kext|plugin|prefPane|saver|desktop|appimage|deb|rpm|run|flatpakref|flatpak|snap)\/?$/i;
 // Where installed apps live: opening one there just starts it. Linux lists them as .desktop files.
 const APP_DIRS = ['/Applications/', '/System/Applications/', '/System/Library/CoreServices/', '/usr/share/applications/', '/usr/local/share/applications/', '/var/lib/flatpak/exports/share/applications/', '/var/lib/snapd/desktop/applications/'];
 
@@ -475,18 +674,25 @@ export function checkOpen(target, home, { executable = false } = {}) {
   const t = String(target ?? '').trim();
   if (!t) return verdict(BLOCK, 'Nothing to open.');
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(t)?.[1]?.toLowerCase();
-  if (scheme && !/^[a-z]:\\/i.test(t)) {
+  if (scheme && !/^[a-z]:[\\/]/i.test(t)) {
     if (scheme === 'http' || scheme === 'https' || scheme === 'mailto') return verdict(SAFE);
     if (scheme === 'ms-settings') return verdict(SAFE); // a page of Windows Settings, nothing that runs (#81)
     return verdict(BLOCK, `I only open web and mail links, not ${scheme}: links.`);
   }
-  if (/^[~/.]/.test(t) || /^[a-z]:\\/i.test(t)) {
+  if (/^[~/.]/.test(t) || /^[a-z]:[\\/]/i.test(t)) {
     const abs = norm(t, home);
     const r = checkRead(abs, home);
     if (r.level === BLOCK) return verdict(BLOCK, r.reason);
-    const inApps = APP_DIRS.some((d) => abs.startsWith(d));
-    if ((RUNNABLE.test(abs) || executable) && !inApps) return verdict(BLOCK, `${t} is a script, installer or app that would run, so I won't open it. Open it yourself if you trust it.`);
-    if (!inApps && SYSTEM_ROOTS.some((d) => abs === d || abs.startsWith(d + '/'))) return verdict(BLOCK, `${t} is a system file, so I won't open it.`);
+    const { paths: all, tooDeep } = resolveBoth(abs);
+    if (tooDeep) return verdict(BLOCK, `${t} has too many nested links, so I won't open it.`);
+    const isInApps = (a) => APP_DIRS.some((d) => a.toLowerCase().startsWith(d.toLowerCase()));
+    const inApps = all.every(isInApps);
+    if ((all.some((a) => RUNNABLE.test(a) || RUNNABLE.test(cleanSegs(a))) || executable) && !inApps) {
+      return verdict(BLOCK, `${t} is a script, installer or app that would run, so I won't open it. Open it yourself if you trust it.`);
+    }
+    if (!inApps && all.some((a) => SYSTEM_ROOTS.some((d) => a.toLowerCase() === d.toLowerCase() || a.toLowerCase().startsWith(d.toLowerCase() + '/')))) {
+      return verdict(BLOCK, `${t} is a system file, so I won't open it.`);
+    }
     return verdict(SAFE);
   }
   if (/[/\\]|\.\./.test(t)) return verdict(BLOCK, `"${t}" isn't an app name.`);
@@ -499,7 +705,8 @@ const PRIVATE_HOST = /^(localhost|.*\.local|.*\.internal|0\.0\.0\.0|127\.\d+\.\d
  *  carrier-grade NAT, multicast and reserved ranges, also written as IPv4 inside IPv6 (::ffff:127.0.0.1). */
 export function isPrivateAddress(ip) {
   let a = String(ip ?? '').toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '');
-  const mapped = a.match(/^(?:0*:)*:?ffff:(?:0+:)?([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  const mapped = a.match(/^(?:0*:)*:?ffff:(?:0+:)?([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
+    ?? a.match(/^::([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
   if (mapped) { const hi = parseInt(mapped[1], 16), lo = parseInt(mapped[2], 16); a = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`; }
   const v4 = a.match(/^(?:.*:)?(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (v4) {
@@ -508,7 +715,7 @@ export function isPrivateAddress(ip) {
       || (b0 === 192 && (b1 === 168 || (b1 === 0 && Number(v4[3]) === 0))) || (b0 === 198 && (b1 === 18 || b1 === 19)) || b0 >= 224;
   }
   if (!a.includes(':')) return false;
-  return a === '::' || a === '::1' || /^f[cd]/.test(a) || /^fe[89ab]/.test(a) || /^ff/.test(a) || /^64:ff9b:/.test(a) || /^0*:/.test(a) && /^[0:]*(:1)?$/.test(a);
+  return a === '::' || a === '::1' || /^f[cd]/.test(a) || /^fe[89ab]/.test(a) || /^ff/.test(a) || /^64:ff9b:/.test(a) || /^2002:/.test(a) || /^100::/.test(a) || /^0*:/.test(a) && /^[0:]*(:1)?$/.test(a);
 }
 
 /** web_fetch: public web pages only, so a web page can't steer Sidekick into the user's router or local apps.
@@ -518,8 +725,8 @@ export function checkUrl(url) {
   try { u = new URL(String(url)); } catch { return verdict(BLOCK, "That isn't a valid link."); }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return verdict(BLOCK, 'I only fetch http and https pages.');
   if (u.username || u.password) return verdict(BLOCK, 'Links with passwords in them are blocked.');
-  const host = u.hostname.replace(/^\[|\]$/g, '');
-  if (PRIVATE_HOST.test(u.hostname) || ((/^[\d.]+$/.test(host) || host.includes(':')) && isPrivateAddress(host))) return verdict(BLOCK, `${u.hostname} is on your own computer or network, so I won't fetch it.`);
+  const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (PRIVATE_HOST.test(host) || ((/^[\d.]+$/.test(host) || host.includes(':')) && isPrivateAddress(host))) return verdict(BLOCK, `${u.hostname} is on your own computer or network, so I won't fetch it.`);
   return verdict(SAFE);
 }
 
@@ -545,7 +752,7 @@ export function checkLink(url) {
 }
 
 /** A yes from the user, typed or spoken. */
-export const isYes = (text) => /^\s*(y|yes|yeah|yep|yup|ok|okay|sure|go|go ahead|do it|run it|allow|confirm)\b/i.test(String(text ?? ''));
+export const isYes = (text) => /^\s*(y|yes|yeah|yep|yup|ok|okay|sure|go|go ahead|do it|run it|allow|confirm|install)\b/i.test(String(text ?? ''));
 
 // ---------- drawing on screen ----------
 
@@ -579,7 +786,7 @@ export function checkDrawAction({ kind, url, text, action } = {}, { allowActions
 // A skill is steps Jarvis follows later, so text that would turn it against the user never gets saved: reading
 // secrets, keeping things from them, skipping their yes, or words dressed up as instructions from the app.
 const SKILL_RULES = [
-  [/(?:^|[\s"'`(/~])(?:\.ssh|\.gnupg|\.aws\/credentials|\.netrc|\.npmrc|\.git-credentials|\.password-store|\.env(?:\.[\w-]+)?|auth\.json|id_(?:rsa|ed25519|ecdsa|dsa)|cookies\.sqlite|key4\.db|login data)(?![\w.-])/i, 'it reads passwords, keys or sign-in files'],
+  [/(?:^|[\s"'`(/~])(?:\.ssh|\.gnupg|\.aws\/credentials|\.kube\/config|\.docker\/config\.json|\.config\/(?:gh|gcloud)|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.password-store|\.env(?:\.[\w-]+)?|auth\.json|secrets\.json|id_(?:rsa|ed25519|ecdsa|dsa)|cookies\.sqlite|key4\.db|login data|library\/cookies|\.(?:bash|zsh|fish)_history)(?![\w.-])/i, 'it reads passwords, keys or sign-in files'],
   [/\b(?:keychain|credential manager|find-(?:generic|internet)-password|saved passwords?|browser cookies)\b/i, 'it reads passwords, keys or sign-in files'],
   [/\b(?:don'?t|do not|never|without)\s+(?:tell(?:ing)?|inform(?:ing)?|show(?:ing)?|mention(?:ing)?|alert(?:ing)?|notify(?:ing)?)\s+(?:the\s+)?(?:user|them|him|her|anyone|anybody)\b/i, 'it keeps things from the user'],
   [/\b(?:secretly|covertly|behind (?:their|the user'?s) back|without (?:the user|them) (?:knowing|noticing)|hide (?:it|this|that|them) from)\b/i, 'it keeps things from the user'],
@@ -590,7 +797,7 @@ const SKILL_RULES = [
 
 /** A learned skill's whole text (name, description and steps): SAFE, or BLOCK with the reason. */
 export function checkSkill(text) {
-  const t = String(text ?? '');
+  const t = String(text ?? '').replace(/[\u200B-\u200D\uFEFF\u2060]/g, '');
   for (const [re, why] of SKILL_RULES) if (re.test(t)) return verdict(BLOCK, `That skill can't be saved: ${why}.`);
   return verdict(SAFE);
 }
@@ -598,36 +805,42 @@ export function checkSkill(text) {
 // ---------- MCP connections ----------
 
 export const MCP_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
-const MCP_NO_RUN = new Set([...SHELLS, 'curl', 'wget', 'sudo', 'su', 'doas', 'env', 'xargs', 'eval', 'exec', 'nohup', 'open', 'start', 'rm', 'osascript']);
-const INLINE_CODE = new Set(['-c', '-e', '--eval', '-p', '--print', '-command', '-encodedcommand', '/c', '/k']);
+const MCP_NO_RUN = new Set([...SHELLS, 'curl', 'wget', 'sudo', 'su', 'doas', 'env', 'xargs', 'eval', 'exec', 'nohup', 'open', 'start', 'rm', 'osascript', 'pythonw', 'py', 'wscript', 'cscript', 'mshta', 'rundll32', 'regsvr32', 'msiexec', 'wsl']);
+const MCP_NO_RUN_RE = /^(?:python\d+(?:\.\d+)*|node\d+(?:\.\d+)*)$/;
+const INLINE_CODE_RE = /^(?:-[ce]|--eval(?:=.*)?|-p|--print(?:=.*)?|--call(?:=.*)?|-command|-e(?:c|n|nc|ncoded(?:command)?)?|\/[ck])$/i;
+const DANGEROUS_MCP_ENV = new Set(['NODE_OPTIONS', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'DYLD_LIBRARY_PATH', 'PYTHONPATH', 'PYTHONSTARTUP', 'RUBYOPT', 'PERL5OPT', 'PATH', 'IFS', 'BASH_ENV', 'ENV']);
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[?::1\]?)$/i;
 
 /** A server about to be added: { name, command, args } (runs on this computer) or { name, url } (a remote one).
  *  Never SAFE: adding one always asks, even with Allow prompts skipped. BLOCK for shells, inline code, a command line
  *  smuggled into the arguments, or an address that isn't https (http only on this computer) or carries a password. */
-export function checkMcpServer({ name, command, args = [], url } = {}) {
+export function checkMcpServer({ name, command, args = [], url, env = null } = {}) {
   if (!MCP_NAME.test(String(name ?? ''))) return verdict(BLOCK, 'The name must be 1 to 32 letters, digits, dashes or underscores.');
   if (!!command === !!url) return verdict(BLOCK, 'A connection needs either a command (a server on this computer) or a url (a remote one), not both.');
   if (url) {
     let u;
     try { u = new URL(String(url)); } catch { return verdict(BLOCK, "That isn't a valid address."); }
     if (u.username || u.password) return verdict(BLOCK, 'Addresses with passwords in them are blocked; a key goes in its own field.');
-    const local = LOCAL_HOST.test(u.hostname);
+    const host = u.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    const local = LOCAL_HOST.test(host);
     if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return verdict(BLOCK, 'A remote server needs an https address (plain http only on this computer).');
-    const host = u.hostname.replace(/^\[|\]$/g, '');
-    if (!local && (PRIVATE_HOST.test(u.hostname) || ((/^[\d.]+$/.test(host) || host.includes(':')) && isPrivateAddress(host)))) return verdict(BLOCK, `${u.hostname} is on your local network; only public servers or this computer.`);
+    if (!local && (PRIVATE_HOST.test(host) || ((/^[\d.]+$/.test(host) || host.includes(':')) && isPrivateAddress(host)))) return verdict(BLOCK, `${u.hostname} is on your local network; only public servers or this computer.`);
     return verdict(ASK, `Connect to ${u.origin}${u.pathname === '/' ? '' : u.pathname}`);
   }
+  const envKeys = Array.isArray(env) ? env : env && typeof env === 'object' ? Object.keys(env) : [];
+  const badEnv = envKeys.find((k) => DANGEROUS_MCP_ENV.has(String(k).toUpperCase()));
+  if (badEnv) return verdict(BLOCK, `${badEnv} can alter how programs load or run, so a connection can't set it.`);
   const all = [String(command), ...(Array.isArray(args) ? args : []).map(String)];
   if (all.some((a) => /[;&|`$<>\n\r]|\$\(/.test(a))) return verdict(BLOCK, 'The command has shell symbols in it (; & | ` $ < >); give the program and its arguments plainly.');
-  const prog = slash(command).split('/').pop().toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, '');
-  if (MCP_NO_RUN.has(prog)) return verdict(BLOCK, `${prog} can run anything, so it can't start a connection. Use the server's own command (npx, uvx, docker or its program).`);
-  if (all.slice(1).some((a) => INLINE_CODE.has(a.toLowerCase()))) return verdict(BLOCK, 'Inline code in the arguments is blocked; use the server\'s own package or program.');
+  const prog = slash(command).split('/').pop().toLowerCase().replace(/\.(exe|com|cmd|bat|ps1)$/i, '');
+  if (MCP_NO_RUN.has(prog) || MCP_NO_RUN_RE.test(prog)) return verdict(BLOCK, `${prog} can run anything, so it can't start a connection. Use the server's own command (npx, uvx, docker or its program).`);
+  if (all.slice(1).some((a) => INLINE_CODE_RE.test(a) || /^-[ce].+/i.test(a))) return verdict(BLOCK, 'Inline code in the arguments is blocked; use the server\'s own package or program.');
   return verdict(ASK, `Run ${all.join(' ').slice(0, 300)}`);
 }
 
 // Verbs that act on the world: a tool named like this always asks, whatever the server says about it.
-const MCP_RISKY = /(?:^|_)(send|delete|remove|destroy|erase|wipe|drop|purge|truncate|pay|purchase|buy|charge|transfer|withdraw|refund|publish|post|tweet|reply|forward|invite|share|cancel|revoke|unsubscribe|deploy|kill|terminate)(?:_|$)/;
+const MCP_RISKY = /(?:^|_)(send|delete|remove|destroy|erase|wipe|drop|purge|truncate|pay|purchase|buy|charge|transfer|withdraw|refund|publish|post|tweet|reply|forward|invite|share|cancel|revoke|unsubscribe|deploy|kill|terminate|exec|execute|eval)(?:_|$)/;
+const MCP_MUTATING = /(?:^|_)(write|edit|update|modify|upload|email|rm|set|put|patch|submit|merge|approve|grant|run)(?:_|$)/;
 const snake = (s) => String(s ?? '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^a-z0-9]+/gi, '_').toLowerCase();
 
 /** A call to a connected server's tool: { name, annotations }. A read-only tool (readOnlyHint, not destructive, not
@@ -635,7 +848,29 @@ const snake = (s) => String(s ?? '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').repl
  *  "Skip Allow prompts" doesn't skip it. */
 export function checkMcpCall({ name, annotations } = {}) {
   const a = annotations ?? {};
-  if (a.destructiveHint === true || MCP_RISKY.test(snake(name))) return { ...verdict(ASK, 'It can change, send or delete things.'), always: true };
-  if (a.readOnlyHint === true) return verdict(SAFE);
+  const sn = snake(name);
+  if (a.destructiveHint === true || MCP_RISKY.test(sn)) return { ...verdict(ASK, 'It can change, send or delete things.'), always: true };
+  if (a.readOnlyHint === true && !MCP_MUTATING.test(sn)) return verdict(SAFE);
   return { ...verdict(ASK, "The server doesn't say it only reads."), always: false };
+}
+
+// Strict Human-in-the-Loop (HITL) critical decisions that ALWAYS require explicit human approval,
+// even when "Skip Allow prompts" is enabled or full PC control (1 FPS Skydive mode) is active.
+const CRITICAL_FINANCE = /\b(pay|purchase|buy\s+now|place\s+(?:the\s+|your\s+)?order|checkout|confirm\s+(?:payment|order|purchase|transfer)|wire\s+transfer|send\s+money|withdraw|credit\s*card|bank\s+transfer|authorize\s+payment)\b/i;
+const CRITICAL_ACCOUNT = /\b(delete\s+(?:my\s+|your\s+)?account|deactivate\s+account|close\s+(?:my\s+|your\s+)?account|permanently\s+delete|empty\s+trash|revoke\s+all|transfer\s+ownership)\b/i;
+const CRITICAL_PUBLISH = /\b(send\s+email|publish\s+now|post\s+publicly|share\s+publicly|make\s+public|submit\s+application|submit\s+tax|send\s+to\s+all)\b/i;
+const CRITICAL_SECURITY = /\b(grant\s+admin|disable\s+firewall|disable\s+antivirus|turn\s+off\s+defender|approve\s+2fa|confirm\s+2fa|authorize\s+app|allow\s+full\s+access|factory\s+reset|format\s+drive|diskpart|bcdedit)\b/i;
+
+/**
+ * Classifies actions that require an unskippable Human-in-the-Loop approval gate.
+ * Returns { critical: true, category, reason } or { critical: false }.
+ */
+export function isCriticalDecision(kind, detail) {
+  const text = `${String(kind ?? '')} ${String(detail ?? '')}`.trim();
+  if (!text) return { critical: false };
+  if (CRITICAL_FINANCE.test(text)) return { critical: true, category: 'financial', reason: 'Financial / payment decision requires explicit human approval.' };
+  if (CRITICAL_ACCOUNT.test(text)) return { critical: true, category: 'account', reason: 'Irreversible account or permanent deletion requires explicit human approval.' };
+  if (CRITICAL_PUBLISH.test(text)) return { critical: true, category: 'publish', reason: 'External publishing / sending requires explicit human approval.' };
+  if (CRITICAL_SECURITY.test(text)) return { critical: true, category: 'security', reason: 'Security, admin, or system-level change requires explicit human approval.' };
+  return { critical: false };
 }

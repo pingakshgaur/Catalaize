@@ -22,43 +22,61 @@
   const isOver = (x) => { over.add(x); if (over.size > 20) over.delete(over.values().next().value); };
 
   const ctx = () => {
-    if (!ac) {
+    if (!ac || ac.state === 'closed') {
       // Fish sends 44.1 kHz; a context at the same rate avoids resampling every chunk (older WebKit can't set it).
       // Gemini's 24 kHz chunks say their own rate and are resampled as they play.
       try { ac = new AudioContext({ sampleRate: 44100, latencyHint: 'interactive' }); } catch { ac = new AudioContext({ latencyHint: 'interactive' }); }
       out = ac.createGain();
       meter = ac.createAnalyser(); meter.fftSize = 512; buf = new Float32Array(meter.fftSize);
       out.connect(meter); meter.connect(ac.destination);
+      live = []; endAt = 0;
     }
     if (ac.state !== 'running') ac.resume().catch(() => {});
     return ac;
   };
 
-  const pcm = (b64, rate) => {
+  const pcm = (b64, sampleRate) => {
     const raw = atob(b64), n = raw.length >> 1, f = new Float32Array(n);
     for (let i = 0; i < n; i++) { let v = raw.charCodeAt(2 * i) | (raw.charCodeAt(2 * i + 1) << 8); if (v > 32767) v -= 65536; f[i] = v / 32768; }
-    const b = ac.createBuffer(1, Math.max(1, n), rate);
+    const b = ac.createBuffer(1, Math.max(1, n), Math.max(8000, Math.min(96000, sampleRate || 44100)));
     b.getChannelData(0).set(f);
     return b;
   };
 
+  // Dedicated gain node per reply so fading out an old reply never fights with fading in its replacement.
+  let replyGain = null;
   const stop = () => {
     if (id) isOver(id);
     id = null; endAt = 0;
     if (!ac || !live.length) return;
-    const t = ac.currentTime, old = live; live = [];
-    out.gain.cancelScheduledValues(t); out.gain.setValueAtTime(out.gain.value, t); out.gain.linearRampToValueAtTime(0, t + 0.04);
+    const t = ac.currentTime, old = live, g = replyGain;
+    live = []; replyGain = null;
+    if (g) {
+      g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(0, t + 0.04);
+      if (typeof setTimeout === 'function') setTimeout(() => { try { g.disconnect(); } catch {} }, 120);
+      else { try { g.disconnect(); } catch {} }
+    }
     for (const s of old) { try { s.stop(t + 0.05); } catch { /* not started */ } }
   };
 
   const play = (m) => {
-    const a = ctx();
+    let a, b;
+    try { a = ctx(); b = pcm(m.pcm, m.rate || 44100); } catch { return; }
     if (m.id !== id) { stop(); id = m.id; secs = 0; sched = []; if (!late) lead = Math.max(LEAD, lead * 0.75); late = false; }
-    const b = pcm(m.pcm, m.rate || 44100), s = a.createBufferSource();
-    s.buffer = b; s.connect(out);
+    // Bound queued nodes if the AudioContext is suspended and onended isn't firing.
+    if (a.state !== 'running' && live.length >= 64) {
+      const drop = live.shift();
+      try { drop.stop(); drop.disconnect(); } catch {}
+    }
     const now = a.currentTime;
-    // A new reply fades in over 30 ms (a replaced reply's tail never plays at full level).
-    if (!live.length) { out.gain.cancelScheduledValues(now); out.gain.setValueAtTime(0, now); out.gain.linearRampToValueAtTime(1, now + 0.03); }
+    if (!replyGain) {
+      replyGain = a.createGain();
+      replyGain.connect(out);
+      replyGain.gain.setValueAtTime(0, now);
+      replyGain.gain.linearRampToValueAtTime(1, now + 0.03);
+    }
+    const s = a.createBufferSource();
+    s.buffer = b; s.connect(replyGain);
     const gap = endAt ? now - endAt : 0; // > 0: what was queued has already played out
     let cushion = LEAD;
     if (ADAPT && gap > 0 && gap < JITTER) { late = true; lead = Math.min(MAX_LEAD, lead * 2); cushion = lead; }

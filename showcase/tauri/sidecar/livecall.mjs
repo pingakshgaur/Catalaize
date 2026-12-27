@@ -49,7 +49,7 @@ const frameLevel = (data) => {
  * the tools and what they returned), for the memory pass Classic runs when a conversation ends; only when he said
  * enough (MIN_LEARN_CHARS), and never when the app quits.
  */
-export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now }) {
+export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () => null, hangUpHint = '', newTurn = () => {}, log = () => {}, inkStarted = () => {}, onEnd = () => {}, onUserCaption = null, screenAllowed = () => true, holdMs = DRAW_HOLD_MS, cutIn = CUT_IN, now = Date.now }) {
   let brain = null, call = 0, capturing = false, opening = false;
   let ready = false, pending = []; // ready: the call is up; pending: crops waiting for it
   let turn = null; // her reply on screen: { shown, speech }
@@ -77,6 +77,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     for (const m of h.segs) ui(voiced ? m : { ...m, e: { ...m.e, beats: m.e.beats.map((b) => ({ ...b, voiced: false })) } });
   };
   const flushDraws = () => { for (const id of [...held.keys()]) release(id, false); };
+  const dropDraws = () => { for (const h of held.values()) clearTimeout(h.timer); held.clear(); };
   const holdTimer = (id) => { const h = held.get(id); clearTimeout(h.timer); h.timer = setTimeout(() => release(id, false), holdMs); };
 
   const capture = (on) => { if (capturing !== on) { capturing = on; send({ type: 'live_capture', on }); } };
@@ -92,8 +93,12 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
     turn = null;
   };
   const closed = () => {
-    flushDraws();
+    for (const [id, h] of [...held]) {
+      if (h.answered) release(id, false);
+      else { clearTimeout(h.timer); held.delete(id); }
+    }
     ready = false; pending = [];
+    cutId = null; loudMs = 0;
     capture(false);
     ui({ kind: 'speech', stop: true });
     endTurn();
@@ -139,7 +144,11 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
         words[e.who === 'user' ? 'user' : 'jarvis'].text = e.text;
         if (e.done) turnDone(e.who === 'user' ? 'user' : 'jarvis');
         if (e.who === 'user') stats.heard = Math.max(stats.heard, e.text.length);
-        if (e.who === 'user') { if (!e.done) ui({ kind: 'live', heard: e.text }); return; }
+        if (e.who === 'user') {
+          if (e.done && onUserCaption?.(e.text)) return;
+          if (!e.done) ui({ kind: 'live', heard: e.text });
+          return;
+        }
         startTurn();
         if (e.text.length > turn.shown.length && e.text.startsWith(turn.shown)) {
           ui({ kind: 'agent', e: { type: 'text', text: e.text.slice(turn.shown.length) } });
@@ -166,7 +175,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
   }
 
   // A call still being made: dropped before it opens (whatever it makes is stopped), and its crops with it.
-  const dropOpening = () => { opening = false; call++; pending = []; ui({ kind: 'live', state: 'closed' }); };
+  const dropOpening = () => { opening = false; call++; pending = []; cutId = null; loudMs = 0; dropDraws(); ui({ kind: 'live', state: 'closed' }); };
 
   // What each call heard, for the log (no words, only counts and levels): mic seconds and level, Gemini's turns,
   // how many characters it transcribed from him, and how many chunks of her voice came back.
@@ -196,7 +205,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
   }
 
   async function fail(reason, message) {
-    if (brain) { hangUp(reason); log('live_error', { reason, message: String(message ?? '').slice(0, 200) }); }
+    if (brain || opening) { hangUp(reason); log('live_error', { reason, message: String(message ?? '').slice(0, 200) }); }
     const yes = await ask({ placeholder: liveErrorText(reason), choices: [SWITCH_TO_CLASSIC, 'Not now'] });
     if (yes) toClassic();
   }
@@ -221,6 +230,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
       if (me !== call) return b.stop(); // hung up (a mode switch, sleep) while it was being made
       opening = false;
       brain = b;
+      cutId = null; loudMs = 0;
       stats = newStats();
       messages = []; words = { user: { text: '', kept: 0 }, jarvis: { text: '', kept: 0 } };
       log('live_start', {});
@@ -241,7 +251,7 @@ export function createLiveCall({ makeBrain, ui, send, ask, toClassic, anim = () 
       loudMs = 0; cutId = speechId; speechId = null;
       ui({ kind: 'speech', stop: true });
     },
-    pushImage(data, mimeType) { brain?.pushImage(data, mimeType); },
+    pushImage(data, mimeType) { if (!screenAllowed()) return false; brain?.pushImage(data, mimeType); return true; },
     /** A crop for the call: straight in when it is up, held until it is listening while it connects, and it opens a call when there is none. */
     async look(data, mimeType) {
       pending.push([data, mimeType]);

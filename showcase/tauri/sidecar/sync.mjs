@@ -216,8 +216,18 @@ export async function writeOwn(dir, device, data, key) {
   const sub = subdirOf(dir);
   await fs.mkdir(sub, { recursive: true });
   const file = path.join(sub, `${device}.json`), tmp = path.join(sub, `.${device}.${randomBytes(3).toString('hex')}.tmp`);
-  await fs.writeFile(tmp, JSON.stringify({ version: 1, device, enc: seal(key, data, device) }), { mode: 0o600 });
-  await fs.rename(tmp, file);
+  try {
+    await fs.writeFile(tmp, JSON.stringify({ version: 1, device, enc: seal(key, data, device) }), { mode: 0o600 });
+    for (let i = 0; ; i++) {
+      try { await fs.rename(tmp, file); break; } catch (e) {
+        if (!['EPERM', 'EBUSY', 'EACCES'].includes(e?.code) || i >= 4) throw e;
+        await new Promise((r) => setTimeout(r, 25 * (i + 1)));
+      }
+    }
+  } catch (e) {
+    await fs.unlink(tmp).catch(() => {});
+    throw e;
+  }
   return file;
 }
 

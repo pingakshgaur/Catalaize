@@ -58,7 +58,8 @@ pub(crate) fn start_voice(app: &AppHandle) {
     };
     let stdout = child.stdout.take().expect("piped stdout");
     let pid = child.id();
-    *state.0.lock().unwrap() = Some(child);
+    let voice_gen = VOICE_GEN.load(Ordering::SeqCst);
+    *state.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
     let app = app.clone();
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -80,7 +81,7 @@ pub(crate) fn start_voice(app: &AppHandle) {
         // If it is still the wanted helper, it died on its own: retry a few times.
         let state = app.state::<Voice>();
         let ours = {
-            let mut slot = state.0.lock().unwrap();
+            let mut slot = state.0.lock().unwrap_or_else(|e| e.into_inner());
             let ours = slot.as_ref().map(Child::id) == Some(pid);
             if ours {
                 if let Some(mut c) = slot.take() {
@@ -89,17 +90,27 @@ pub(crate) fn start_voice(app: &AppHandle) {
             }
             ours
         };
-        if ours && state.1.fetch_add(1, Ordering::Relaxed) < 3 {
+        if ours && !crate::sidecar::QUITTING.load(Ordering::SeqCst) && VOICE_GEN.load(Ordering::SeqCst) == voice_gen && state.1.fetch_add(1, Ordering::Relaxed) < 3 {
             thread::sleep(Duration::from_secs(1));
+            if crate::sidecar::QUITTING.load(Ordering::SeqCst) || VOICE_GEN.load(Ordering::SeqCst) != voice_gen {
+                return;
+            }
             let app2 = app.clone();
-            let _ = app.run_on_main_thread(move || start_voice(&app2));
+            let _ = app.run_on_main_thread(move || {
+                if !crate::sidecar::QUITTING.load(Ordering::SeqCst) && VOICE_GEN.load(Ordering::SeqCst) == voice_gen {
+                    start_voice(&app2);
+                }
+            });
         }
     });
 }
 
+static VOICE_GEN: AtomicUsize = AtomicUsize::new(0);
+
 pub(crate) fn stop_voice(app: &AppHandle) {
+    VOICE_GEN.fetch_add(1, Ordering::SeqCst);
     let state = app.state::<Voice>();
-    let child = state.0.lock().unwrap().take();
+    let child = state.0.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(mut c) = child {
         let _ = c.kill();
         let _ = c.wait();
@@ -201,6 +212,12 @@ pub(crate) fn set_hotkey(slot: usize, accel: &str) -> Result<(), String> {
             }
         }
     })
+}
+
+/// Clears every tracked overlay from ESC_UP and releases the global Escape hotkey (called when overlays are rebuilt).
+pub(crate) fn clear_esc(app: &AppHandle) {
+    ESC_UP.with(|up| up.borrow_mut().clear());
+    set_esc(app, "", false);
 }
 
 /// Esc stops Jarvis's answer, or sends it away when it's idle (overlay host.js decides which). Global, so it

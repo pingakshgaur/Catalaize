@@ -153,7 +153,7 @@
     const tcan = document.createElement('canvas');
     const tctx = tcan.getContext('2d');
     let b = null, dying = [], now = 0, W = 800, H = 600, mouthT = 0, mouthMode = null, gestT = 0;
-    let tool = null, lastPose = null, lookAt = null, actUntil = 0, typedAt = -9;
+    let tool = null, lastPose = null, lookAt = null, clickLook = null, actUntil = 0, typedAt = -9;
     // Context handed to tool performances (agent-tools.js): timing, sounds and the face; the task tag shows the rest.
     const C = {
       k, sq: k.sq, face, S: k.S,
@@ -351,8 +351,15 @@
       station.moving = station.rush = false;
     };
 
-    // A new request (talking, typing, summoning): come over to the cursor if it's somewhere else now.
+    // Calm resting perch when asked to go away / keep quiet: bottom-left over the taskbar, or upper-center edge.
+    const restPoint = (where) => {
+      const S = bounds(), r = k.R;
+      if (where === 'top-center') return [(S.l + S.r) / 2, S.t + r * 1.35];
+      return [S.l + r * 1.45, S.b - r * 1.35];
+    };
+    // A new request (talking, typing, summoning): wake from any corner perch and dock beside the cursor.
     const comeToCursor = () => {
+      station.parked = null;
       if (R.sidebar?.on) return; // game mode: it stays in its panel
       const p = presence.ptr;
       if (!p || !visible() || pen.held || m.dragging || m.flung) return;
@@ -770,7 +777,16 @@
         if (bb.text) ({ li, col } = caretAt(bb.lines, bb.input.caret ?? bb.text.length));
         if (col >= bb.cols) col = bb.cols - 1;
         const cy = (li - s0) * lh;
-        if (cy > -1 && cy < ih) { tctx.fillStyle = css(HOT); tctx.fillRect(col * cw + 0.5, cy + lh * 0.15, Math.max(1.5, t * 0.8), lh * 0.7); }
+        if (cy > -1 && cy < ih) {
+          const line = bb.lines[li];
+          let cx = col * cw + 0.5;
+          if (line && R.rtl?.(line.s)) {
+            tctx.font = R.rtlFont ? R.rtlFont(line.s, fontFor(0)) : fontFor(0);
+            const preW = tctx.measureText(line.s.slice(0, col)).width;
+            cx = clamp(iw - preW - Math.max(1.5, t * 0.8), 0.5, iw - Math.max(1.5, t * 0.8));
+          }
+          tctx.fillStyle = css(HOT); tctx.fillRect(cx, cy + lh * 0.15, Math.max(1.5, t * 0.8), lh * 0.7);
+        }
       }
       // Clip to the frame as it is this instant: it may still be growing, or shrinking away on close.
       const cx1 = fr.x + fr.w - padX(bb) + 2, cy1 = fr.y + fr.h - padY(bb) - (bb.input?.listen ? (METER + 1) * P : 0) - footH(bb) + 2;
@@ -880,9 +896,58 @@
       act: (name) => { if (tool) return false; ensureShown(); actUntil = now + (k.presence === 'in' ? 4.2 : 3.3); k.startAct(name); return true; },
       show: ({ summoned = false, variant } = {}) => {
         presence.lastActive = now; presence.summoned = summoned;
+        if (summoned) station.parked = null;
         if (visible()) { if (summoned) comeToCursor(); return false; }
         const [x, y] = spot();
         return k.appear(variant ?? entrance(), x, y);
+      },
+      // Glide to a calm resting perch (bottom-left over the taskbar, or upper-center edge) when told to go away / keep quiet.
+      park: (where = 'bottom-left') => {
+        const spotId = where === 'top-center' ? 'top-center' : 'bottom-left';
+        if (pen.held) penRelease();
+        if (b) close(b);
+        if (tool) tool.finish(true);
+        station.parked = spotId;
+        station.byCursor = null;
+        fol.on = false;
+        m.drive = null;
+        const [px, py] = restPoint(spotId);
+        setStation(px, py, null);
+        if (!visible()) {
+          k.appear('materialize', px, py);
+        } else {
+          m.goTo(px, py);
+          station.moving = true;
+          station.rush = false;
+        }
+        station.flee = 0;
+        presence.lastActive = now;
+        face.set('calm', 0.8);
+      },
+      // Wake from a corner perch and glide straight back to dock beside the user's cursor.
+      wakeToCursor: () => {
+        station.parked = null;
+        presence.summoned = true;
+        presence.lastActive = now;
+        if (!visible()) {
+          const [x, y] = spot();
+          k.appear(entrance(), x, y);
+        } else {
+          comeToCursor();
+        }
+        k.sq.kick(3.5);
+        face.set('happy', 0.9);
+      },
+      // Natural micro-reactions to user clicks/touches and typing anywhere on screen.
+      reactClick: (x, y) => {
+        if (!visible() || pen.held) return;
+        clickLook = { p: [x, y], until: now + 0.65 };
+        k.sq.kick(1.6);
+      },
+      reactType: () => {
+        if (!visible() || pen.held) return;
+        typedAt = now;
+        k.sq.kick(0.9);
       },
       hide: ({ instant = false, variant } = {}) => {
         if (pen.held) penRelease();
@@ -916,11 +981,16 @@
         get home() { return pen.home?.slice() ?? null; },
         async take(owner = 'ink') {
           pen.owner = owner;
+          const gen = (pen.gen = (pen.gen ?? 0) + 1);
           ensureShown();
           if (b) close(b);
           k.stopAct?.();
           // Coming on screen (it hides when idle): let it land first, so the tip starts where the body really is.
-          for (let i = 0; i < 40 && k.presence !== 'shown'; i++) await new Promise((r) => setTimeout(r, 50));
+          for (let i = 0; i < 40 && k.presence !== 'shown'; i++) {
+            if (pen.gen !== gen || !presence.summoned) return;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          if (pen.gen !== gen || k.presence !== 'shown' || !presence.summoned) return;
           if (!pen.held) {
             const [ox, oy] = tipOff();
             pen.home = [station.x ?? m.x, station.y ?? m.y]; pen.follow = !!station.byCursor; pen.tip = [m.x - ox, m.y - oy]; pen.held = true;
@@ -1201,7 +1271,7 @@
           const hover = env.mouse?.active && Math.hypot(env.mouse.x - m.x, env.mouse.y - m.y) < k.R * 1.5;
           // A turn in progress (#83) and a voice still talking both count: an answer moved onto the card has no bubble
           // left to keep it here, and leaving mid-sentence left nothing on screen to stop it with.
-          const busyNow = b || dying.length || tool || pen.held || now < actUntil || m.dragging || m.flung || hover || k.presence === 'in' || R.panel?.working || presence.working || R.voiceOut?.playing();
+          const busyNow = b || dying.length || tool || pen.held || station.parked || now < actUntil || m.dragging || m.flung || hover || k.presence === 'in' || R.panel?.working || presence.working || R.voiceOut?.playing();
           if (busyNow) presence.lastActive = now;
           const idleFor = presence.summoned ? presence.summonIdle : presence.idle;
           if (k.presence === 'shown' && now - presence.lastActive > idleFor) { presence.summoned = false; k.vanish(nextVariant()); }
@@ -1237,8 +1307,8 @@
           else if (!held && station.byCursor && presence.ptr) { follow(env, dt); station.flee = 0; }
           else { fol.on = false; m.drive = null; }
           nativeStep(dt, self);
-          // While drawing, stay put: the user's cursor is supposed to come over here.
-          if (!held && env.mouse && !pen.held && !station.byCursor) {
+          // While drawing or calmly parked at a screen corner, stay put instead of fleeing the cursor.
+          if (!held && env.mouse && !pen.held && !station.byCursor && !station.parked) {
             const cx = env.mouse.x, cy = env.mouse.y, dBody = Math.hypot(cx - m.x, cy - m.y);
             // Pointing right at it or its bubble means "I want this"; hovering around it means "you're in my way".
             const onIt = dBody < m.radius * 1.1 || (b && hitBubble(b, cx, cy));
@@ -1284,8 +1354,9 @@
           tool.def.update?.(tool, C, dt);
           if (tool.status) { tool.out += dt; if (tool.out > 0.9) { tool.closed.resolve(); tool = null; } }
         }
-        if (lookAt) {
-          const dx = lookAt[0] - m.x, dy = lookAt[1] - m.y, dd = Math.hypot(dx, dy) || 1, s = Math.min(1, dd / 120);
+        const glance = lookAt ?? (clickLook && now < clickLook.until ? clickLook.p : null);
+        if (glance) {
+          const dx = glance[0] - m.x, dy = glance[1] - m.y, dd = Math.hypot(dx, dy) || 1, s = Math.min(1, dd / 120);
           face.lookX = R.damp(face.lookX, (dx / dd) * s, 9, dt); face.lookY = R.damp(face.lookY, (dy / dd) * s, 9, dt);
         }
         for (let i = dying.length - 1; i >= 0; i--) {

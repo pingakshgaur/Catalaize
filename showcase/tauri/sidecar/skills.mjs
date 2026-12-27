@@ -2,7 +2,7 @@
 // (the agentskills / GG layout) and the steps below. Only the index (one line each) rides in the live state; the
 // steps are read with use_skill when one fits. Every save goes through checkSkill (safety.mjs) and loses its keys.
 import { randomBytes } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -70,7 +70,9 @@ function extraSkills(skip) {
     try {
       const st = statSync(file);
       if (!st.isFile() || st.size > MAX_SKILL_MD) continue;
-      const s = parseSkillFile(readFileSync(file, 'utf8'), folder);
+      const raw = readFileSync(file, 'utf8');
+      if (checkSkill(raw).level === BLOCK) continue;
+      const s = parseSkillFile(raw, folder);
       skip.add(slug);
       out.push({ slug, name: s.name, description: s.description, path: file, updatedAt: st.mtimeMs, readonly: true });
     } catch {}
@@ -108,7 +110,11 @@ function locate(name) {
 export function readSkill(name) {
   const k = locate(name);
   if (!k) return null;
-  try { return { slug: k.slug, path: k.path, ...parseSkillFile(readFileSync(k.path, 'utf8'), k.slug), ...(k.readonly ? { readonly: true } : {}) }; } catch { return null; }
+  try {
+    const raw = readFileSync(k.path, 'utf8');
+    if (k.readonly && checkSkill(raw).level === BLOCK) return null;
+    return { slug: k.slug, path: k.path, ...parseSkillFile(raw, k.slug), ...(k.readonly ? { readonly: true } : {}) };
+  } catch { return null; }
 }
 
 /** Creates or replaces a skill. Throws (with a reason fit to pass on) when it's empty, too big, unsafe or one too many. */
@@ -190,7 +196,23 @@ export async function httpGet(url, { json = false, limit = MAX_SKILL_MD * 4, tim
     if (res.status === 404) throw new Error(`Nothing at ${at} (404).`);
     if (res.status === 403 || res.status === 429) throw new Error('GitHub is limiting requests right now; try again in a few minutes.');
     if (!res.ok) throw new Error(`${at} answered ${res.status}.`);
-    const text = await res.text();
+    const len = +(res.headers.get('content-length') ?? 0);
+    if (len > limit) throw new Error(`${at} is too big for a skill.`);
+    let text;
+    if (res.body?.getReader) {
+      const reader = res.body.getReader(), dec = new TextDecoder();
+      let total = 0, out = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > limit) { await reader.cancel().catch(() => {}); throw new Error(`${at} is too big for a skill.`); }
+        out += dec.decode(value, { stream: true });
+      }
+      text = out + dec.decode();
+    } else {
+      text = await res.text();
+    }
     if (text.length > limit) throw new Error(`${at} is too big for a skill.`);
     return json ? JSON.parse(text) : text;
   }
@@ -232,8 +254,14 @@ export async function fetchSkills(input, { pick = null, get = httpGet } = {}) {
   const tree = (await get(`${api}/git/trees/${encodeURIComponent(src.ref)}?recursive=1`, { json: true, limit: 20_000_000 }))?.tree ?? [];
   const blobs = tree.filter((e) => e?.type === 'blob' && typeof e.path === 'string');
   const under = (p) => !src.dir || p.startsWith(`${src.dir}/`);
-  const dirs = blobs.filter((e) => SKILL_MD.test(e.path) && under(e.path)).map((e) => dirOf(e.path))
-    .filter((d) => !/(^|\/)(node_modules|\.git|tests?|fixtures)\//.test(`${d}/`));
+  const skillFilesByDir = new Map();
+  for (const e of blobs) {
+    if (!SKILL_MD.test(e.path) || !under(e.path)) continue;
+    const d = dirOf(e.path);
+    if (/(^|\/)(node_modules|\.git|tests?|fixtures)\//.test(`${d}/`)) continue;
+    if (!skillFilesByDir.has(d)) skillFilesByDir.set(d, e.path);
+  }
+  const dirs = [...skillFilesByDir.keys()];
   if (!dirs.length) throw new Error(`There's no SKILL.md in ${from}${src.dir ? `/${src.dir}` : ''}, so it isn't a skill.`);
   const nameOf = (d) => baseOf(d) || src.repo;
   const want = pick ?? src.pick;
@@ -247,11 +275,12 @@ export async function fetchSkills(input, { pick = null, get = httpGet } = {}) {
   const skills = [];
   for (const d of chosen) {
     const pre = d ? `${d}/` : '';
+    const mdPath = skillFilesByDir.get(d) ?? `${pre}SKILL.md`;
     // Its own files: under its folder, but not inside another skill's folder nested in it.
     // A skill at the repo's top brings only the folders skills use (and files beside it), not the whole repo.
-    const own = blobs.filter((e) => e.path.startsWith(pre) && e.path !== `${pre}SKILL.md` && !dirs.some((o) => o !== d && o.startsWith(pre) && e.path.startsWith(`${o}/`))
+    const own = blobs.filter((e) => e.path.startsWith(pre) && e.path !== mdPath && !dirs.some((o) => o !== d && o.startsWith(pre) && e.path.startsWith(`${o}/`))
       && (d || !e.path.includes('/') || /^(scripts|references|assets|templates|examples)\//.test(e.path)));
-    const sk = { ...skillFrom(await get(rawUrl(src, `${pre}SKILL.md`)), nameOf(d)), files: [], skipped: 0, from: `${from}${d ? `/${d}` : ''}` };
+    const sk = { ...skillFrom(await get(rawUrl(src, mdPath)), nameOf(d)), files: [], skipped: 0, from: `${from}${d ? `/${d}` : ''}` };
     let bytes = sk.text.length;
     for (const e of own) {
       const rel = e.path.slice(pre.length);
@@ -292,8 +321,18 @@ export async function installSkill(sk) {
       await fs.mkdir(path.dirname(to), { recursive: true, mode: 0o700 });
       await fs.writeFile(to, f.text, { mode: 0o600 });
     }
-    if (had) await fs.rm(dest, { recursive: true, force: true });
-    await fs.rename(tmp, dest);
+    let bak = null;
+    if (had) {
+      bak = path.join(SKILLS_DIR, `.${slug}.bak.${process.pid}.${randomBytes(3).toString('hex')}`);
+      await fs.rename(dest, bak);
+    }
+    try {
+      await fs.rename(tmp, dest);
+      if (bak) await fs.rm(bak, { recursive: true, force: true }).catch(() => {});
+    } catch (err) {
+      if (bak) await fs.rename(bak, dest).catch(() => {});
+      throw err;
+    }
   } catch (e) { await fs.rm(tmp, { recursive: true, force: true }); throw e; }
   return { slug, path: fileOf(slug), created: !had };
 }
@@ -317,5 +356,12 @@ export function skillFiles(slug) {
 export function readSkillFile(slug, rel) {
   const root = skillRoot(slug), to = path.resolve(root, String(rel ?? ''));
   if (!to.startsWith(root + path.sep)) return null;
-  try { return readFileSync(to, 'utf8'); } catch { return null; }
+  try {
+    const realRoot = realpathSync(root), realTo = realpathSync(to);
+    if (!realTo.startsWith(realRoot + path.sep)) return null;
+    if (checkRead(realTo, os.homedir()).level === BLOCK) return null;
+    const st = statSync(realTo);
+    if (!st.isFile() || st.size > MAX_INSTALL_BYTES) return null;
+    return readFileSync(realTo, 'utf8');
+  } catch { return null; }
 }

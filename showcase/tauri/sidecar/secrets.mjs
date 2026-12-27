@@ -6,6 +6,7 @@
 // The secret travels on stdin/stdout, never in a command line. There's no plain-text fallback: if the safe
 // store fails, the key isn't saved. JARVIS_DATA_DIR test runs without the helper use a file in that folder.
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -66,34 +67,57 @@ export function createSecrets({ platform = process.platform, hands = '', dataDir
 
   // Encrypted blobs (Windows) or, in test runs only, plain values: one JSON file, owner-only.
   const fileStore = (file, seal, unseal, kind) => {
-    const read = async () => { try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return {}; } };
+    let chain = Promise.resolve();
+    const serialize = (fn) => {
+      const next = chain.then(fn, fn);
+      chain = next.catch(() => {});
+      return next;
+    };
+    const read = async () => {
+      try {
+        return JSON.parse(await fs.readFile(file, 'utf8'));
+      } catch (e) {
+        if (e?.code === 'ENOENT') return {};
+        throw e;
+      }
+    };
     const write = async (all) => {
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      const tmp = `${file}.${process.pid}.tmp`;
-      await fs.writeFile(tmp, JSON.stringify(all, null, 2), { mode: 0o600 });
-      await fs.rename(tmp, file);
+      const tmp = `${file}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`;
+      try {
+        await fs.writeFile(tmp, JSON.stringify(all, null, 2), { mode: 0o600 });
+        for (let i = 0; ; i++) {
+          try { await fs.rename(tmp, file); break; } catch (e) {
+            if (!['EPERM', 'EBUSY', 'EACCES'].includes(e?.code) || i >= 4) throw e;
+            await new Promise((r) => setTimeout(r, 25 * (i + 1)));
+          }
+        }
+      } catch (e) {
+        await fs.unlink(tmp).catch(() => {});
+        throw e;
+      }
     };
     return {
       kind,
       async get(name) { check(name); const v = (await read())[name]; return v == null ? null : unseal(v); },
-      async set(name, value) { check(name); const all = await read(); all[name] = await seal(value); await write(all); },
-      async delete(name) { check(name); const all = await read(); if (name in all) { delete all[name]; await write(all); } },
+      set(name, value) { check(name); return serialize(async () => { const all = await read(); all[name] = await seal(value); await write(all); }); },
+      delete(name) { check(name); return serialize(async () => { const all = await read(); if (name in all) { delete all[name]; await write(all); } }); },
     };
   };
 
   if (platform === 'win32') {
     const ps = (script, input) => exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], input);
-    const PRE = "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; $i=[Console]::In.ReadToEnd().Trim();";
-    const dpapi = async (script, input) => {
+    const PRE = "$ErrorActionPreference='Stop'; [Console]::InputEncoding=[Text.Encoding]::UTF8; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Security; $i=[Console]::In.ReadToEnd();";
+    const dpapi = async (script, input, { trimOut = false } = {}) => {
       const r = await ps(`${PRE} ${script}`, input);
-      const out = r.stdout.trim();
+      const out = trimOut ? r.stdout.trim() : r.stdout.replace(/\r?\n$/, '');
       if (r.code !== 0 || !out) throw new Error('Windows could not protect the key');
       return out;
     };
     return fileStore(
       path.join(dataDir, 'secrets.json'),
-      (v) => dpapi("[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($i),$null,'CurrentUser'))", v),
-      (b) => dpapi("[Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($i),$null,'CurrentUser'))", b),
+      (v) => dpapi("[Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($i),$null,'CurrentUser'))", v, { trimOut: true }),
+      (b) => dpapi("[Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($i.Trim()),$null,'CurrentUser'))", b),
       'dpapi',
     );
   }

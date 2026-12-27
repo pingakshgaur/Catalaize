@@ -273,7 +273,7 @@ final class Ink {
     private var snappedAt: Double?
     private static let startAfter: CGFloat = 6, pauseEnds = 0.35
     // The capture of the last talk: under way, or done and waiting to be taken.
-    private var pending = false, abandoned = false
+    private var pending = false, abandoned = false, captureID = 0
     private var result: [String: Any]?
     private var waiter: (([String: Any]?) -> Void)?
 
@@ -380,6 +380,9 @@ final class Ink {
             return picked.map { [Int(($0.x + o.x).rounded()), Int(($0.y + o.y).rounded())] }
         }
         let file = NSTemporaryDirectory() + "sidekick-marked-\(Int(Date().timeIntervalSince1970 * 1000)).png"
+        if let f = result?["file"] as? String { try? FileManager.default.removeItem(atPath: f) }
+        captureID += 1
+        let cid = captureID
         pending = true; abandoned = false; result = nil
         let pen = CGWindowID(panel.windowNumber)
         // A beat first, so windows hidden for the shot (the listening pill) are off screen.
@@ -395,9 +398,15 @@ final class Ink {
                 if (try? p.run()) != nil { p.waitUntilExit(); ok = p.terminationStatus == 0 && FileManager.default.fileExists(atPath: file) }
             }
             DispatchQueue.main.async {
+                done()
+                // Superseded by a newer capture() or clear(): clean up our own file and strokes without clobbering it.
+                guard self.captureID == cid else {
+                    try? FileManager.default.removeItem(atPath: file)
+                    self.fade(strokes, in: panel, after: 0.5)
+                    return
+                }
                 let area: [String: Any]? = ok ? ["file": file, "rect": [Int(rect.minX), Int(rect.minY), Int(rect.width), Int(rect.height)], "strokes": marks] : nil
                 if !ok { log("marked-area capture failed (Screen Recording off?)") }
-                done()
                 self.pending = false
                 if self.abandoned {
                     try? FileManager.default.removeItem(atPath: file)
@@ -417,10 +426,11 @@ final class Ink {
     func take(_ done: @escaping ([String: Any]?) -> Void) {
         if !pending { let r = result; result = nil; done(r); return }
         waiter = done
+        let cid = captureID
         // A stuck capture never holds up what was said.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            guard self.pending, let w = self.waiter else { return }
-            self.waiter = nil; self.abandoned = true
+            guard self.captureID == cid, self.pending, let w = self.waiter else { return }
+            self.waiter = nil; self.abandoned = true; self.pending = false
             w(nil)
         }
     }
@@ -428,9 +438,10 @@ final class Ink {
     /// The talk was dropped (a shortcut, or nothing said): wipe the strokes and anything captured.
     func clear() {
         setArmed(false)
+        captureID += 1
         if let f = result?["file"] as? String { try? FileManager.default.removeItem(atPath: f) }
         result = nil
-        if pending { abandoned = true; waiter = nil }
+        if pending { pending = false; abandoned = true; waiter = nil }
         for p in panels { fade(p.view.strokes, in: p, after: 0) }
     }
 

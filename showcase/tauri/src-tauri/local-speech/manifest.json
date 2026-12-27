@@ -1,0 +1,7 @@
+{
+  "tts": "kokoro-multi-lang-v1_0",
+  "stt": "sherpa-onnx-whisper-small",
+  "runtime": "sherpa-onnx",
+  "ollamaRequired": false,
+  "bundled": false
+}

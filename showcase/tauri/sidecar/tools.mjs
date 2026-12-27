@@ -1,5 +1,6 @@
 // The agent's tools: screen capture, reading and working other apps (the "hands" helper), files, commands,
 // web pages and memory. Every file, command, URL and open goes through safety.mjs first.
+import { randomBytes } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -8,7 +9,7 @@ import path from 'node:path';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/ggcoder/web';
 import { z } from 'zod';
 import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
-import { ASK, BLOCK, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
+import { ASK, BLOCK, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isCriticalDecision, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, resolveTargets, wholeLines } from './draw.mjs';
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
@@ -42,13 +43,17 @@ export const run = (cmd, args, { onLine, ...opts } = {}) => new Promise((res) =>
 // failure says "Unable to find application", as macOS's open does.
 // Start-Process only finds programs on PATH or in App Paths; Store apps and per-user installs (Spotify, Roblox, #81)
 // are found by their Start menu name and started through shell:AppsFolder.
-const WIN_OPEN = "try { if ($env:JARVIS_OPEN_APP) { Start-Process -FilePath $env:JARVIS_OPEN_APP -ArgumentList ('\"' + $env:JARVIS_OPEN + '\"') -ErrorAction Stop } else { Start-Process -FilePath $env:JARVIS_OPEN -ErrorAction Stop } } catch { $e = $_; $n = $env:JARVIS_OPEN; $a = $null; if (-not $env:JARVIS_OPEN_APP -and $n -notmatch '[\\\\/:]') { $w = [WildcardPattern]::Escape($n); $all = @(Get-StartApps -ErrorAction SilentlyContinue); $a = $all | Where-Object { $_.Name -eq $n } | Select-Object -First 1; if (-not $a) { $a = $all | Where-Object { $_.Name -like ($w + '*') } | Select-Object -First 1 }; if (-not $a) { $a = $all | Where-Object { $_.Name -like ('*' + $w + '*') } | Select-Object -First 1 } }; if ($a) { Start-Process -FilePath ('shell:AppsFolder\\' + $a.AppID) } else { [Console]::Error.WriteLine('Unable to find application: ' + $e.Exception.Message); exit 1 } }";
+const WIN_OPEN = "try { if ($env:JARVIS_OPEN_APP) { $arg = $env:JARVIS_OPEN -replace '\"','\\\"'; Start-Process -FilePath $env:JARVIS_OPEN_APP -ArgumentList ('\"' + $arg + '\"') -ErrorAction Stop } else { Start-Process -FilePath $env:JARVIS_OPEN -ErrorAction Stop } } catch { $e = $_; $n = $env:JARVIS_OPEN; $a = $null; if (-not $env:JARVIS_OPEN_APP -and $n -notmatch '[\\\\/:]') { $w = [WildcardPattern]::Escape($n); $all = @(Get-StartApps -ErrorAction SilentlyContinue); $a = $all | Where-Object { $_.Name -eq $n } | Select-Object -First 1; if (-not $a) { $a = $all | Where-Object { $_.Name -like ($w + '*') } | Select-Object -First 1 }; if (-not $a) { $a = $all | Where-Object { $_.Name -like ('*' + $w + '*') } | Select-Object -First 1 } }; if ($a) { Start-Process -FilePath ('shell:AppsFolder\\' + $a.AppID) } else { [Console]::Error.WriteLine('Unable to find application: ' + $e.Exception.Message); exit 1 } }";
 export const winOpen = (target, app = '') => run('powershell', ['-NoProfile', '-NonInteractive', '-Command', WIN_OPEN], { env: { ...process.env, JARVIS_OPEN: target, JARVIS_OPEN_APP: app } });
-// run_command's shell. Windows: cmd /d /s /c "…" passed as is (what Node's shell: true does); handed over as a plain
-// argument, Node escaped its quotes as \" which cmd doesn't read, so any command with quotes in it broke.
-export const shellFor = (command, platform = process.platform, env = process.env) => (platform === 'win32'
-  ? ['cmd.exe', ['/d', '/s', '/c', `"${command}"`], { windowsVerbatimArguments: true }]
-  : [env.SHELL || (platform === 'linux' ? '/bin/bash' : '/bin/zsh'), ['-lc', command], {}]);
+// run_command's shell. Windows: cmd /d /s /c "…" passed as is (what Node's shell: true does); multi-line commands are
+// joined with & because cmd.exe stops at the first newline.
+export const shellFor = (command, platform = process.platform, env = process.env) => {
+  if (platform === 'win32') {
+    const oneLine = String(command ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join(' & ');
+    return ['cmd.exe', ['/d', '/s', '/c', `"${oneLine}"`], { windowsVerbatimArguments: true }];
+  }
+  return [env.SHELL || (platform === 'linux' ? '/bin/bash' : '/bin/zsh'), ['-lc', command], {}];
+};
 const THIS_COMPUTER = process.platform === 'darwin' ? 'this Mac' : 'this computer';
 const LINUX = process.platform === 'linux';
 // A Wayland session hides the pointer and clicks in other apps, so a drawing can't wait for them (platform.mjs).
@@ -121,7 +126,9 @@ export const launch = (cmd, args, timeout = 30_000) => new Promise((res) => {
   try { p = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] }); } catch (e) { return finish({ err: e }); }
   p.stderr.on('data', (d) => { stderr += d; });
   p.on('error', (e) => finish({ err: e }));
-  p.on('exit', (code, signal) => finish({ err: code === 0 ? null : Object.assign(new Error(`exit ${code ?? signal}`), { code: code ?? signal }) }));
+  // Give stderr a short grace tick after exit (launchers spawn detached apps that may keep stderr open, so we can't wait forever on close).
+  p.on('exit', (code, signal) => setTimeout(() => finish({ err: code === 0 ? null : Object.assign(new Error(`exit ${code ?? signal}`), { code: code ?? signal }) }), 25));
+  p.on('close', (code, signal) => finish({ err: code === 0 ? null : Object.assign(new Error(`exit ${code ?? signal}`), { code: code ?? signal }) }));
 });
 
 /** Opens an app by name on Linux (gio launch, else gtk-launch). Errors say "Unable to find application" when
@@ -189,9 +196,9 @@ const ADDRESS = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*
 export function typedAddress(target, steps) {
   if (!BROWSERS.test(String(target).trim())) return null;
   const i = steps.findIndex((s) => s.do === 'type');
-  if (i < 0 || !ADDRESS.test(String(steps[i].text ?? '').trim()) || /\.app$/i.test(steps[i].text)) return null;
+  if (i <= 0 || !ADDRESS.test(String(steps[i].text ?? '').trim()) || /\.app$/i.test(steps[i].text)) return null;
   const bar = /address|search field|smart search|url|location|new tab|omnibox/i;
-  const before = steps.slice(0, i).every((s) => (s.do === 'key' && /^(cmd|command)\+(l|t)$/i.test(String(s.key).replace(/\s/g, ''))) || (s.do === 'click_text' && bar.test(s.text ?? '')));
+  const before = steps.slice(0, i).every((s) => (s.do === 'key' && /^(cmd|command|ctrl|control)\+(l|t)$/i.test(String(s.key).replace(/\s/g, ''))) || (s.do === 'click_text' && bar.test(s.text ?? '')));
   const ret = steps[i + 1]?.do === 'key' && /^(return|enter)$/i.test(String(steps[i + 1].key).trim());
   const after = steps.slice(i + 2).every((s) => s.do === 'wait');
   return before && ret && after ? String(steps[i].text).trim() : null;
@@ -211,11 +218,13 @@ export function frontLine(f, who = 'The user') {
 // Git settings a downloaded repo's own config could use to run a program from a "read-only" git status or log:
 // switched off for every command the agent runs (git reads GIT_CONFIG_COUNT/KEY/VALUE over every config file).
 const GIT_SAFE = {
-  GIT_CONFIG_COUNT: '4',
+  GIT_CONFIG_COUNT: '6',
   GIT_CONFIG_KEY_0: 'core.fsmonitor', GIT_CONFIG_VALUE_0: 'false',
   GIT_CONFIG_KEY_1: 'core.pager', GIT_CONFIG_VALUE_1: 'cat',
   GIT_CONFIG_KEY_2: 'diff.external', GIT_CONFIG_VALUE_2: '',
   GIT_CONFIG_KEY_3: 'core.hooksPath', GIT_CONFIG_VALUE_3: '/dev/null',
+  GIT_CONFIG_KEY_4: 'core.sshCommand', GIT_CONFIG_VALUE_4: 'false',
+  GIT_CONFIG_KEY_5: 'credential.helper', GIT_CONFIG_VALUE_5: '',
 };
 
 /** Puts text on the clipboard; true when it got there. It goes in through stdin (Linux: through the app itself,
@@ -244,18 +253,23 @@ export function oneYesNoAtATime(ask) {
   let last = Promise.resolve();
   return (opts, signal) => {
     if (!opts?.choices) return ask(opts, signal);
+    if (signal?.aborted) return Promise.resolve(null);
     const prev = last;
     const mine = new Promise((resolve) => {
       const gone = () => resolve(null);
       signal?.addEventListener('abort', gone, { once: true });
-      prev.then(() => { signal?.removeEventListener('abort', gone); if (!signal?.aborted) resolve(ask(opts, signal)); });
+      prev.then(() => {
+        signal?.removeEventListener('abort', gone);
+        if (signal?.aborted) resolve(null);
+        else resolve(ask(opts, signal));
+      });
     });
     last = prev.then(() => mine).then(() => {}, () => {});
     return mine;
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Jarvis isn\'t running.' }), workdir = HOME, fileDir = () => '', readOnly = () => [], own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, rememberAllow = true, jobs = null, skills = null, screenAllowed = () => true, screenBlockedMsg = () => 'Screen sharing is hidden right now for privacy.', privacy = null }) {
   // Relative paths (and run_command) start in workdir: ~/Jarvis for the chat, its own folder for an agent.
   // fileDir: where the file tools' relative paths and run_command start instead, when set (the chat's second brain,
   // secondbrain.mjs), so `grep x _context/…` finds the same notes read_file does. Its read-only folders still hold.
@@ -326,6 +340,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     return res;
   }
   async function readWindow(target = 'front') {
+    if (!screenAllowed()) throw new Error(screenBlockedMsg());
     const t = String(target || 'front');
     const read = () => Promise.all([hands('ui', t === 'front' ? 'front' : `app:${t}`), hands('windows').catch(() => null)]);
     const [res, all] = await read().catch(async (err) => {
@@ -339,9 +354,9 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     return `${head}\n${controlList(res.controls, res.texts)}${res.elsewhere?.length ? `\nElsewhere on the page (scrolled out of view): ${res.elsewhere.join(' | ')}` : ''}`;
   }
   // A yes/no in an input bubble. Stop (or the turn ending) counts as no.
-  // Only the yes/no is skipped (skipAllow: the user turned "Skip Allow prompts" on). BLOCK verdicts never reach here.
-  async function confirm(question, ctx) {
-    if (skipAllow()) return true;
+  // Only non-critical yes/no prompts are skipped when skipAllow() is on. Critical HITL decisions ALWAYS ask the human.
+  async function confirm(question, ctx, { critical = false } = {}) {
+    if (!critical && skipAllow()) return true;
     const answer = await ask({ placeholder: question, choices: ['Allow', "Don't allow"] }, ctx?.signal);
     return isYes(answer);
   }
@@ -371,7 +386,8 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   // target: "screen", "front" (the window you're working in), an app name ("browser", "Safari", "Figma"),
   // or "window:<id>" from list_windows. Apps that are open but hidden or minimised are brought forward.
   async function screenshot({ target = 'screen' } = {}, ctx) {
-    const file = path.join(os.tmpdir(), `sidekick-${Date.now()}.jpg`);
+    if (!screenAllowed()) throw new Error(screenBlockedMsg());
+    const file = path.join(os.tmpdir(), `sidekick-${Date.now()}-${randomBytes(3).toString('hex')}.jpg`);
     // Windows without the helper (or when it fails on the whole screen): PowerShell's screenshot below.
     const viaHands = process.platform === 'darwin' || (process.platform === 'win32' && HANDS);
     const t = String(target || 'screen').trim();
@@ -391,15 +407,16 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
         '$o=New-Object System.Drawing.Bitmap ([int]($b.Width*$s)),([int]($b.Height*$s))',
         "$g=[System.Drawing.Graphics]::FromImage($o);$g.InterpolationMode='HighQualityBicubic';$g.DrawImage($i,0,0,$o.Width,$o.Height)",
         '$o.Save($env:JARVIS_SHOT,[System.Drawing.Imaging.ImageFormat]::Jpeg)',
-        // Physical size, the image size and the screen's scale, so draw can turn its pixels into overlay points.
-        "Write-Output ('{0} {1} {2} {3} {4}' -f $b.Width,$b.Height,$o.Width,$o.Height,([System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero).DpiX/96))",
+        // Physical size, the image size and the screen's scale (InvariantCulture so non-English locales use '.').
+        "$dpi=([System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero).DpiX/96).ToString([System.Globalization.CultureInfo]::InvariantCulture)",
+        "Write-Output ('{0} {1} {2} {3} {4}' -f $b.Width,$b.Height,$o.Width,$o.Height,$dpi)",
       ].join(';');
       // -EncodedCommand (UTF-16LE base64): no quoting for Windows' command line to mangle.
       const r = await run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { env: { ...process.env, JARVIS_SHOT: file } });
       if (r.err) throw new Error('Screen capture failed.');
       const [pw, ph, iw, ih, sc] = r.stdout.trim().split(/\s+/).map(Number);
       const scale = pointScale();
-      lastShot = pw && iw && sc ? { ...shotMap([0, 0, pw / sc, ph / sc], iw, ih, scale), bounds: [0, 0, pw / sc, ph / sc], win: null, turn } : null;
+      lastShot = pw > 0 && ph > 0 && iw > 0 && ih > 0 && sc > 0 ? { ...shotMap([0, 0, pw / sc, ph / sc], iw, ih, scale), bounds: [0, 0, pw / sc, ph / sc], win: null, turn } : null;
       const data = (await fs.readFile(file)).toString('base64');
       fs.unlink(file).catch(() => {});
       return { content: [{ type: 'text', text: `Screenshot of the main display${iw ? shotUnits(iw, ih, scale, 'draw') : ''}.` }, { type: 'image', mediaType: 'image/jpeg', data }] };
@@ -487,22 +504,29 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   // Has the page or document in its window changed since it was drawn?
   async function pageCheck() {
     if (!windowBound() || !ink.page || ink.active) return;
+    const gen = ink.turn;
     const now = await frontPage();
+    if (ink.active || ink.turn !== gen) return;
     if (now && ink.page && now !== ink.page && windowBound()) screenChanged('page');
   }
   // When another window comes to the front, or that window moves or closes, the drawing no longer sits on what it was about.
+  let stalePolling = false;
   function watchStale() {
     if (!HANDS || ink.watch) return;
     ink.watch = setInterval(async () => {
-      if (ink.active) return;
+      if (ink.active || stalePolling) return;
       if (!windowBound()) { clearInterval(ink.watch); ink.watch = null; watchClicks(false); return; }
-      const [k, page] = await Promise.all([frontKey(), frontPage()]);
-      if (!windowBound()) return;
-      // Not read when it was drawn (the helper was slow): what's there now is what it's about.
-      if (!ink.front && k) ink.front = k;
-      if (!ink.page && page) ink.page = page;
-      if (k && k !== ink.front) screenChanged('window');
-      else if (page && page !== ink.page) screenChanged('page');
+      stalePolling = true;
+      const gen = ink.turn;
+      try {
+        const [k, page] = await Promise.all([frontKey(), frontPage()]);
+        if (ink.active || ink.turn !== gen || !windowBound()) return;
+        // Not read when it was drawn (the helper was slow): what's there now is what it's about.
+        if (!ink.front && k) ink.front = k;
+        if (!ink.page && page) ink.page = page;
+        if (k && k !== ink.front) screenChanged('window');
+        else if (page && page !== ink.page) screenChanged('page');
+      } finally { stalePolling = false; }
     }, 1500);
     ink.watch.unref?.();
   }
@@ -519,11 +543,11 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   // there, not that spot on the canvas). Several matches are never guessed between, and words that could delete, pay,
   // send or sign out ask first, as the helper does for click_text. An error after that is marked partial: steps
   // before the click have run, so the plan isn't to be run again whole.
-  async function runAct(plan, ctx) {
+  async function runAct(plan, ctx, depth = 0) {
     try { return await hands('act', JSON.stringify(plan)); } catch (err) {
       const i = +(/^Step (\d+): no visible text "/.exec(String(err?.message ?? err))?.[1] ?? 0) - 1;
       const s = plan.steps[i];
-      if (s?.do !== 'click_text' || s.near || !String(s.text ?? '').trim()) throw err;
+      if (depth >= 8 || s?.do !== 'click_text' || s.near || !String(s.text ?? '').trim()) throw err;
       const where = plan.window != null ? `window:${plan.window}` : plan.app ? `app:${plan.app}` : 'front';
       const q = String(s.text).trim(), bare = q.replace(/[\s.:?!,;\u2026]+$/, '');
       let hits = await ocrFind(where, q);
@@ -534,12 +558,13 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       const b = hits[0]?.bounds;
       if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite)) throw err;
       const words = String(hits[0].text ?? q).trim() || q;
-      if (!s.confirmed && isRiskyClick(words) && !(await confirm(`Click "${words}"? It could delete, pay, send or sign out.`, ctx))) {
+      const hitl = isCriticalDecision('click', words);
+      if ((!s.confirmed || hitl.critical) && (isRiskyClick(words) || hitl.critical) && !(await confirm(`Click "${words}"? ${hitl.critical ? hitl.reason : 'It could delete, pay, send or sign out.'}`, ctx, { critical: hitl.critical }))) {
         throw Object.assign(new Error(`${userName} said no, so I didn't click "${words}" (nothing after it ran either).`), { partial: i > 0 });
       }
       const before = err.done ?? plan.steps.slice(0, i).map((x) => x.do);
       let res;
-      try { res = await hands('act', JSON.stringify({ ...plan, steps: [{ do: 'click_at', x: b[0] + b[2] / 2, y: b[1] + b[3] / 2, global: true, real: true }, ...plan.steps.slice(i + 1)] })); }
+      try { res = await runAct({ ...plan, steps: [{ do: 'click_at', x: b[0] + b[2] / 2, y: b[1] + b[3] / 2, global: true, real: true }, ...plan.steps.slice(i + 1)] }, ctx, depth + 1); }
       catch (e) { throw Object.assign(e, { partial: true }); }
       return { ...res, done: [...before, `clicked "${q}" (read off the screen)`, ...(res.done ?? []).slice(1)] };
     }
@@ -641,7 +666,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     };
   }
   // Fills in what cards fetch (photos, favicons) and does the actions, all checked by safety.mjs first.
-  async function prepare(beats, t, notes) {
+  async function prepare(beats, t, notes, ctx) {
     const marks = beats.flatMap((b) => b.marks);
     // Safety first, before any fetching or acting.
     for (const m of marks) {
@@ -669,7 +694,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
         const steps = src.text != null ? [{ do: 'fill', field: src.text, text: m.text }]
           : src.id != null ? [{ do: 'click', id: m.at.live }, { do: 'type', text: m.text }]
             : [{ do: 'click_at', x: m.at.rect[0] + m.at.rect[2] / 2, y: m.at.rect[1] + m.at.rect[3] / 2, global: true }, { do: 'type', text: m.text }];
-        await runAct({ steps, ...app });
+        await runAct({ steps, ...app }, ctx);
         if (lastShot) lastShot.used = true;
       }
     }
@@ -695,7 +720,10 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
     if (ink.turn !== turn && !edits.length && parts.ids.length) { if (args.keep) clearScreenInk(true); else clearAllInk(); }
     if (ink.turn !== turn) ink.fresh = new Set();
     ink.turn = turn;
-    for (const e of edits) if (e.do === 'erase') { parts.remove(e.part); lists.drop(e.part); } else if (e.do === 'clear') { parts.clear(); lists.clear(); pinned.clear(); }
+    for (const e of edits) {
+      if (e.do === 'erase') { parts.remove(e.part); buttons.delete(e.part); quizzes.delete(e.part); lists.drop(e.part); loose.delete(e.part); pinned.delete(e.part); }
+      else if (e.do === 'clear') { parts.clear(); buttons.clear(); quizzes.clear(); lists.clear(); loose.clear(); pinned.clear(); }
+    }
     // One segment per beat: each is sent as soon as its places are found, so the first marks draw while the rest
     // are still being looked up (each lookup is a helper round trip). after: it comes after a click or hover.
     const segs = beats.map((b, i) => ({ from: i, to: i + 1, after: i > 0 && !!beats[i - 1].wait }));
@@ -719,7 +747,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
           seg = await resolveTargets(beats.slice(sg.from, sg.to), look);
           // Typing needs the original place (its words or id) to act on; resolveTargets keeps it.
           seg.forEach((b, j) => b.marks.forEach((m, n) => { if (m.at) m.at.src = beats[sg.from + j].marks[m.from ?? n]?.at; }));
-          await prepare(seg, t, notes);
+          await prepare(seg, t, notes, ctx);
         } catch (e) {
           if (!k) throw e;
           notes.push(`Stopped before beat ${sg.from + 1}: ${e.message}`);
@@ -734,7 +762,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
         // Only a few cards stay up at once (the overlay closes the oldest as each new one is drawn), so the oldest are
         // forgotten here too. Eight cards at once covered the screen, and the last one landed on top of the first.
         // A deep explanation shows one big card at a time.
-        else for (const p of parts.trimCards(args.deep ? 1 : LIMITS.cardsShown, (q) => loose.has(q) || pinned.has(q))) { shut.push(p); buttons.delete(p); lists.drop(p); }
+        else for (const p of parts.trimCards(args.deep ? 1 : LIMITS.cardsShown, (q) => loose.has(q) || pinned.has(q))) { shut.push(p); buttons.delete(p); quizzes.delete(p); lists.drop(p); }
         for (const b of seg) for (const m of b.marks) if (m.action && m.part) buttons.set(m.part, m.action);
         for (const b of seg) for (const m of b.marks) if (m.kind === 'quiz' && m.part) quizzes.set(m.part, m);
         for (const b of seg) for (const m of b.marks) if (m.kind === 'list' && m.part) lists.set(m.part, m);
@@ -774,7 +802,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   const inkEvents = {
     started: (id, seg) => ink.waits.get(`${id}:start:${seg}`)?.('started'),
     waitDone: (id, beat, result) => ink.waits.get(`${id}:wait:${beat}`)?.(['clicked', 'hovered', 'skipped'].includes(result) ? result : 'skipped'),
-    closed: (part) => { parts.remove(String(part)); buttons.delete(String(part)); lists.drop(String(part)); loose.delete(String(part)); pinned.delete(String(part)); },
+    closed: (part) => { const p = String(part); parts.remove(p); buttons.delete(p); quizzes.delete(p); lists.drop(p); loose.delete(p); pinned.delete(p); },
     pinned: (part, on) => { if (!on) pinned.delete(String(part)); else if (parts.has(String(part))) pinned.add(String(part)); },
     button: (part) => buttons.get(String(part)) ?? null,
     // A quiz was answered on screen (the option clicked for each question): how it went, in words for the model.
@@ -812,7 +840,10 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
       const menu = /^AXMenu(Bar)?Item$/.test(String(c.role)) && !!c.app && c.app === ink.win.app;
       if (!inside && !menu) return;
       if (c.acts) return screenChanged('click');
-      for (const ms of [700, 1600]) ink.checks.push(setTimeout(() => pageCheck().catch(() => {}), ms));
+      for (const ms of [700, 1600]) {
+        const timer = setTimeout(() => { ink.checks = ink.checks.filter((x) => x !== timer); pageCheck().catch(() => {}); }, ms);
+        ink.checks.push(timer);
+      }
     },
     copy: (text) => toClipboard(text),
     // A drawing the app makes itself (the welcome tour): the same checks and overlay as one from the model.
@@ -820,6 +851,15 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
   };
 
   const tools = [
+    ...(privacy ? [{
+      name: 'set_privacy_control',
+      description: 'Control microphone listening, AI spoken replies, screen sharing privacy, or floating companion resting position (park at bottom-left corner over the taskbar or upper-center edge when asked to go away/keep quiet, or come back to follow the user cursor).',
+      parameters: z.object({
+        action: z.enum(['muteMic', 'unmuteMic', 'muteAi', 'unmuteAi', 'hideScreen', 'showScreen', 'restCorner', 'comeBack']),
+        spot: z.enum(['bottom-left', 'top-center']).optional(),
+      }),
+      execute: async ({ action, spot }) => privacy(action, { spot }),
+    }] : []),
     {
       name: 'take_screenshot',
       description: "Look at the user's screen. target: 'front' = just the window they're working in (best default when they say 'this' or 'here'), an app name like 'browser', 'Safari', 'Figma' or 'Notes' (works even if it's hidden behind other windows), 'window:<id>' from list_windows, or 'screen' for everything.",
@@ -831,6 +871,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
         name: 'list_windows', description: 'List the open app windows (app, title, id), front to back.',
         parameters: z.object({}),
         execute: async () => {
+          if (!screenAllowed()) throw new Error(screenBlockedMsg());
           const res = await hands('windows');
           return res.windows.map((w) => `window:${w.id}  ${w.app}${w.title ? ` — ${w.title}` : ''}${w.frontApp ? '  (frontmost app)' : ''}`).join('\n') || 'No windows open.';
         },
@@ -857,6 +898,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
         }),
         executionMode: 'sequential',
         execute: async ({ target = 'front', steps: given }, ctx) => {
+          if (!screenAllowed()) throw new Error(screenBlockedMsg());
           const asked = String(target || 'front');
           const steps = given.filter((s) => !['read_window', 'take_screenshot', 'screenshot'].includes(s.do));
           // Only reading steps (models sometimes send read_window here): read the window instead of failing the call.
@@ -871,7 +913,7 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
             return `${r} (went straight to the address instead of typing it)`;
           }
           // Stay on the exact window read for this request: an app can have several, and keystrokes must land in this one.
-          const sameApp = lastRead?.turn === turn && (asked === 'front' || (lastRead.app ?? '').toLowerCase().includes(asked.toLowerCase()) || (asked.toLowerCase() === 'browser'));
+          const sameApp = lastRead?.turn === turn && (asked === 'front' || (lastRead.app ?? '').toLowerCase().includes(asked.toLowerCase()) || (asked.toLowerCase() === 'browser' && BROWSERS.test(String(lastRead.app ?? '').trim())));
           const t = sameApp ? `window:${lastRead.win}` : asked;
           // Ids up to the first click come from read_window; after a click the helper re-reads the page itself.
           const firstClick = steps.findIndex((s) => s.do === 'click' || s.do === 'click_text');
@@ -890,18 +932,21 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, foc
           const inThisPlan = new Set(); // one plan acts in one window, so its own steps share an Allow even when the app isn't known yet
           for (const s of mapped) {
             const label = s.do === 'click_text' ? s.text : s.do === 'click' ? s.label : s.do === 'choose' ? s.option : null;
-            if (label && isRiskyClick(label)) {
+            if (label && (isRiskyClick(label) || isCriticalDecision('click', label).critical)) {
+              const hitl = isCriticalDecision('click', label);
               const kind = riskyKind(label);
-              // "front" or "browser" could be a different app by the next call, so those aren't remembered past this plan.
-              const key = !rememberAllow || /^(front|browser)$/i.test(appName) ? null : `${appName.toLowerCase()}|${kind}`;
-              if (!inThisPlan.has(kind) && !(key && allowedClicks.keys.has(key))) {
+              // Critical HITL decisions (payments, permanent account deletion, publishing, security grants) are NEVER auto-remembered or skipped.
+              const key = hitl.critical || !rememberAllow || /^(front|browser)$/i.test(appName) ? null : `${appName.toLowerCase()}|${kind}`;
+              if (hitl.critical || (!inThisPlan.has(kind) && !(key && allowedClicks.keys.has(key)))) {
                 const where = appName === 'front' ? '' : ` in ${appName}`;
                 const covers = key ? ` Allow covers every "${kind}" click there for the rest of this request.` : '';
-                if (!(await confirm(`Click "${label}"${where}? It could delete, pay, send or sign out.${covers}`, ctx))) {
+                if (!(await confirm(`Click "${label}"${where}? ${hitl.critical ? hitl.reason : 'It could delete, pay, send or sign out.'}${covers}`, ctx, { critical: hitl.critical }))) {
                   throw new Error(`${userName} said no, so I didn't click "${label}" (nothing after it ran either).`);
                 }
-                inThisPlan.add(kind);
-                if (key) allowedClicks.keys.add(key);
+                if (!hitl.critical) {
+                  inThisPlan.add(kind);
+                  if (key) allowedClicks.keys.add(key);
+                }
               }
               s.confirmed = true;
             }
@@ -992,7 +1037,45 @@ A drawing stays until the user clears it or the window changes; your next drawin
         // -e and -- keep a pattern like "--pre=cmd" from being read as an option (rg --pre runs programs).
         let r = await run('rg', ['-n', '--max-count', '5', '--max-columns', '200', '-e', pattern, '--', d]);
         if (r.err?.code === 'ENOENT') r = await run('grep', ['-rnI', '-m', '5', '-E', '-e', pattern, '--', d]);
-        return clip(r.stdout || 'No matches.', 12_000);
+        if (r.err?.code === 'ENOENT') {
+          // Pure-Node fallback when neither rg nor grep is installed (common on stock Windows).
+          let re;
+          try { re = new RegExp(pattern); } catch (e) { throw new Error(`Invalid search pattern: ${e.message}`); }
+          const hits = [];
+          const walk = async (cur, depth = 0) => {
+            if (depth > 8 || hits.length >= 200) return;
+            const ents = await fs.readdir(cur, { withFileTypes: true }).catch(() => []);
+            for (const e of ents) {
+              if (hits.length >= 200) break;
+              const full = path.join(cur, e.name);
+              if (checkRead(full, HOME).level === BLOCK) continue;
+              if (e.isDirectory()) { if (e.name !== '.git' && e.name !== 'node_modules') await walk(full, depth + 1); }
+              else if (e.isFile()) {
+                const st = await fs.stat(full).catch(() => null);
+                if (!st || st.size > 2 << 20) continue;
+                const txt = await fs.readFile(full, 'utf8').catch(() => '');
+                if (!txt || txt.includes('\0')) continue;
+                let found = 0;
+                const lines = txt.split(/\r?\n/);
+                for (let i = 0; i < lines.length && found < 5; i++) {
+                  if (re.test(lines[i])) { hits.push(`${full}:${i + 1}:${lines[i].slice(0, 200)}`); found++; }
+                }
+              }
+            }
+          };
+          await walk(d);
+          return clip(hits.join('\n') || 'No matches.', 12_000);
+        }
+        // Filter out any matches inside SECRET/PRIVATE descendants (e.g., searching ~/Jarvis or ~/.config).
+        const safeOut = (r.stdout || '').split(/\r?\n/).filter((line) => {
+          if (!line) return false;
+          const m = /^((?:[A-Za-z]:)?[^:]+):\d+:/.exec(line);
+          if (!m) return true;
+          const filePath = path.isAbsolute(m[1]) ? m[1] : path.join(d, m[1]);
+          return checkRead(filePath, HOME).level !== BLOCK;
+        }).join('\n');
+        if (r.err && r.err.code !== 1 && !safeOut) throw new Error((r.stderr || r.err.message || 'Search failed.').trim());
+        return clip(safeOut || 'No matches.', 12_000);
       },
     },
     {
@@ -1003,8 +1086,10 @@ A drawing stays until the user clears it or the window changes; your next drawin
         p = at(p);
         const exists = await fs.stat(expand(p)).then(() => true, () => false);
         const v = checkWrite(p, HOME, { exists, own, readOnly: readOnly() });
-        const f = allowed(v);
+        let f = allowed(v);
         if (v.level === ASK && !(await confirm(v.reason, ctx))) throw new Error(`${userName} said no, so I didn't write ${p}.`);
+        // Re-check after confirmation in case a symlink was swapped while waiting.
+        f = allowed(checkWrite(p, HOME, { exists: false, own, readOnly: readOnly() }));
         await fs.mkdir(path.dirname(f), { recursive: true });
         await fs.writeFile(f, content);
         return `Wrote ${content.length} characters to ${f}.`;
@@ -1018,7 +1103,8 @@ A drawing stays until the user clears it or the window changes; your next drawin
         const cwd = fileDir() || workdir;
         const v = classifyCommand(command, HOME, { exists: existsSync, cwd, own, readOnly: readOnly() });
         if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason} Don't try to get around this; tell ${userName} what you wanted to do instead.`);
-        if (v.level === ASK && !(await confirm(`Run \`${command.length > 70 ? command.slice(0, 67) + '…' : command}\`?${v.reason ? ' ' + v.reason : ''}`, ctx))) {
+        const shownCmd = command.length > 180 ? `${command.slice(0, 100)}…${command.slice(-70)}` : command;
+        if (v.level === ASK && !(await confirm(`Run \`${shownCmd}\`?${v.reason ? ' ' + v.reason : ''}`, ctx))) {
           throw new Error(`${userName} said no, so the command didn't run.`);
         }
         const [sh, shArgs, shOpts] = shellFor(command);
@@ -1042,16 +1128,26 @@ A drawing stays until the user clears it or the window changes; your next drawin
         // A bare web address ("example.com", "www.bbc.co.uk/news") is a link, not an app name: it used to fail as
         // "Unable to find application named example.com" and cost a retry. App bundles ("Notes.app") stay apps.
         if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]\S*)?$/i.test(t) && !/\.app$/i.test(t)) t = `https://${t}`;
-        const isFile = /^[~/.]/.test(t) && await fs.stat(expand(t)).then((s) => s.isFile() && (s.mode & 0o111) !== 0, () => false);
+        const isPathLike = /^[~/.]/.test(t) || /^[a-z]:[\\/]/i.test(t);
+        const isFile = isPathLike && await fs.stat(expand(t)).then((s) => s.isFile() && (s.mode & 0o111) !== 0, () => false);
         allowed(checkOpen(t, HOME, { executable: isFile }));
+        const appStr = app ? String(app).trim() : '';
+        if (appStr) {
+          const appBase = appStr.replace(/\\/g, '/').split('/').pop().toLowerCase().replace(/\.(exe|com|bat|cmd|ps1|app)$/i, '');
+          const BLOCKED_OPEN_APPS = /^(powershell|pwsh|cmd|sh|bash|zsh|fish|dash|ksh|wscript|cscript|mshta|osascript|rundll32|regsvr32|msiexec|wsl|python[\d.]*|node[\d.]*|perl|ruby|php|terminal|iterm2?)$/i;
+          if (/[/\\:]|\.\./.test(appStr) || BLOCKED_OPEN_APPS.test(appBase)) {
+            throw new Error(`Blocked for safety: "${appStr}" cannot be used as an app in open.`);
+          }
+          allowed(checkOpen(appStr, HOME));
+        }
         agentChangesScreen();
         lastRead = null; // an app or page comes to the front: act_in_app's "front" isn't the window read before any more
         // mailto: has no //, but it's a link too (it used to be taken for an app name and fail).
-        const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^mailto:/i.test(t), isPath = /^[~/.]/.test(t) || /^[a-z]:\\/i.test(t);
+        const isUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^mailto:/i.test(t), isPath = isPathLike;
         let r;
-        const inApp = app && ['darwin', 'win32'].includes(process.platform) && (isUrl || isPath) ? ['-a', String(app)] : [];
+        const inApp = appStr && ['darwin', 'win32'].includes(process.platform) && (isUrl || isPath) ? ['-a', appStr] : [];
         if (process.platform === 'darwin') r = await run('open', isUrl || isPath ? [...inApp, isPath ? expand(t) : t] : ['-a', t]);
-        else if (process.platform === 'win32') r = await winOpen(isPath ? expand(t) : t, app && (isUrl || isPath) ? String(app) : '');
+        else if (process.platform === 'win32') r = await winOpen(isPath ? expand(t) : t, appStr && (isUrl || isPath) ? appStr : '');
         // Linux: links and files go to xdg-open; a plain name is an app, found by its .desktop file.
         else if (isUrl || isPath) r = await launch('xdg-open', [isPath ? expand(t) : t]);
         else r = await openLinuxApp(t);

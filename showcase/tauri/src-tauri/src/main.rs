@@ -100,7 +100,7 @@ fn to_sidecar(app: &AppHandle, msg: &Value) {
 fn to_overlays(app: &AppHandle, msg: &Value) {
     if let Some([x, y, w, h]) = point_target(msg) {
         // A drawing: go to the screen the marked thing is on, even if the cursor is elsewhere.
-        move_sidekick_to(app, x + w / 2.0, y + h / 2.0);
+        move_sidekick_to_point(app, x + w / 2.0, y + h / 2.0);
     } else if starts_interaction(msg) {
         follow_cursor(app);
     }
@@ -348,13 +348,15 @@ fn set_typing(app: AppHandle, window: WebviewWindow, on: bool) {
         // Opened from a hotkey (e.g. after an area snap), Jarvis isn't the active app and macOS 14+
         // ignores plain focus requests, so make the overlay key directly, then ask to activate.
         #[cfg(target_os = "macos")]
-        if let Ok(p) = window.ns_window() {
-            let p = p as usize;
+        {
+            let win_handle = window.clone();
             let _ = app.run_on_main_thread(move || unsafe {
                 use objc2::runtime::{AnyObject, Bool};
                 use objc2::{class, msg_send};
-                let win = p as *mut AnyObject;
-                let _: () = msg_send![win, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+                if let Ok(p) = win_handle.ns_window() {
+                    let win = p as *mut AnyObject;
+                    let _: () = msg_send![win, makeKeyAndOrderFront: std::ptr::null::<AnyObject>()];
+                }
                 let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
                 let _: () = msg_send![ns_app, activateIgnoringOtherApps: Bool::YES];
             });
@@ -479,13 +481,20 @@ async fn perm_request(kind: String) -> Value {
     tauri::async_runtime::spawn_blocking(move || helper_perms(&["--request", &kind])).await.unwrap_or(Value::Null)
 }
 
+#[cfg(windows)]
+fn win_system_exe(rel: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    root.join(rel)
+}
+
 /// Opens one Privacy & Security pane in System Settings.
 #[tauri::command]
 fn open_settings(pane: String) {
     const PANES: [&str; 6] = ["Privacy_Microphone", "Privacy_SpeechRecognition", "Privacy_ScreenCapture", "Privacy_FilesAndFolders", "Privacy_AllFiles", "Privacy_Accessibility"];
     // explorer hands ms-settings: links to the Settings app. Taskbar: where Jarvis' tray icon is switched on.
-    if cfg!(windows) && (pane == "privacy-microphone" || pane == "taskbar") {
-        let _ = hide_console(&mut Command::new("explorer")).arg(format!("ms-settings:{pane}")).spawn();
+    #[cfg(windows)]
+    if pane == "privacy-microphone" || pane == "taskbar" {
+        let _ = hide_console(&mut Command::new(win_system_exe("explorer.exe"))).arg(format!("ms-settings:{pane}")).spawn();
         return;
     }
     if !cfg!(target_os = "macos") || !PANES.contains(&pane.as_str()) {
@@ -605,7 +614,8 @@ async fn pick_folder(app: AppHandle, title: Option<String>, start: Option<String
     if let Some(s) = start.filter(|s| std::path::Path::new(s).is_dir()) {
         d = d.set_directory(s);
     }
-    d.blocking_pick_folder()?.into_path().ok().map(|p| p.to_string_lossy().into_owned())
+    let picked = tauri::async_runtime::spawn_blocking(move || d.blocking_pick_folder()).await.ok().flatten()?;
+    picked.into_path().ok().map(|p| p.to_string_lossy().into_owned())
 }
 
 /// Closes the guide without the drop-in (the chat-only guide is done).
@@ -715,14 +725,17 @@ pub(crate) fn hide_panel(app: &AppHandle, why: &'static str) {
     thread::spawn(move || {
         // A little past the animation, so its last frame has drawn before the window goes.
         thread::sleep(Duration::from_millis(PANEL_SHUT_MS + 40));
-        if PANEL_GEN.load(Ordering::SeqCst) != gen {
-            return;
-        }
-        PANEL_CLOSING.store(false, Ordering::SeqCst);
-        if let Some(w) = app.get_webview_window(PANEL_LABEL) {
-            let _ = w.hide();
-        }
-        to_sidecar(&app, &json!({ "type": "panel_closed", "why": why }));
+        let app2 = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if PANEL_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            PANEL_CLOSING.store(false, Ordering::SeqCst);
+            if let Some(w) = app2.get_webview_window(PANEL_LABEL) {
+                let _ = w.hide();
+            }
+            to_sidecar(&app2, &json!({ "type": "panel_closed", "why": why }));
+        });
     });
 }
 
@@ -732,7 +745,7 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
     let existing = app.get_webview_window(PANEL_LABEL);
     if let Some(w) = &existing {
         if w.is_visible().unwrap_or(false) {
-            // On its way out: a toggle lets it go, an open brings it back.
+            // On its way out: a toggle lets it go, an open cancels closing and re-opens cleanly below.
             let closing = PANEL_CLOSING.load(Ordering::SeqCst);
             if toggle || !closing {
                 if toggle && !closing {
@@ -740,11 +753,6 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
                 }
                 return;
             }
-            PANEL_GEN.fetch_add(1, Ordering::SeqCst);
-            PANEL_CLOSING.store(false, Ordering::SeqCst);
-            let _ = w.eval(panel_open_js());
-            let _ = w.set_focus();
-            return;
         }
     }
     // The click that took focus away (and so hid it) is the same one asking to toggle: leave it closed.
@@ -755,7 +763,7 @@ fn show_panel(app: &AppHandle, rect: Option<tauri::Rect>, toggle: bool) {
         Some(w) => w,
         None => {
             let b = WebviewWindowBuilder::new(app, PANEL_LABEL, WebviewUrl::App("panel/index.html".into()))
-                .title("Jarvis")
+                .title("Catalaize")
                 .inner_size(PANEL_W, PANEL_H)
                 .resizable(false)
                 .maximizable(false)
@@ -913,7 +921,7 @@ fn open_onboarding(app: &AppHandle, mode: Option<&str>) {
     }
     let url = if chat { "onboarding/index.html?mode=chat" } else { "onboarding/index.html" };
     let mut b = WebviewWindowBuilder::new(app, ONBOARDING_LABEL, WebviewUrl::App(url.into()))
-        .title(if chat { "Get to know you" } else { "Welcome to Jarvis" })
+        .title(if chat { "Get to know you" } else { "Welcome to Catalaize" })
         .inner_size(780.0, 540.0)
         .resizable(false)
         .maximizable(false)
@@ -922,7 +930,7 @@ fn open_onboarding(app: &AppHandle, mode: Option<&str>) {
         // macOS: the first click acts even while another app is active, instead of only activating Jarvis.
         .accept_first_mouse(true)
         .focused(true)
-        .background_color(tauri::window::Color(5, 16, 18, 255));
+        .background_color(tauri::window::Color(22, 22, 25, 255));
     #[cfg(target_os = "macos")]
     {
         b = b.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
@@ -957,11 +965,12 @@ fn activate_app(app: &AppHandle) {
 fn activate_window(app: &AppHandle, label: &str) {
     #[cfg(target_os = "macos")]
     {
-        let ptr = app.get_webview_window(label).and_then(|w| w.ns_window().ok()).map(|p| p as usize);
+        let app2 = app.clone();
+        let label = label.to_owned();
         let _ = app.run_on_main_thread(move || unsafe {
             use objc2::runtime::{AnyObject, Bool};
             use objc2::{class, msg_send};
-            if let Some(p) = ptr {
+            if let Some(p) = app2.get_webview_window(&label).and_then(|w| w.ns_window().ok()) {
                 let win = p as *mut AnyObject;
                 let _: () = msg_send![win, orderFrontRegardless];
                 let _: () = msg_send![win, makeKeyWindow];
@@ -1040,11 +1049,10 @@ fn follow_cursor(app: &AppHandle) {
     }
 }
 
-/// Move the sidekick's overlay to the screen containing (x, y) (cursor_global's units), if it isn't there.
-fn move_sidekick_to(app: &AppHandle, x: f64, y: f64) {
+/// Move the sidekick's overlay to `mon`, if it isn't already there.
+fn move_sidekick_to_monitor(app: &AppHandle, mon: &tauri::Monitor) {
     let Some(label) = SIDEKICK_OVERLAY.lock().unwrap().clone() else { return };
     let Some(w) = app.get_webview_window(&label) else { return };
-    let Ok(Some(mon)) = app.monitor_from_point(x, y) else { return };
     if let Ok(Some(now)) = w.current_monitor() {
         if now.position() == mon.position() && now.size() == mon.size() {
             return;
@@ -1064,8 +1072,46 @@ fn move_sidekick_to(app: &AppHandle, x: f64, y: f64) {
         // A pixel short, as when it was made (build_overlays).
         let _ = w.set_size(tauri::PhysicalSize::new(mon.size().width, mon.size().height.saturating_sub(1)));
     }
-    let _ = w.eval(safe_js(&mon));
+    let _ = w.eval(safe_js(mon));
     let _ = w.eval("window.__jarvisMoved&&__jarvisMoved()");
+}
+
+/// Move the sidekick's overlay to the screen containing (x, y) (cursor_global's units), if it isn't there.
+fn move_sidekick_to(app: &AppHandle, x: f64, y: f64) {
+    let Ok(Some(mon)) = app.monitor_from_point(x, y) else { return };
+    move_sidekick_to_monitor(app, &mon);
+}
+
+/// The monitor whose logical point bounds (position ÷ scale, matching safe_js and hands-win) hold (px, py),
+/// or the nearest monitor in point space.
+#[cfg(any(not(target_os = "macos"), test))]
+fn monitor_index_at_point(all: &[Screen], px: f64, py: f64) -> Option<usize> {
+    let dist = |s: &Screen| {
+        let k = if s.scale.is_finite() && s.scale > 0.0 { s.scale } else { 1.0 };
+        let (x0, y0) = (s.pos.0 as f64 / k, s.pos.1 as f64 / k);
+        let (x1, y1) = (x0 + s.size.0 as f64 / k, y0 + s.size.1 as f64 / k);
+        let dx = (x0 - px).max(0.0).max(px - x1);
+        let dy = (y0 - py).max(0.0).max(py - y1);
+        dx.hypot(dy)
+    };
+    (0..all.len()).min_by(|&a, &b| dist(&all[a]).total_cmp(&dist(&all[b])))
+}
+
+/// Move the sidekick's overlay to the screen containing (px, py) in global screen points (as point_target returns).
+/// On Windows/Linux monitor_from_point expects physical pixels, so look up the monitor in logical point space.
+fn move_sidekick_to_point(app: &AppHandle, px: f64, py: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        move_sidekick_to(app, px, py);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let Ok(monitors) = app.available_monitors() else { return };
+        let all = screens(&monitors);
+        if let Some(idx) = monitor_index_at_point(&all, px, py) {
+            move_sidekick_to_monitor(app, &monitors[idx]);
+        }
+    }
 }
 
 fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
@@ -1074,6 +1120,10 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
             w.destroy()?;
         }
     }
+    TYPING.store(false, Ordering::Relaxed);
+    OVERLAY_HOT.store(false, Ordering::Relaxed);
+    INK_WAIT.store(false, Ordering::Relaxed);
+    voice::clear_esc(app);
     let gen = GENERATION.fetch_add(1, Ordering::Relaxed);
     let monitors = app.available_monitors()?;
     *BUILT_FOR.lock().unwrap() = screens(&monitors);
@@ -1123,6 +1173,13 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
             .inner_size(size.width, size.height)
             .initialization_script(init)
             .build()?;
+        // Windows and Linux: the builder converts logical units with the primary screen's scale, so a secondary
+        // monitor with another DPI came out misplaced or mis-sized. Put it in this monitor's own physical pixels.
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = w.set_position(*mon.position());
+            let _ = w.set_size(tauri::PhysicalSize::new(mon.size().width, mon.size().height.saturating_sub(1)));
+        }
         w.set_ignore_cursor_events(true)?;
         #[cfg(target_os = "linux")]
         if unmanaged {
@@ -1143,13 +1200,13 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
 /// So: one level above the status bar, allowed over fullscreen apps, like the voice helper's sidekick.
 #[cfg(target_os = "macos")]
 fn over_fullscreen(w: &WebviewWindow) {
-    let Ok(p) = w.ns_window() else { return };
-    let p = p as usize;
+    let w2 = w.clone();
     let _ = w.run_on_main_thread(move || unsafe {
         use objc2::msg_send;
         use objc2::runtime::AnyObject;
         const FULL_SCREEN_AUXILIARY: usize = 1 << 8;
         const STATUS_BAR_LEVEL: isize = 25;
+        let Ok(p) = w2.ns_window() else { return };
         let win = p as *mut AnyObject;
         let behavior: usize = msg_send![win, collectionBehavior];
         let _: () = msg_send![win, setCollectionBehavior: behavior | FULL_SCREEN_AUXILIARY];
@@ -1344,6 +1401,7 @@ fn notch_js(_x: f64, _w: f64, _h: f64) -> String {
 /// On macOS it also carries the camera notch (see notch_js), or null.
 fn safe_js(mon: &tauri::Monitor) -> String {
     let s = mon.scale_factor();
+    let s = if s.is_finite() && s > 0.0 { s } else { 1.0 };
     let (p, z, wa) = (mon.position(), mon.size(), mon.work_area());
     let top = (wa.position.y - p.y).max(0) as f64 / s;
     let left = (wa.position.x - p.x).max(0) as f64 / s;
@@ -1441,6 +1499,9 @@ fn pump_cursor(app: AppHandle) {
         } else {
             next = now;
         }
+        if sidecar::QUITTING.load(Ordering::SeqCst) {
+            return;
+        }
         n = n.wrapping_add(1);
         // The type-to-ask shortcut: a quick tap of its two modifier keys. Not while the setup guide is open (its
         // Shortcuts step is where the pair is picked, and its chat has a field of its own).
@@ -1483,6 +1544,7 @@ fn pump_cursor(app: AppHandle) {
         // Each monitor query is a round trip to the main thread, so the main screen's scale is looked up rarely.
         if n % 240 == 1 {
             primary_scale = app.primary_monitor().ok().flatten().map_or(1.0, |m| m.scale_factor());
+            sent.retain(|l, _| app.get_webview_window(l).is_some());
         }
         let Ok(raw) = app.cursor_position() else { continue };
         // Cursor still: nothing new to send, so skip the per-window lookups (each is a main-thread round trip).
@@ -1562,8 +1624,8 @@ fn fallback_menu(app: &AppHandle, status: &str) {
     set_menu(app, &[
         json!({ "id": "status", "label": status, "enabled": false }),
         json!({ "sep": true }),
-        json!({ "id": "restart", "label": "Restart Jarvis" }),
-        json!({ "id": "quit", "label": "Quit Jarvis" }),
+        json!({ "id": "restart", "label": "Restart Catalaize" }),
+        json!({ "id": "quit", "label": "Quit Catalaize" }),
     ]);
 }
 
@@ -1637,7 +1699,9 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
     #[cfg(target_os = "linux")]
     let exe = linux::appimage().unwrap_or(exe);
     let exe_s = exe.to_string_lossy().replace('\\', "/");
-    let installed = !exe_s.contains("/target/") && !exe_s.starts_with("/Volumes/") && !exe_s.contains("/AppTranslocation/") && !exe_s.starts_with("/tmp/");
+    let tmp_s = std::env::temp_dir().to_string_lossy().replace('\\', "/");
+    let in_temp = !tmp_s.is_empty() && exe_s.to_ascii_lowercase().starts_with(&tmp_s.to_ascii_lowercase());
+    let installed = !exe_s.contains("/target/") && !exe_s.starts_with("/Volumes/") && !exe_s.contains("/AppTranslocation/") && !exe_s.starts_with("/tmp/") && !in_temp;
     #[cfg(target_os = "macos")]
     let (supported, on, approval) = {
         use objc2_service_management::{SMAppService, SMAppServiceStatus};
@@ -1663,7 +1727,8 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
         // The per-user Run key: what Task Manager's Startup apps lists and can switch off.
         const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
         use std::os::windows::process::CommandExt;
-        let reg = |args: &[&str]| Command::new("reg").args(args).creation_flags(0x0800_0000).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+        let reg_exe = win_system_exe(r"System32\reg.exe");
+        let reg = |args: &[&str]| Command::new(&reg_exe).args(args).creation_flags(0x0800_0000).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
         if !installed {
             (false, false, false)
         } else {
@@ -1946,12 +2011,12 @@ fn main() {
                 app.set_menu(Menu::default(app.handle())?)?;
             }
 
-            let starting = MenuItem::with_id(app, "status", "Starting Jarvis…", false, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit Jarvis", true, None::<&str>)?;
+            let starting = MenuItem::with_id(app, "status", "Starting Catalaize…", false, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit Catalaize", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&starting, &quit])?;
             // Left click opens the panel; right click shows the short menu.
             let mut tray = TrayIconBuilder::with_id("jarvis")
-                .tooltip("Jarvis")
+                .tooltip("Catalaize")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, e| {
@@ -1990,9 +2055,14 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("failed to run Jarvis")
-        .run(|_, e| {
+        .run(|app, e| {
             if matches!(e, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
                 sidecar::QUITTING.store(true, Ordering::SeqCst);
+                stop_voice(app);
+                stop_perm_guide(app);
+                if let Ok(mut g) = app.state::<Sidecar>().0.lock() {
+                    *g = None;
+                }
             }
         });
 }
@@ -2072,6 +2142,17 @@ mod tests {
         std::fs::create_dir_all(&fresh).unwrap();
         assert_eq!(log_path(&fresh, "sidekick-voice.log"), Some(fresh.join("Jarvis").join("Data").join("logs").join("sidekick-voice.log")), "a fresh install");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_point_target_picks_the_right_monitor_on_mixed_dpi_screens() {
+        let all = vec![
+            Screen { pos: (0, 0), size: (3840, 2160), scale: 2.0 },      // points [0..1920, 0..1080]
+            Screen { pos: (3840, 0), size: (1920, 1080), scale: 1.0 },   // points [3840..5760, 0..1080]
+        ];
+        assert_eq!(monitor_index_at_point(&all, 960.0, 540.0), Some(0));
+        assert_eq!(monitor_index_at_point(&all, 4200.0, 400.0), Some(1));
+        assert_eq!(monitor_index_at_point(&[], 100.0, 100.0), None);
     }
 
     #[test]

@@ -162,7 +162,10 @@ jobs:
         shell: pwsh
         run: |
           $data = Join-Path $env:RUNNER_TEMP 'jarvis-data'
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
           $env:JARVIS_DATA_DIR = $data
+          # Like the Linux step: skip the setup guide and keep voice off (no model to download in CI).
+          Set-Content -Path (Join-Path $data 'sidekick.json') -Value '{"onboarded":true,"setupVersion":2,"voice":false}' -Encoding ascii
           $p = Start-Process -FilePath src-tauri/target/debug/jarvis.exe -PassThru
           $logs = Join-Path $data 'Jarvis/Data/logs'
           $started = $false
@@ -174,6 +177,7 @@ jobs:
           $alive = -not $p.HasExited
           if ($alive) { taskkill /PID $p.Id /T /F | Out-Null }
           if (-not ($started -and $alive)) {
+            Get-ChildItem $logs -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName | Select-Object -Last 40 }
             Get-Content (Join-Path $env:USERPROFILE 'Jarvis/Data/logs/sidekick.log') -ErrorAction SilentlyContinue | Select-Object -Last 40
             throw "Jarvis didn't start its sidecar (started: $started, still running: $alive)"
           }

@@ -157,31 +157,41 @@ func legacyLocale(for id: String) -> Locale? {
 // downloaded on first use; the locale and audio format are resolved once and reused.
 @available(macOS 26, *)
 final class AnalyzerRecognizer: Recognizer {
-    // One prepared task per locale (nil: the user's own languages, as before).
+    // One prepared task per locale (nil: the user's own languages, as before). Lock-guarded and evicts failed tasks.
+    private static let prepLock = NSLock()
     private static var prepared: [String: Task<(Locale, AVAudioFormat?), Error>] = [:]
     static func prepare(locale given: Locale? = nil) -> Task<(Locale, AVAudioFormat?), Error> {
         let cacheKey = given?.identifier ?? ""
-        if let p = prepared[cacheKey] { return p }
+        prepLock.lock()
+        if let p = prepared[cacheKey] { prepLock.unlock(); return p }
         let t = Task { () throws -> (Locale, AVAudioFormat?) in
-            var locale: Locale?
-            if let given {
-                locale = await SpeechTranscriber.supportedLocale(equivalentTo: given)
-            } else {
-                for want in speechLocaleCandidates() where locale == nil {
-                    locale = await SpeechTranscriber.supportedLocale(equivalentTo: want)
+            do {
+                var locale: Locale?
+                if let given {
+                    locale = await SpeechTranscriber.supportedLocale(equivalentTo: given)
+                } else {
+                    for want in speechLocaleCandidates() where locale == nil {
+                        locale = await SpeechTranscriber.supportedLocale(equivalentTo: want)
+                    }
                 }
+                let resolved = locale ?? Locale(identifier: "en-US")
+                let probe = SpeechTranscriber(locale: resolved, preset: .progressiveTranscription)
+                if let req = try await AssetInventory.assetInstallationRequest(supporting: [probe]) {
+                    log("downloading speech model for \(resolved.identifier)")
+                    try await req.downloadAndInstall()
+                }
+                let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [probe])
+                log("speech analyzer ready: \(resolved.identifier) \(format.map { "\($0.sampleRate)Hz" } ?? "native")")
+                return (resolved, format)
+            } catch {
+                prepLock.lock()
+                prepared.removeValue(forKey: cacheKey)
+                prepLock.unlock()
+                throw error
             }
-            let resolved = locale ?? Locale(identifier: "en-US")
-            let probe = SpeechTranscriber(locale: resolved, preset: .progressiveTranscription)
-            if let req = try await AssetInventory.assetInstallationRequest(supporting: [probe]) {
-                log("downloading speech model for \(resolved.identifier)")
-                try await req.downloadAndInstall()
-            }
-            let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [probe])
-            log("speech analyzer ready: \(resolved.identifier) \(format.map { "\($0.sampleRate)Hz" } ?? "native")")
-            return (resolved, format)
         }
         prepared[cacheKey] = t
+        prepLock.unlock()
         return t
     }
 
@@ -1774,8 +1784,10 @@ Thread.detachNewThread {
         default: break
         }
     }
-    // Jarvis quit: never leave the Mac muted.
-    DispatchQueue.main.sync { OutputMute.end() }
+    // Jarvis quit: never leave the Mac muted; avoid DispatchQueue.main.sync deadlock if the main loop isn't pumping.
+    let done = DispatchSemaphore(value: 0)
+    DispatchQueue.main.async { OutputMute.end(); done.signal() }
+    _ = done.wait(timeout: .now() + 0.5)
     exit(0)
 }
 // Killed (Quit, crash restart): restore output on the way out too.

@@ -15,7 +15,7 @@ const parse = (p, body) => (p === 'openrouter' ? parseOpenRouterCatalog(body) : 
 
 /** → { load, refresh(provider), refreshStale(connected) }; the last two resolve true when the menu's list changed. */
 export function createCatalogs({ auth, dir, fetch: doFetch = (...a) => fetch(...a), now = Date.now, timeoutMs = 15_000 }) {
-  const nextRead = new Map(), inFlight = new Map();
+  const nextRead = new Map(), inFlight = new Map(), lastUrl = new Map();
   const file = (p) => path.join(dir, `${p}-models.json`);
 
   // Where the list comes from: OpenRouter's is the key's own endpoint (a custom base URL lists its own models).
@@ -37,8 +37,10 @@ export function createCatalogs({ auth, dir, fetch: doFetch = (...a) => fetch(...
   async function load() {
     for (const p of CATALOG_PROVIDERS) {
       const cached = readJson(file(p));
-      if (!cached?.body || cached.url !== (await source(p)).url) continue;
-      install(p, cached.body);
+      const { url } = await source(p);
+      if (!cached?.body || cached.url !== url) continue;
+      try { install(p, cached.body); } catch { continue; }
+      lastUrl.set(p, url);
       nextRead.set(p, (Number(cached.syncedAt) || 0) + REFRESH_MS);
     }
   }
@@ -47,6 +49,7 @@ export function createCatalogs({ auth, dir, fetch: doFetch = (...a) => fetch(...
     nextRead.set(p, now() + RETRY_MS);
     try {
       const { url, headers } = await source(p);
+      lastUrl.set(p, url);
       const res = await doFetch(url, { headers: { Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(timeoutMs) });
       if (!res.ok) return false;
       let body = await res.json();
@@ -70,9 +73,16 @@ export function createCatalogs({ auth, dir, fetch: doFetch = (...a) => fetch(...
     return running;
   };
 
-  const refreshStale = async (connected) => (await Promise.all(CATALOG_PROVIDERS
-    .filter((p) => connected.includes(p) && (inFlight.has(p) || now() >= (nextRead.get(p) ?? 0)))
-    .map(refresh))).some(Boolean);
+  const refreshStale = async (connected) => {
+    const due = [];
+    for (const p of CATALOG_PROVIDERS) {
+      if (!connected.includes(p)) continue;
+      const { url } = await source(p);
+      const changed = lastUrl.has(p) && lastUrl.get(p) !== url;
+      if (changed || inFlight.has(p) || now() >= (nextRead.get(p) ?? 0)) due.push(p);
+    }
+    return (await Promise.all(due.map(refresh))).some(Boolean);
+  };
 
   return { load, refresh, refreshStale };
 }

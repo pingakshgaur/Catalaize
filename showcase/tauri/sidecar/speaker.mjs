@@ -17,6 +17,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_VOICE, FISH_MODELS, FREE_MODEL, FishVoice, RATE, fishAccount } from './fish.mjs';
 import { StudioVoice, studioStatus } from './voicestudio.mjs';
+import { KokoroLocalVoice, KOKORO_DEFAULT_VOICE, localSpeechStatus } from './localvoice.mjs';
+import { CustomVoice } from './customvoice.mjs';
 import { cueFeel } from './speech.mjs';
 import { GEMINI_DEFAULT_VOICE, GEMINI_MODEL, GEMINI_MODELS, GEMINI_PITCH, GEMINI_RATE, GeminiVoice, geminiAccount } from './gemini.mjs';
 
@@ -82,7 +84,7 @@ export function voiceProblemText(what, name) {
 }
 
 // beatStore: { read(name), write(name, data) }, where beats made here are kept between runs (none: made again each run).
-export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, FishVoiceImpl = FishVoice, account = fishAccount, providers = {}, beatPhrases = BEATS, bundled = bundledBeats(), beatStore = null, LocalVoiceImpl = StudioVoice, localStatus = studioStatus, prewarmMs = PREWARM_MS,
+export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, FishVoiceImpl = FishVoice, account = fishAccount, providers = {}, beatPhrases = BEATS, bundled = bundledBeats(), beatStore = null, LocalVoiceImpl = StudioVoice, localStatus = studioStatus, KokoroVoiceImpl = KokoroLocalVoice, kokoroStatusFn = localSpeechStatus, CustomVoiceImpl = CustomVoice, prewarmMs = PREWARM_MS,
   keepWarmMs = KEEP_WARM_MS, keepWarmIdleMs = KEEP_WARM_IDLE_MS, studioQuietMs = STUDIO_QUIET_MS, now = () => Date.now(), setTimer = (f, ms) => setTimeout(f, ms), clearTimer = (h) => clearTimeout(h) }) {
   const all = { ...PROVIDERS, fish: { ...PROVIDERS.fish, Voice: FishVoiceImpl, account }, ...providers };
   let P = all.fish; // the service in use
@@ -142,9 +144,9 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
   async function check() {
     if (!key) return { ok: false, reason: 'key' };
     if (checking) return checking;
-    const p = P;
-    const mine = checking = p.account(key).then((a) => {
-      if (P !== p) return a; // the service was changed while this was out: its answer is about the old one
+    const p = P, k = key;
+    const mine = checking = p.account(k).then((a) => {
+      if (P !== p || key !== k) return a; // the service or key was changed while this was out
       // No credit: the free tier. Credit again: back to the best model, else keep the paid one that worked.
       if (a.ok) model = a.credit != null && a.credit <= 0.01 && p.freeModel ? p.freeModel : model === p.freeModel ? pref : model;
       log(`${p.id}_account`, { ok: a.ok, reason: a.reason, model });
@@ -161,8 +163,96 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
 
   // VoiceStudio: on while picked (it needs no key); local is its last check ({ ok, reason, message, engine, voices, … }).
   let localOn = false, localVoice = null, local = null, studioMode = 'short';
+  // Built-in Kokoro offline TTS (free, unlimited, no Ollama) and user-added Custom TTS APIs.
+  let kokoroOn = false, kokoroVoice = KOKORO_DEFAULT_VOICE, kokoro = null;
+  let customOn = false, customApi = null, customKey = '';
   let lastReq = -Infinity, lastReply = -Infinity; // VoiceStudio: when its last request went out, and its last real reply
   let warmTimer = null, pinging = null; // the keep-warm schedule (null: off); the throwaway request in flight
+  function checkKokoro() {
+    kokoro = kokoroStatusFn();
+    log('kokoro_status', { ok: kokoro.ok, bundled: kokoro.bundled, sttReady: kokoro.sttReady });
+    return kokoro;
+  }
+  function startKokoro() {
+    stopAll();
+    const id = `s${++seq}`, said = [], t0 = Date.now();
+    let heard = false, done = false, v = null;
+    const finish = (whole = false) => {
+      if (done) return;
+      done = true;
+      const chars = whole && heard ? said.join(' ').replace(/\[[^\]]*\]\s*/g, '').length : 0;
+      emit({ kind: 'speech', id, end: true, ...(chars ? { chars } : {}) });
+      if (current === me) current = null;
+    };
+    const me = {
+      id,
+      say(s) { if (done) return; said.push(s); v.say(s); },
+      beat() { return false; },
+      end() { if (!done) v.end(); },
+      abort() { if (done) return; done = true; v?.abort(); if (current === me) current = null; },
+    };
+    v = new KokoroVoiceImpl({
+      voice: kokoroVoice,
+      onAudio: (pcm, rate) => {
+        if (done) return;
+        if (!heard) { heard = true; log('speech_first_audio', { id, provider: 'kokoro', ms: Date.now() - t0 }); }
+        emit({ kind: 'speech', id, rate, pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64') });
+      },
+      onEnd: () => finish(true),
+      onError: (err) => {
+        if (done) return;
+        log('speech_error', { id, provider: 'kokoro', heard: !!err.heard, message: err.message });
+        if (!heard) onProblem({ provider: 'kokoro', reason: err.reason ?? 'error', message: err.message });
+        finish();
+      },
+    });
+    log('speech_start', { id, provider: 'kokoro', voice: kokoroVoice });
+    v.open?.();
+    current = me;
+    return me;
+  }
+  function startCustom() {
+    if (!customApi) return null;
+    stopAll();
+    const id = `s${++seq}`, said = [], t0 = Date.now();
+    let heard = false, done = false, v = null;
+    const finish = (whole = false) => {
+      if (done) return;
+      done = true;
+      const chars = whole && heard ? said.join(' ').replace(/\[[^\]]*\]\s*/g, '').length : 0;
+      emit({ kind: 'speech', id, end: true, ...(chars ? { chars } : {}) });
+      if (current === me) current = null;
+    };
+    const me = {
+      id,
+      say(s) { if (done) return; said.push(s); v.say(s); },
+      beat() { return false; },
+      end() { if (!done) v.end(); },
+      abort() { if (done) return; done = true; v?.abort(); if (current === me) current = null; },
+    };
+    v = new CustomVoiceImpl({
+      api: customApi,
+      key: customKey,
+      voice: customApi.voice,
+      model: customApi.model,
+      onAudio: (pcm, rate) => {
+        if (done) return;
+        if (!heard) { heard = true; log('speech_first_audio', { id, provider: 'custom', api: customApi.id, ms: Date.now() - t0 }); }
+        emit({ kind: 'speech', id, rate, pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64') });
+      },
+      onEnd: () => finish(true),
+      onError: (err) => {
+        if (done) return;
+        log('speech_error', { id, provider: 'custom', api: customApi.id, heard: !!err.heard, message: err.message });
+        if (!heard) onProblem(err.reason === 'key' ? 'key' : err.message);
+        finish();
+      },
+    });
+    log('speech_start', { id, provider: 'custom', api: customApi.id, voice: customApi.voice });
+    v.open?.();
+    current = me;
+    return me;
+  }
   // Is VoiceStudio up, with a usable engine selected? Never throws; the answer is kept for the panel.
   async function checkLocal() {
     const s = await localStatus().catch((e) => ({ ok: false, reason: 'offline', message: e.message }));
@@ -285,6 +375,8 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
   /** A new reply's voice, its socket opening now. say(sentence) as they come, then end(). */
   function start() {
     if (localOn) return startLocal();
+    if (kokoroOn) return startKokoro();
+    if (customOn) return startCustom();
     if (!key) return null;
     stopAll();
     const id = `s${++seq}`, said = [];
@@ -367,7 +459,7 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
   }
 
   return {
-    setKey(k) { if (localOn) return; if ((k || null) !== key) { beats = new Map(); dropPrewarm(); if (!k) stopAll(); } key = k || null; if (key) check(); },
+    setKey(k) { if (localOn || kokoroOn) return; if (customOn) { customKey = k || ''; return; } if ((k || null) !== key) { checking = null; beats = new Map(); dropPrewarm(); if (!k) stopAll(); } key = k || null; if (key) check(); },
     // The user's pick. Beats are remade in it; with no credit it stays on the free tier until there is some.
     setModel(m) {
       if (!P.models.includes(m) || m === P.freeModel || m === pref) return;
@@ -393,18 +485,39 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
       dropPrewarm(); // a socket opened for the old service is never used for the new one
       if (id === 'voicestudio') {
         if (localOn) return;
-        if (key) stopAll();
-        localOn = true; key = null; checking = null; warming = null; beats = new Map();
+        if (key || kokoroOn || customOn) stopAll();
+        localOn = true; kokoroOn = false; customOn = false; key = null; checking = null; warming = null; beats = new Map();
         checkLocal();
         return;
       }
-      if (!p || (p === P && !localOn)) return;
+      if (id === 'kokoro') {
+        if (kokoroOn) return;
+        stopWarm();
+        if (key || localOn || customOn) stopAll();
+        localOn = false; kokoroOn = true; customOn = false; key = null; checking = null; warming = null; beats = new Map();
+        checkKokoro();
+        return;
+      }
+      if (id === 'custom') {
+        if (customOn) return;
+        stopWarm();
+        if (key || localOn || kokoroOn) stopAll();
+        localOn = false; kokoroOn = false; customOn = true; key = null; checking = null; warming = null; beats = new Map();
+        return;
+      }
+      if (!p || (p === P && !localOn && !kokoroOn && !customOn)) return;
       stopWarm();
-      if (key || localOn) stopAll(); // nothing can be playing without a key or VoiceStudio (and nothing is sent when the app is just starting)
-      localOn = false; P = p; key = null; checking = null; warming = null; beats = new Map();
+      if (key || localOn || kokoroOn || customOn) stopAll(); // nothing can be playing without a key or local voice
+      localOn = false; kokoroOn = false; customOn = false; P = p; key = null; checking = null; warming = null; beats = new Map();
       voice = p.defaultVoice; pref = p.pick ?? p.models[0]; model = pref;
     },
-    get provider() { return localOn ? 'voicestudio' : P.id; },
+    get provider() { return localOn ? 'voicestudio' : kokoroOn ? 'kokoro' : customOn ? 'custom' : P.id; },
+    setKokoroVoice(v) { kokoroVoice = typeof v === 'string' && v ? v : KOKORO_DEFAULT_VOICE; },
+    get kokoroVoice() { return kokoroVoice; },
+    get kokoro() { return kokoro ?? checkKokoro(); },
+    checkKokoro,
+    setCustomApi(api, k = '') { customApi = api || null; customKey = k || ''; },
+    get customApi() { return customApi; },
     // How the reply is cut for the SpeechText: VoiceStudio's first chunk is short and its spoken part is capped; others as before.
     localOpts() { return localOn ? { early: true, cap: STUDIO_CAPS[studioMode] ?? 0 } : { early: false, cap: 0 }; },
     // How much VoiceStudio speaks of a reply: 'short', 'medium' or 'full' (anything else is ignored).
@@ -418,7 +531,7 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     checkLocal,
     get ready() { return beats.size + beatPhrases.filter((p) => !beats.has(p) && shipped()?.has(p)).length; },
     get model() { return model; },
-    get on() { return localOn || !!key; },
+    get on() { return localOn || kokoroOn || (customOn && !!customApi) || !!key; },
     check,
     start,
     prewarm,

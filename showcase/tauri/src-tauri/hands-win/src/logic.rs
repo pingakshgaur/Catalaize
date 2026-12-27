@@ -140,6 +140,8 @@ pub fn hands_off(exe: &str) -> Option<&'static str> {
         "keepass" => "KeePass",
         "keepassxc" => "KeePassXC",
         "devenv" => "Visual Studio",
+        "bash" | "sh" | "ssh" => "Shell",
+        "control" | "secpol" | "gpedit" => "System Settings",
         _ => return None,
     })
 }
@@ -237,6 +239,19 @@ pub fn text_fold(s: &str) -> String {
     s.to_lowercase().replace('\u{2026}', "...")
 }
 
+/// Whether a click_at waits before the step after it: keys and typing do. A canvas page (Google Docs) moves its
+/// caret and focus a moment after the click, and keys sent at once went to where the caret was.
+pub fn pause_after_click(next: Option<&str>) -> bool {
+    matches!(next, Some("key" | "type"))
+}
+
+/// Only zero-width characters (and spaces): what a web document's hidden input holds. Google Docs types through a
+/// focused "Document content" text area that shows "\u{200B}\u{200B}" before and after typing; the text is on its canvas.
+pub fn only_invisible(s: &str) -> bool {
+    const ZW: &[char] = &['\u{200B}', '\u{200C}', '\u{200D}', '\u{2060}', '\u{FEFF}'];
+    s.chars().any(|c| ZW.contains(&c)) && s.chars().all(|c| ZW.contains(&c) || c.is_whitespace())
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum TypeVerdict {
     Took,
@@ -245,9 +260,13 @@ pub enum TypeVerdict {
 }
 /// Whether typed text landed, from the focused field's readable value before and after (None: it gives none). Like the
 /// Mac helper, an empty value counts as nothing to read: typing there is unconfirmed (check the screen), never a stop.
+/// Zero-width-only canvas inputs (Google Docs) also count as took (reported separately as a canvas page).
 pub fn type_verdict(before: Option<&str>, now: Option<&str>, text: &str) -> TypeVerdict {
     let Some(now) = now.filter(|v| !v.is_empty()) else { return TypeVerdict::Unconfirmed };
     let before = before.unwrap_or("");
+    if only_invisible(before) && only_invisible(now) {
+        return TypeVerdict::Took;
+    }
     let want: String = fold(text).chars().take(40).collect();
     if now == before && !fold(now).contains(&want) { TypeVerdict::Dropped } else { TypeVerdict::Took }
 }
@@ -402,8 +421,10 @@ pub fn offscreen_text(mut found: Vec<(f64, String)>, cap: usize) -> Vec<String> 
         tail.insert(0, l.clone());
         t += l.chars().count() + 1;
     }
-    let mid = lines.len() - head.len() - tail.len();
-    head.push(format!("…({mid} more lines in between; point_at or click_text with their words scrolls there)"));
+    let mid = lines.len().saturating_sub(head.len() + tail.len());
+    if mid > 0 {
+        head.push(format!("…({mid} more lines in between; point_at or click_text with their words scrolls there)"));
+    }
     head.extend(tail);
     head
 }
@@ -829,8 +850,11 @@ pub fn self_test() -> Vec<(&'static str, bool)> {
         ("a field with nothing to read back is unconfirmed", type_verdict(None, None, "Thank you") == TypeVerdict::Unconfirmed && type_verdict(Some(""), Some(""), "Thank you") == TypeVerdict::Unconfirmed),
         ("a field that shows the text after typing took it", type_verdict(Some(""), Some("Thank you"), "Thank you") == TypeVerdict::Took),
         ("a field that kept its old text stops", type_verdict(Some("old search"), Some("old search"), "new") == TypeVerdict::Dropped),
+        ("a canvas hidden input with zero-width chars is not dropped", only_invisible("\u{200B}\u{200B}") && !only_invisible("  ") && !only_invisible("hi") && type_verdict(Some("\u{200B}\u{200B}"), Some("\u{200B}\u{200B}"), "hello") == TypeVerdict::Took),
+        ("click_at pauses before typing or keys", pause_after_click(Some("type")) && pause_after_click(Some("key")) && !pause_after_click(Some("wait")) && !pause_after_click(None)),
         ("a label's … matches three typed dots", fold("Add a reply…") == fold("Add a reply...") && fold("Add a reply…").contains(&fold("Add a reply..."))),
         ("long scrolled-off text keeps its start and end", offscreen_text((0..50).map(|i| (i as f64, format!("line number {i}"))).collect(), 100).last().map(String::as_str) == Some("line number 49")),
+        ("offscreen_text never underflows when cap holds every line in head+tail", !offscreen_text(vec![(0.0, "aaaa".into()), (1.0, "bbbb".into())], 8).iter().any(|l| l.contains("0 more"))),
     ]
 }
 

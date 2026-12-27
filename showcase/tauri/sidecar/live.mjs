@@ -124,11 +124,17 @@ export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, syste
   // Opens a connection (a resumption when resuming); the one before it, if any, is hung up and ignored from then on.
   async function open(resuming) {
     if (resuming && ++tries > RETRIES) return fail('dropped', 'The Live call kept dropping');
+    if (resuming && (heard || said || audioOut)) endTurn();
     const g = ++gen, old = session;
     let ready = false; // until connect() returns, a failure comes back as its error, not as a close
+    let closedEarly = null;
     session = null;
     try { old?.close(); } catch {}
     if (!resuming) setState('connecting');
+    if (resuming && tries > 1) {
+      await new Promise((r) => setTimeout(r, Math.min(3000, 500 * (tries - 1))));
+      if (g !== gen || stopped) return;
+    }
     const k = val(key);
     if (!k) return fail('key', 'No Gemini key: add one on the keys card');
     try {
@@ -138,11 +144,16 @@ export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, syste
         callbacks: {
           onmessage: (m) => { if (g === gen && !stopped) onMessage(m); },
           onerror: () => {}, // a close always follows; that's where it's handled
-          onclose: (e) => { if (ready && g === gen && !stopped) onClose(e); },
+          onclose: (e) => {
+            if (g !== gen || stopped) return;
+            if (!ready) { closedEarly = e; return; }
+            onClose(e);
+          },
         },
       });
       if (g !== gen || stopped) { try { s.close(); } catch {} return; }
       session = s; ready = true;
+      if (closedEarly) { onClose(closedEarly); return; }
       setState('listening');
     } catch (err) {
       if (g !== gen || stopped) return;
@@ -150,11 +161,15 @@ export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, syste
     }
   }
 
-  const send = (fn, m) => { if (session && !stopped) session[fn](m); };
+  const send = (fn, m) => {
+    if (!session || stopped) return;
+    try { session[fn](m); } catch (err) { console.error('[live] send failed', err?.message); }
+  };
   return Object.assign(live, {
     async start() {
       if (!stopped) return;
-      stopped = false; handle = null; tries = 0; userTurn = true;
+      stopped = false; handle = null; tries = 0;
+      heard = said = ''; audioOut = false; userTurn = true;
       await open(false);
     },
     stop() {

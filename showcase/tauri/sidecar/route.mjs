@@ -96,14 +96,14 @@ const GENERIC = new Set(['claude', 'gpt', 'model', 'models', 'fast', 'preview', 
 const HANDOVER = /\b(use|using|with|via|ask|have|let|hand|handoff|hand-off|pass|give|send|switch|route|delegate|go with|try|run it on|do it on)\b/i;
 const NOT_THE_MODEL = /^\W{0,3}(api|apis|sdk|key|keys|library|package|docs?|documentation|endpoint|client|credits?|pricing|price|plan|cli|account|code|app|website)\b/i;
 const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const wordsOf = (s) => String(s ?? '').toLowerCase().split(/[^a-z0-9.]+/).filter((w) => w.length >= 3 && !/^[\d.]+$/.test(w) && !GENERIC.has(w));
+const wordsOf = (s) => String(s ?? '').toLowerCase().split(/[^a-z0-9.]+/).filter((w) => (w.length >= 3 || /^[a-z]\d$/i.test(w)) && !/^[\d.]+$/.test(w) && !GENERIC.has(w));
 
 function resolve(word, text, cands, defaults, byWord) {
   const provs = Object.entries(PROVIDER_WORDS).filter(([, ws]) => ws.includes(word)).map(([p]) => p);
   let set = provs.length ? cands.filter((c) => provs.includes(c.provider)) : (byWord.get(word) ?? []);
   if (!set.length) return null;
   const low = text.toLowerCase();
-  const exact = set.find((c) => low.includes(String(c.name ?? '').toLowerCase()) || low.includes(String(c.id).toLowerCase()));
+  const exact = set.find((c) => (c.name && low.includes(String(c.name).toLowerCase())) || (c.id && low.includes(String(c.id).toLowerCase())));
   if (exact) return exact;
   if (set.length === 1) return set[0];
   return set.find((c) => c.id === defaults?.[c.provider]) ?? [...set].sort((a, b) => a.id.length - b.id.length)[0];

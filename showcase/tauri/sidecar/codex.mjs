@@ -176,7 +176,10 @@ const TOOL_OF_ITEM = { command_execution: 'run_command', file_change: 'write_fil
 function mapEvent(e, push) {
   if (e.type === 'item.started' && TOOL_OF_ITEM[e.item?.type]) push({ type: 'tool_call_start', toolCallId: e.item.id, name: TOOL_OF_ITEM[e.item.type], args: {} });
   else if (e.type === 'item.completed' && TOOL_OF_ITEM[e.item?.type]) push({ type: 'tool_call_end', toolCallId: e.item.id, result: '', isError: e.item.status === 'failed' });
-  else if (e.type?.startsWith('item.')) push({ type: 'text_delta', text: e.item?.type === 'agent_message' ? String(e.item.text ?? '') : '' });
+  else if (e.type === 'item.completed' && e.item?.type === 'agent_message') {
+    const text = String(e.item.text ?? '');
+    if (text) push({ type: 'text_delta', text });
+  }
   else if (e.type === 'turn.completed') {
     const u = e.usage ?? {}, cached = u.cached_input_tokens ?? 0;
     push({ type: 'turn_end', usage: { inputTokens: Math.max(0, (u.input_tokens ?? 0) - cached), outputTokens: u.output_tokens ?? 0, ...(cached ? { cacheRead: cached } : {}) } });
@@ -198,6 +201,7 @@ export class CodexAgent {
   }
   async *#run(content) {
     const o = this.options, q = eventQueue();
+    if (o.signal?.aborted) return {};
     const text = typeof content === 'string' ? content : (content ?? []).map((p) => p?.text ?? '').filter(Boolean).join('\n');
     const input = this.#threadId ? text : `${o.system ? `${o.system}\n\n` : ''}${text}`;
     const bridge = createToolBridge({ tools: o.tools, signal: () => o.signal, onEvent: (e) => q.push(e) });
@@ -206,6 +210,7 @@ export class CodexAgent {
     const { bin, args: pre = [] } = o.codex ?? resolveCodex();
     const args = [...pre, ...codexArgs({ model: o.model, cwd: o.cwd, write: !!(typeof o.write === 'function' ? o.write() : o.write), threadId: this.#threadId, mcp: { command: process.execPath, args: ['-e', RELAY, sock.where], timeoutSec } })];
     hookExit();
+    let killTimer = null;
     const child = spawn(bin, args, { cwd: o.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     children.add(child);
     let stderr = '', failure = null, lastError = '', exit = null;
@@ -220,16 +225,29 @@ export class CodexAgent {
       else if (e.type === 'turn.failed') fail(e.error?.message ?? lastError);
       mapEvent(e, q.push);
     }));
-    child.on('close', (code, sig) => { exit = { code, sig }; children.delete(child); q.close(); });
+    child.on('close', (code, sig) => {
+      exit = { code, sig };
+      if (killTimer) { clearTimeout(killTimer); killTimer = null; }
+      children.delete(child);
+      q.close();
+    });
     child.stdin.on('error', () => {});
     child.stdin.end(input);
-    const abort = () => { child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS).unref(); };
+    const abort = () => {
+      try { child.kill('SIGTERM'); } catch {}
+      if (!killTimer) {
+        killTimer = setTimeout(() => { killTimer = null; try { child.kill('SIGKILL'); } catch {} }, KILL_GRACE_MS);
+        killTimer.unref?.();
+      }
+    };
     o.signal?.addEventListener('abort', abort, { once: true });
+    if (o.signal?.aborted) abort();
     try {
       for await (const e of q.drain()) yield e;
     } finally {
       o.signal?.removeEventListener('abort', abort);
       if (!exit) abort();
+      else if (killTimer) { clearTimeout(killTimer); killTimer = null; }
       sock.close();
     }
     if (o.signal?.aborted) return {};

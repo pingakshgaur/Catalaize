@@ -114,15 +114,25 @@
             const ind = m[1].length, body = bm ? bm[2] : nm[3];
             if (ind > base + 1 && list.items.length) {
               const parent = list.items[list.items.length - 1];
-              (parent.sub ??= { t: nm ? 'ol' : 'ul', start: nm ? +nm[2] : 1, items: [] }).items.push({ c: inline(body) });
-            } else if ((!!nm) === ordered) list.items.push({ c: inline(body) });
+              (parent.sub ??= { t: nm ? 'ol' : 'ul', start: nm ? +nm[2] : 1, items: [] }).items.push({ c: inline(body), _raw: body });
+            } else if ((!!nm) === ordered) list.items.push({ c: inline(body), _raw: body });
             else break; // the other kind of list starts here
             i++;
             continue;
           }
-          // A wrapped line belongs to the item above it.
-          if (/^\s{2,}\S/.test(l) && list.items.length) { const it = list.items[list.items.length - 1]; it.c = inline(`${flatText(it.c)} ${l.trim()}`); i++; continue; }
+          // A wrapped line belongs to the item above it; keep original inline markup from line 1.
+          if (/^\s{2,}\S/.test(l) && list.items.length) {
+            const it = list.items[list.items.length - 1];
+            it._raw = `${it._raw ?? flatText(it.c)} ${l.trim()}`;
+            it.c = inline(it._raw);
+            i++;
+            continue;
+          }
           break;
+        }
+        for (const it of list.items) {
+          delete it._raw;
+          if (it.sub) for (const sub of it.sub.items) delete sub._raw;
         }
         out.push(list);
         lead = true;

@@ -16,23 +16,38 @@ const SESSION_FILE = /^\d{8}-\d{6}-[a-z0-9]{6}\.json$/;
 const KEEP_SESSIONS = 60;
 
 const chains = new Map();
+const RETRY_ERR = new Set(['EPERM', 'EBUSY', 'EACCES']);
+async function renameSafe(src, dest) {
+  for (let i = 0; ; i++) {
+    try { await fs.rename(src, dest); return; } catch (e) {
+      if (!RETRY_ERR.has(e?.code) || i >= 4) throw e;
+      await new Promise((r) => setTimeout(r, 25 * (i + 1)));
+    }
+  }
+}
 /** Atomic JSON write. `backup` keeps the previous version as <file>.bak. */
 export function writeJson(file, data, { backup = false } = {}) {
   const run = async () => {
     await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`;
-    const fh = await fs.open(tmp, 'w', 0o600);
     try {
-      await fh.writeFile(JSON.stringify(data, null, 2));
-      await fh.sync();
-    } finally {
-      await fh.close();
+      const fh = await fs.open(tmp, 'w', 0o600);
+      try {
+        await fh.writeFile(JSON.stringify(data, null, 2));
+        await fh.sync();
+      } finally {
+        await fh.close();
+      }
+      if (backup && existsSync(file)) await fs.copyFile(file, `${file}.bak`).catch(() => {});
+      await renameSafe(tmp, file);
+    } catch (e) {
+      await fs.unlink(tmp).catch(() => {});
+      throw e;
     }
-    if (backup && existsSync(file)) await fs.copyFile(file, `${file}.bak`).catch(() => {});
-    await fs.rename(tmp, file);
   };
   const next = (chains.get(file) ?? Promise.resolve()).then(run, run);
-  chains.set(file, next.catch(() => {}));
+  const settled = next.catch(() => {}).finally(() => { if (chains.get(file) === settled) chains.delete(file); });
+  chains.set(file, settled);
   return next.catch((e) => console.error(`[store] write ${path.basename(file)} failed`, e));
 }
 
@@ -46,9 +61,14 @@ export function readJson(file, { backup = false } = {}) {
     return tryRead(file);
   } catch (e) {
     if (e.code === 'ENOENT') return backup && existsSync(`${file}.bak`) ? safeBak(file) : null;
-    const aside = `${file}.corrupt-${Date.now()}`;
-    try { renameSync(file, aside); } catch {}
-    console.error(`[store] ${path.basename(file)} was unreadable; kept it as ${path.basename(aside)}`);
+    // Transient filesystem/lock errors (e.g. antivirus/Windows rename) must not quarantine a valid file.
+    if (e instanceof SyntaxError) {
+      const aside = `${file}.corrupt-${Date.now()}`;
+      try { renameSync(file, aside); } catch {}
+      console.error(`[store] ${path.basename(file)} was unreadable; kept it as ${path.basename(aside)}`);
+    } else {
+      console.error(`[store] ${path.basename(file)} could not be read (${e.code ?? e.message})`);
+    }
     return backup ? safeBak(file) : null;
   }
   function safeBak(f) {
@@ -334,21 +354,58 @@ function stepLocal(start, { days = 0, months = 0 }) {
 /** The first time of the series that began at `start` that is strictly after `after`. Steps always count from
  *  `start`, so a monthly reminder set for the 31st comes back on the 31st after a short month. */
 export function nextOccurrence(rule, start, after) {
+  if (!Number.isFinite(start) || !Number.isFinite(after)) return null;
   if (rule.ms) return start > after ? start : start + (Math.floor((after - start) / rule.ms) + 1) * rule.ms;
   if (rule.months) {
     const a = new Date(after), s = new Date(start);
     let k = Math.max(0, (a.getFullYear() - s.getFullYear()) * 12 + a.getMonth() - s.getMonth() - 1);
     k -= k % rule.months;
-    for (;; k += rule.months) { const t = stepLocal(start, { months: k }); if (t > after) return t; }
+    for (let i = 0; i < 4000; i++, k += rule.months) {
+      const t = stepLocal(start, { months: k });
+      if (!Number.isFinite(t)) return null;
+      if (t > after) return t;
+    }
+    return null;
   }
   // Whole days: jump to near `after`, then walk forward (at most a week or so for a set of weekdays).
   let k = Math.max(0, Math.round((startOfDay(after) - startOfDay(start)) / 864e5) - 1);
   k -= k % rule.days;
   for (let i = 0; i < 400; i++, k += rule.days) {
     const t = stepLocal(start, { days: k });
+    if (!Number.isFinite(t)) return null;
     if (t > after && (!rule.on || rule.on.includes(new Date(t).getDay()))) return t;
   }
   return null;
+}
+
+/** The latest occurrence of `rule` starting at `start` that is `<= at` (and `>= minT`), jumping directly near `at`. */
+function latestOccurrence(rule, start, at, minT) {
+  if (!Number.isFinite(start) || !Number.isFinite(at) || minT > at) return minT;
+  if (rule.ms) {
+    const n = Math.floor((at - start) / rule.ms);
+    return Math.max(minT, start + n * rule.ms);
+  }
+  if (rule.months) {
+    const a = new Date(at), s = new Date(start);
+    let k = Math.max(0, (a.getFullYear() - s.getFullYear()) * 12 + a.getMonth() - s.getMonth() - rule.months);
+    k -= k % rule.months;
+    let best = minT;
+    for (let i = 0; i < 40; i++, k += rule.months) {
+      const t = stepLocal(start, { months: k });
+      if (!Number.isFinite(t) || t > at) break;
+      if (t >= best) best = t;
+    }
+    return best;
+  }
+  let k = Math.max(0, Math.round((startOfDay(at) - startOfDay(start)) / 864e5) - Math.max(rule.days, 8));
+  k -= k % rule.days;
+  let best = minT;
+  for (let i = 0; i < 400; i++, k += rule.days) {
+    const t = stepLocal(start, { days: k });
+    if (!Number.isFinite(t) || t > at) break;
+    if (t >= best && (!rule.on || rule.on.includes(new Date(t).getDay()))) best = t;
+  }
+  return best;
 }
 
 /** A short label for the list and panel: 'daily', 'weekdays', 'Mon, Wed, Fri', 'every 2 hours'. */
@@ -484,11 +541,15 @@ const FACT_CAP = 150;
 export const listFacts = () => loadMemory().facts.slice();
 
 /** Saves a fact; a near-duplicate of an existing one replaces it instead of piling up. */
+const factKey = (s) => {
+  const k = String(s).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/\s+/g, ' ').trim();
+  return k || String(s).toLowerCase().trim();
+};
 export async function addFact(text) {
   const t = String(text).trim().replace(/\s+/g, ' ').slice(0, 240);
-  const key = t.toLowerCase().replace(/[^a-z0-9 ]/g, '');
+  const key = factKey(t);
   const facts = loadMemory().facts;
-  const same = facts.find((f) => f.text.toLowerCase().replace(/[^a-z0-9 ]/g, '') === key);
+  const same = facts.find((f) => factKey(f.text) === key);
   if (same) { same.updatedAt = Date.now(); await saveMemory(); return same; }
   const f = { id: newId('f'), text: t, createdAt: Date.now() };
   facts.push(f);
@@ -500,7 +561,7 @@ export async function addFact(text) {
 // Picks which facts go into the prompt: the newest few always, then the ones that share words with
 // what's being talked about, then the most recently used. Keeps the prompt small as memory grows.
 const STOP = new Set('the a an and or but to of in on at for with is are was were be it this that my me i you your his her its our their what how when where why can do does just like about from have has had will would should could not no yes so if then than'.split(' '));
-const words = (t) => new Set(String(t).toLowerCase().match(/[a-z0-9]{3,}/g)?.filter((w) => !STOP.has(w)) ?? []);
+const words = (t) => new Set(String(t).toLowerCase().match(/[\p{L}\p{N}]{2,}/gu)?.filter((w) => !STOP.has(w) && (w.length >= 3 || /[^\x00-\x7f]/.test(w))) ?? []);
 export function pickFacts(context = '', limit = 40) {
   const facts = loadMemory().facts;
   if (facts.length <= limit) return facts.slice();
@@ -545,7 +606,7 @@ export async function takeDueReminders(now = Date.now()) {
     let t = missedAt(c);
     if (t == null || t > now) continue;
     const r = parseRepeat(c.repeat);
-    for (let i = 0, n; i < 10_000 && (n = nextOccurrence(r.rule, c.repeatFrom ?? c.due, t)) != null && n <= now; i++) t = n;
+    if (r) t = latestOccurrence(r.rule, c.repeatFrom ?? c.due, now, t);
     c.due = t; c.remindedAt = null; missed.add(c.id);
   }
   const due = openCommitments().filter((c) => c.due && c.due <= now && !c.remindedAt);

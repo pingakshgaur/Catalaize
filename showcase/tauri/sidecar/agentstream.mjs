@@ -17,8 +17,9 @@ export function stallWatch(ms, onStall) {
   arm();
   return {
     event(e) {
-      if (e?.type === 'tool_call_start') tools.add(e.toolCallId);
+      if (e?.type === 'tool_call_start' && e.toolCallId != null) tools.add(e.toolCallId);
       else if (e?.type === 'tool_call_end') tools.delete(e.toolCallId);
+      else if (e?.type === 'turn_end') tools.clear();
       arm();
     },
     stop() { done = true; clearTimeout(timer); },

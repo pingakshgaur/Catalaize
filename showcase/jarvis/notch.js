@@ -21,10 +21,14 @@
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
   // ---------- look ----------
-  const INK = '#dcfff6', ACCENT = '#78ffe2';
-  // The LED levels JARVIS is drawn in (12-sidekick.js), level 0 never drawn here: the capsule is the dark.
-  const PAL = [null, 'rgb(14,92,96)', 'rgb(40,196,184)', 'rgb(120,255,226)', 'rgb(230,255,250)'];
+  const INK = '#f4f4f6', ACCENT = '#ffd644';
+  // The LED levels the active look is drawn in (level 0 never drawn here: the capsule is dark).
+  const PAL = [null, 'rgb(128,86,8)', 'rgb(228,168,22)', 'rgb(255,214,68)', 'rgb(255,248,204)'];
   const L = PAL.length - 1;
+  const palFor = (look) => {
+    const p = R.LOOK_PALETTES?.[look];
+    return p ? [null, ...p.slice(1).map((c) => `rgb(${c[0]},${c[1]},${c[2]})`)] : PAL;
+  };
   // Fillet where the capsule meets the top edge, flowing into the screen like the notch's own corners.
   const FILLET = 9;
   // Compact: the notch plus a wing either side for the globe and the status. Open: wide enough to read.
@@ -34,9 +38,9 @@
   const DROP_ROW = 40, GAP = 15;
 
   const css = `
-.nc { --ink: ${INK}; --ink-2: rgba(220,255,246,.62); --ink-3: rgba(220,255,246,.38); --accent: ${ACCENT};
+.nc { --ink: ${INK}; --ink-2: rgba(244,244,246,.66); --ink-3: rgba(244,244,246,.42); --accent: ${ACCENT};
   --w: 180px; --h: 32px; --r: 0px; --f: ${FILLET}px;
-  --y: 0px; --gl: .4; --gr: .4; --glow-a: #6fd6ff; --glow-b: #2a6bff;
+  --y: 0px; --gl: .4; --gr: .4; --glow-a: #ffe066; --glow-b: #d98a00;
   position: fixed; top: var(--y); left: 50%; z-index: 9; box-sizing: border-box; width: var(--w); height: var(--h);
   transform-origin: 50% 0;
   /* Centred by its left edge (the host sets it from var(--w)), never a percentage translate: WebKit freezes those at
@@ -155,7 +159,7 @@
 .nc.drop.liquid .nc-row, .nc.drop.liquid .nc-skin { opacity: 0; transition: opacity .12s ease; }
 .nc.drop.liquid { box-shadow: none !important; }
 .nc.drop .nc-skin, .nc.drop .nc-row { transition: opacity .16s ease; }
-.nc-goo { position: fixed; top: 0; left: 0; width: 760px; height: 140px; z-index: 8; pointer-events: none; display: none; }
+.nc-goo { position: fixed; top: 0; left: 0; width: 100vw; height: 140px; z-index: 8; pointer-events: none; display: none; }
 .nc-goo .g-layer { position: absolute; inset: 0; }
 .nc-goo .g-fill { filter: url(#nc-fill-f); }
 .nc-goo .g-rim, .nc-goo .g-drop { display: none !important; }
@@ -503,9 +507,13 @@
     if (person) person.body(k, CELLS / 2 - 0.5, CELLS / 2 + 3, 10, jst);
     else if (R.jarvis) R.jarvis.body(k, CELLS / 2 - 0.5, CELLS / 2 - 0.5, 10.5, jst);
     else blob(put, jst);
+    const pal = palFor(st.look);
+    const dots = st.pixelStyle === 'dots';
     for (const [k, l] of buf) {
-      gctx.fillStyle = PAL[clamp(l, 1, L)];
-      gctx.fillRect((k % CELLS) * px, Math.floor(k / CELLS) * px, px, px);
+      gctx.fillStyle = pal[clamp(l, 1, L)];
+      const gx = (k % CELLS) * px, gy = Math.floor(k / CELLS) * px;
+      if (dots) { gctx.beginPath(); gctx.arc(gx + px * 0.5, gy + px * 0.5, px * 0.44, 0, Math.PI * 2); gctx.fill(); }
+      else gctx.fillRect(gx, gy, px, px);
     }
   };
 
@@ -532,7 +540,8 @@
   let wpeak = 0.2;
   const drawWave = (t) => {
     const dpr = devicePixelRatio || 1, W = 64, H = 24;
-    if (wave.width !== W * dpr) { wave.width = W * dpr; wave.height = H * dpr; }
+    const pw = Math.round(W * dpr), ph = Math.round(H * dpr);
+    if (wave.width !== pw || wave.height !== ph) { wave.width = pw; wave.height = ph; }
     wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     wctx.clearRect(0, 0, W, H);
     const smp = R.voiceOut?.samples?.();
@@ -771,21 +780,29 @@
     st.linger = clamp(words * 320, 3000, 14000);
     st.lingerAt = performance.now();
   };
+  let styleTimer = 0;
   R.notch = {
     enabled: false,
     get style() { return drop() ? 'drop' : 'spread'; },
     // The name on the capsule: the look's own (JARVIS, Sarah, …).
     set name(v) { $('.nc-mark').textContent = String(v || 'JARVIS'); if (st.open) apply(shape); },
     // The look in the lens: 'jarvis' (also for any look that's gone) or a person ('sarah', 'adrian', 'rita', 'ultren', 'glayos').
-    set look(v) { st.look = String(v || 'jarvis'); jst.swing = null; },
+    set look(v) {
+      st.look = String(v || 'jarvis'); jst.swing = null;
+      const th = R.LOOK_THEME?.[st.look];
+      if (th) { el.style.setProperty('--accent', th.accent); el.style.setProperty('--glow-a', th.glowA); el.style.setProperty('--glow-b', th.glowB); }
+    },
+    get pixelStyle() { return st.pixelStyle === 'dots' ? 'dots' : 'squares'; },
+    set pixelStyle(v) { st.pixelStyle = v === 'dots' ? 'dots' : 'squares'; },
     set style(v) {
       const d = v === 'drop';
+      clearTimeout(styleTimer); styleTimer = 0;
       if (d === drop()) return;
-      // Open: fold away in the old style, come back out in the new one with the same contents.
+      // Open: fold away in the old style (close takes up to 1080 ms), then come back out in the new one.
       if (st.open) {
         const keep = { mode: st.mode, words: label.textContent };
         close();
-        setTimeout(() => { el.classList.toggle('drop', d); if (!st.open && keep.mode) { setMode(keep.mode, keep.words); show(); } }, 800);
+        styleTimer = setTimeout(() => { styleTimer = 0; el.classList.toggle('drop', d); if (!st.open && keep.mode) { setMode(keep.mode, keep.words); show(); } }, 1120);
       } else el.classList.toggle('drop', d);
     },
     get active() { return st.open; },
@@ -854,7 +871,7 @@
         choicesEl.appendChild(b);
       });
       const keys = document.createElement('span');
-      keys.className = 'nc-keys'; keys.textContent = 'Y or N';
+      keys.className = 'nc-keys'; keys.textContent = choices.length === 2 ? 'Y or N' : 'Tab · Enter';
       choicesEl.appendChild(keys);
       choicesEl.hidden = false;
       render(); show();

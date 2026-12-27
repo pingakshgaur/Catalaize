@@ -32,10 +32,11 @@
     const { ac, out } = X;
     const o = ac.createOscillator();
     if (wave === 'p25') o.setPeriodicWave(X.p25); else if (wave === 'p12') o.setPeriodicWave(X.p12); else o.type = wave;
-    o.frequency.setValueAtTime(f0, t);
-    if (f1) {
-      if (steps) for (let i = 1; i <= steps; i++) o.frequency.setValueAtTime(f0 + ((f1 - f0) * i) / steps, t + (dur * 0.8 * i) / steps);
-      else o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    o.frequency.setValueAtTime(Math.max(1, f0), t);
+    if (f1 != null) {
+      const endF = Math.max(1, f1);
+      if (steps) for (let i = 1; i <= steps; i++) o.frequency.setValueAtTime(Math.max(1, f0 + ((endF - f0) * i) / steps), t + (dur * 0.8 * i) / steps);
+      else o.frequency.exponentialRampToValueAtTime(endF, t + dur);
     }
     if (vib) {
       const l = ac.createOscillator(), lg = ac.createGain();
@@ -132,7 +133,15 @@
     expand: (X, t) => { [0, 1, 2].forEach((i) => tone(X, t + i * 0.035, { wave: 'p12', f0: 700 + i * 260, dur: 0.04, vol: 0.14 })); },
   };
 
-  const start = () => { if (!live) { const ac = new AudioContext(); live = rig(ac, ac.destination); } live.ac.resume(); unlocked = true; };
+  const start = () => {
+    try {
+      if (!live || live.ac.state === 'closed') { const ac = new AudioContext(); live = rig(ac, ac.destination); }
+      live.ac.resume().catch(() => {});
+      unlocked = true;
+      removeEventListener('pointerdown', start, { capture: true });
+      removeEventListener('keydown', start, { capture: true });
+    } catch { /* no audio device or blocked */ }
+  };
   if (window.JARVIS_AUTOSOUND) start();
   addEventListener('pointerdown', start, { capture: true });
   addEventListener('keydown', start, { capture: true });

@@ -22,8 +22,8 @@
     mouse: { x: 0, y: 0, inside: false, active: false }, sleepy: 0, reduced: reduced.matches,
   };
   const sidekick = Jarvis.ditherKit({
-    id: 'guide', label: 'Guide', matrix: true, pixel: 1.3, glow: 0.55, speed: 80,
-    pal: [[4, 16, 18], [14, 92, 96], [40, 196, 184], [120, 255, 226], [230, 255, 250]],
+    id: 'guide', label: 'Guide', matrix: true, pixel: 1.3, glow: 0.55, speed: 80, perLookColor: true,
+    pal: Jarvis.LOOK_PALETTES?.jarvis ?? [[24, 18, 4], [128, 86, 8], [228, 168, 22], [255, 214, 68], [255, 248, 204]],
     // busy: no random acts; pose: whatever the current step wants, except while acting something out.
     // calm while a quip is up: the act keeps its gesture but drops its icon, which would sit on the bubble.
     plugin: (kit) => { K = kit; return { busy: () => true, calm: () => !!quipText && clock < quipUntil, pose: () => (clock < actUntil ? null : poseFn?.(clock) ?? null) }; },
@@ -173,7 +173,7 @@
         if (!state?.voice || !vm) return [];
         return [
           { id: 'mic', title: 'Microphone', desc: this.sys.input === false ? 'No microphone found yet. Plug one in.' : 'So you can talk to me.', pane: 'privacy-microphone' },
-          { id: 'voice', title: 'My voice', desc: vm.status === 'error' ? vm.error : vm.status === 'downloading' ? `Downloading ${vm.size}. You can keep going.` : vm.status === 'ready' ? `Speech stays on ${thisPC()}.` : `One-time download, ${vm.size}. Speech stays on this PC.` },
+          { id: 'voice', title: 'My voice', desc: vm.status === 'error' ? vm.error : vm.status === 'downloading' ? `Downloading ${vm.size}. You can keep going.` : vm.status === 'ready' ? `Speech stays on ${thisPC()}.` : `One-time download, ${vm.size}. Speech stays on ${thisPC()}.` },
         ];
       }
       return [
@@ -512,6 +512,11 @@
     send({ type: 'answer', id: askId, text: v });
     askId = null; $('code-form').hidden = true; $('code-input').value = '';
   });
+  $('code-cancel')?.addEventListener('click', () => {
+    if (!askId) return;
+    send({ type: 'answer', id: askId, text: null });
+    askId = null; $('code-form').hidden = true; $('code-input').value = '';
+  });
   for (const [id, type, line] of [['autolisten-switch', 'ob_autolisten', "I'll listen right after."], ['wake-switch', 'ob_wake', 'Just say hey!'], ['lite-switch', 'ob_lite', 'Light and quick!']]) {
     $(id).addEventListener('click', () => { const on = $(id).getAttribute('aria-checked') !== 'true'; $(id).setAttribute('aria-checked', String(on)); send({ type, on }); if (on) quip(line); });
   }
@@ -541,11 +546,9 @@
   // computer and needs no key, only to be open: its status shows instead, with Check again. With Gemini and
   // VoiceStudio there's also a voice to choose (Fish Audio's comes with the look).
   // link: where a key comes from. Gemini's is Google AI Studio's key page.
-  // Ken's Fish Audio affiliate link (sign-up lands on their site; keys are under Developers). It's disclosed in
-  // the UI: the #fish-link button in index.html reads "Get a free key (affiliate link)".
-  const FISH_URL = 'https://fish.audio/?fpr=o3gtlu';
+  const FISH_URL = 'https://fish.audio/';
   const TTS = {
-    fish: { name: 'Fish Audio', link: FISH_URL, get: 'Get a free key (affiliate link)', note: 'Spoken replies are billed to your own Fish Audio account.', send: 'ob_fishkey' },
+    fish: { name: 'Fish Audio', link: FISH_URL, get: 'Get a free key', note: 'Spoken replies are billed to your own Fish Audio account.', send: 'ob_fishkey' },
     gemini: { name: 'Gemini', link: 'https://aistudio.google.com/apikey', get: 'Get a free key', note: 'Spoken replies are billed to your own Google AI Studio account.', send: 'ob_geminikey' },
     voicestudio: { name: 'VoiceStudio', local: true },
   };
@@ -645,7 +648,7 @@
       if (replies.mode() === id && (id === 'text' || state?.replies === 'voice')) return;
       replies.pick = id; $('fish-error').hidden = true;
       if (id === 'text' || replies.hasKey() || TTS[replies.tts()].local) {
-        if (state?.replies === id) quip(id === 'text' ? 'Text it is!' : 'Voice it is!');
+        if (state?.replies !== id) quip(id === 'text' ? 'Text it is!' : 'Voice it is!');
         send({ type: 'ob_replies', mode: id });
       }
       replies.render();
@@ -1319,7 +1322,7 @@
     },
     render() {
       $('h-0').textContent = `Hi, I'm ${(LOOKS.find(([v]) => v === (state?.look ?? 'jarvis')) ?? LOOKS[0])[1]}.`;
-      look.radios('looks', LOOKS, state?.look ?? 'jarvis', (v) => { state.look = v; sidekick.setLook?.(v); send({ type: 'ob_look', look: v }); quip(LOOK_QUIPS[v]); look.render(); });
+      look.radios('looks', LOOKS, state?.look ?? 'jarvis', (v) => { state.look = v; sidekick.setLook?.(v); Jarvis.applyLookTheme?.(v); send({ type: 'ob_look', look: v }); quip(LOOK_QUIPS[v]); look.render(); });
       look.radios('sizes', SIZES, state?.size ?? 'default', (v) => { state.size = v; sidekick.setForm?.(v); send({ type: 'ob_size', size: v }); quip(SIZE_QUIPS[v]); look.render(); });
     },
   };
@@ -1416,7 +1419,7 @@
         state = msg;
         $('lite-switch').setAttribute('aria-checked', String(!!msg.lite));
         if (Jarvis.sfx) Jarvis.sfx.enabled = msg.sound !== false;
-        if (first) { sidekick.setLook?.(msg.look); sidekick.setForm?.(msg.size); }
+        if (first) { sidekick.setLook?.(msg.look); Jarvis.applyLookTheme?.(msg.look); sidekick.setForm?.(msg.size); if (msg.pixelStyle) sidekick.setPixelStyle?.(msg.pixelStyle); }
         if (at('welcome')) look.render();
         if (first) go(MODE === 'chat' ? 0 : clamp(msg.step | 0, 0, STEPS.length - 1));
         else { if (at('perms')) perms.render(); if (at('ai')) ai.render(); if (at('voice')) replies.render(); if (at('keys')) keys.render(); }
@@ -1427,11 +1430,12 @@
       case 'fish': replies.onFish(msg); break;
       case 'ask':
         askId = msg.id;
-        $('code-label').textContent = msg.prompt || 'Paste the code from your browser';
+        $('code-label').textContent = msg.prompt || msg.placeholder || 'Paste the code from your browser';
         $('code-input').type = msg.mask ? 'password' : 'text';
         $('code-input').placeholder = msg.placeholder || '';
+        $('code-input').value = '';
         $('code-form').hidden = false; $('code-input').focus();
-        quip('Paste the code here');
+        quip(msg.choices ? 'Need a quick OK' : 'Paste the code here');
         break;
       case 'cancel_ask': if (askId === msg.id) { askId = null; $('code-form').hidden = true; } break;
       case 'files': perms.applyFiles(msg.status); if (at('perms')) perms.render(); break;

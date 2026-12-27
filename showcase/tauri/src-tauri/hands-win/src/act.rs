@@ -229,6 +229,10 @@ impl Ctx {
             return Err(format!("Blocked for safety: that spot is on {name}, and I never click in it."));
         }
         self.real()?;
+        // Re-check right before clicking: a HANDS_OFF window may have appeared during the idle wait.
+        if let Some(name) = front_hands_off().or_else(|| window_at(x, y).and_then(|u| hands_off(&u.exe))) {
+            return Err(format!("Blocked for safety: that spot is on {name}, and I never click in it."));
+        }
         click(x, y);
         Ok(())
     }
@@ -279,7 +283,11 @@ impl Ctx {
             return (false, value(&e.el));
         }
         if let Some(f) = live_rect(&e.el) {
-            click(f.mid_x(), f.mid_y().min(f.y + 12.0));
+            let (cx, cy) = (f.mid_x(), f.mid_y().min(f.y + 12.0));
+            if front_hands_off().is_some() || window_at(cx, cy).and_then(|u| hands_off(&u.exe)).is_some() {
+                return (false, value(&e.el));
+            }
+            click(cx, cy);
         }
         ms(80);
         let here = is_focused(&e.el)
@@ -490,7 +498,7 @@ impl Ctx {
         format!("{}|{}#", cur.id, cur.title) + &walk(&cur).iter().map(|c| format!("{}|{}", c.1["role"].as_str().unwrap_or(""), label_of(&c.1))).collect::<Vec<_>>().join(";")
     }
 
-    fn step(&mut self, s: &Value, what: &str, sig_before: &mut Option<String>, early: &[usize]) -> Result<(), String> {
+    fn step(&mut self, s: &Value, what: &str, next_do: Option<&str>, sig_before: &mut Option<String>, early: &[usize]) -> Result<(), String> {
         // Earlier steps may have moved the plan's window, or closed it and opened another (Ctrl+N over a dialog):
         // text was looked for inside the old window's rectangle.
         if what != "wait" {
@@ -635,9 +643,11 @@ impl Ctx {
                 // Typing the app dropped must stop here: a following Return would submit whatever the field held before.
                 // A field with nothing to read back can't be checked: unconfirmed (as on the Mac), not a stop.
                 let mut unconfirmed = false;
+                let mut canvas = false;
                 if !text.is_empty() && !password && editable {
                     ms(120);
                     let now = focus_el.as_ref().and_then(|f| readable_value(&f.0));
+                    canvas = now.as_deref().is_some_and(only_invisible);
                     match type_verdict(before.as_deref(), now.as_deref(), text) {
                         TypeVerdict::Dropped => {
                             return Err(format!("Step {n}: typed, but the text field still shows \"{}\", so I stopped before the next step. Use {{do:'fill', field, text}} instead, or the open tool for a web address or a site's search results page.", prefix(now.as_deref().unwrap_or(""), 80)));
@@ -646,7 +656,7 @@ impl Ctx {
                         TypeVerdict::Took => {}
                     }
                 }
-                self.done.push(if !editable { "typed text (the app doesn't show its fields, so check the result on screen)".into() } else if unconfirmed { TYPED_UNCONFIRMED.into() } else { "typed text".into() });
+                self.done.push(if !editable { "typed text (the app doesn't show its fields, so check the result on screen)".into() } else if canvas { "typed text (a page drawn without readable text, so check the result on screen)".into() } else if unconfirmed { TYPED_UNCONFIRMED.into() } else { "typed text".into() });
             }
             "fill" => {
                 let text = s_str(s, "text").unwrap_or("");
@@ -846,8 +856,14 @@ impl Ctx {
                 };
                 let global = s.get("global").and_then(Value::as_bool) == Some(true);
                 let (gx, gy) = if global { (x, y) } else { (self.w.r.x + x, self.w.r.y + y) };
+                if let Some(name) = front_hands_off().or_else(|| window_at(gx, gy).and_then(|u| hands_off(&u.exe))) {
+                    return Err(format!("Blocked for safety: that spot is on {name}, and I never click in it."));
+                }
                 self.emit_step("click_at", None, Some((gx, gy)), "", None);
                 click(gx, gy);
+                if pause_after_click(next_do) {
+                    ms(300);
+                }
                 self.done.push(format!("clicked at {},{}", x as i64, y as i64));
                 self.clicked_spot = true;
             }
@@ -990,7 +1006,7 @@ pub fn act(arg: &str) -> ! {
                 c.stop(format!("Step {}: {other} is in front instead of {}, so I stopped before typing into the wrong app.", i + 1, c.w.app));
             }
         }
-        if let Err(e) = c.step(s, what, &mut sig_before, &early) {
+        if let Err(e) = c.step(s, what, dos.get(i + 1).copied(), &mut sig_before, &early) {
             c.stop(e);
         }
         if B.lock().unwrap().used_real {

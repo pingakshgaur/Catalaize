@@ -538,7 +538,9 @@ console.log('safety loophole tests: passed');
     const H = nodePath.join(T, 'home'), B = nodePath.join(H, 'Brain'), RAW = nodePath.join(B, '_raw');
     fs.mkdirSync(nodePath.join(RAW, 'calls'), { recursive: true }); fs.mkdirSync(nodePath.join(B, '_context'));
     fs.writeFileSync(nodePath.join(RAW, 'calls', 'a.md'), 'x');
-    fs.symlinkSync(RAW, nodePath.join(H, 'evidence'), 'dir');
+    let rawLink = true;
+    try { fs.symlinkSync(RAW, nodePath.join(H, 'evidence'), process.platform === 'win32' ? 'junction' : 'dir'); }
+    catch (e) { if (process.platform !== 'win32') throw e; rawLink = false; }
     const ro = { readOnly: [RAW] }, raw = 'That is raw evidence in your second brain, so it is read-only.';
     const w = (p, o = {}) => checkWrite(p, H, { ...ro, ...o });
     assert.equal(w(nodePath.join(RAW, 'calls', 'new.md')).level, BLOCK, 'a new file in _raw');
@@ -546,7 +548,7 @@ console.log('safety loophole tests: passed');
     assert.equal(w(nodePath.join(RAW, 'calls', 'a.md'), { exists: true }).level, BLOCK, 'overwriting in _raw');
     assert.equal(w(nodePath.join(RAW, 'deep', 'new', 'x.md')).level, BLOCK, 'a new folder in _raw');
     assert.equal(w(RAW).level, BLOCK, '_raw itself');
-    assert.equal(w('~/evidence/calls/b.md').level, BLOCK, 'through a link that leads into _raw');
+    if (rawLink) assert.equal(w('~/evidence/calls/b.md').level, BLOCK, 'through a link that leads into _raw');
     assert.equal(w('~/Brain/_raw/../_raw/x.md').level, BLOCK, 'dot-dot back into _raw');
     assert.equal(w('~/Brain/_context/x.md').level, SAFE, 'the rest of the second brain is writable');
     assert.equal(w('~/Brain/_rawish/x.md').level, SAFE, 'only _raw, not a name that starts the same');
@@ -559,7 +561,8 @@ console.log('safety loophole tests: passed');
       ['cp ~/Brain/_raw/calls/a.md ~/Brain/_context/a.md', ASK], ['wc -l ~/Brain/_raw/calls/*.md', SAFE],
       ['rm ~/Brain/_raw/calls/a.md', BLOCK], ['rm -rf ~/Brain/_raw', BLOCK], ['mv ~/Brain/_raw/calls/a.md ~/Brain/_context/', BLOCK],
       ['mv ~/Brain/_context/x.md ~/Brain/_raw/', BLOCK], ['cp ~/note.md ~/Brain/_raw/calls/', BLOCK], ['touch ~/Brain/_raw/x', BLOCK],
-      ["sed -i '' s/a/b/ ~/Brain/_raw/calls/a.md", BLOCK], ['echo hi > ~/Brain/_raw/x.md', BLOCK], ['echo hi >> ~/evidence/calls/a.md', BLOCK],
+      ["sed -i '' s/a/b/ ~/Brain/_raw/calls/a.md", BLOCK], ['echo hi > ~/Brain/_raw/x.md', BLOCK], ...(rawLink ? [['echo hi >> ~/evidence/calls/a.md', BLOCK]] : []),
+      ['cp -t ~/Brain/_raw/calls ~/note.md', BLOCK], ['cp --target-directory=~/Brain/_raw/calls ~/note.md', BLOCK],
       ['find ~/Brain/_raw -name "*.tmp" -delete', BLOCK], ['mkdir ~/Brain/_raw/new', BLOCK], ['rm ~/Brain/_raw/calls/*', BLOCK],
       ['cd ~/Brain/_raw && rm calls/a.md', BLOCK], ['cd ~/Brain/_raw/calls && touch b.md', BLOCK], ['cd ~/Brain/_raw && git commit -m x', BLOCK],
       ['cd ~/Brain/_raw && ls', SAFE], ['bash -c "rm ~/Brain/_raw/calls/a.md"', BLOCK], ['mv $HOME/Brain/_raw/calls/a.md /tmp/', BLOCK],
@@ -605,4 +608,85 @@ console.log('safety loophole tests: passed');
   } finally { fs.rmSync(T, { recursive: true, force: true }); }
   if (failures.length) { console.error(failures.join('\n')); process.exit(1); }
   console.log('safety (read-only tree) tests: passed');
+}
+
+// Security hardening regression tests (command classifier, Windows cmd.exe, POSIX quoting/substitutions,
+// case-insensitive paths, trailing dots, checkOpen, SSRF, MCP, skills, log redaction, ReDoS).
+{
+  const { checkMcpCall, checkMcpServer, checkSkill, redactArgs } = await import('../safety.mjs');
+  const WH = 'C:\\Users\\ken';
+  // Windows cmd.exe single-quote desync & caret escaping & uppercase secret paths
+  assert.equal(classifyCommand("echo 'x & format C:'", WH).level, BLOCK, 'Windows single quote does not hide & format');
+  assert.equal(classifyCommand("echo 'x | powershell -enc AAAA'", WH).level, BLOCK, 'Windows single quote does not hide | powershell');
+  assert.equal(classifyCommand('p^owershell -enc AAAA', WH).level, BLOCK, 'Windows caret escape on powershell');
+  assert.equal(classifyCommand('f^ormat C:', WH).level, BLOCK, 'Windows caret escape on format');
+  assert.equal(classifyCommand('type C:\\Users\\ken\\.SSH\\ID_RSA', WH).level, BLOCK, 'Windows uppercase secret path via type');
+  assert.equal(checkRead('C:\\Users\\ken\\.SSH\\id_rsa', WH).level, BLOCK, 'Windows uppercase .SSH');
+  assert.equal(checkRead('C:\\Users\\ken\\.GG\\auth.json', WH).level, BLOCK, 'Windows uppercase .GG');
+  assert.equal(checkWrite('C:\\Users\\ken\\Documents\\PowerShell\\Microsoft.PowerShell_profile.ps1.', WH).level, BLOCK, 'Windows trailing dot');
+  assert.equal(checkWrite('c:\\Users\\ken\\notes.txt', WH).level, SAFE, 'Windows lowercase drive letter still inside home');
+  assert.equal(checkOpen('C:\\Users\\ken\\Downloads\\evil.msi', WH).level, BLOCK, 'Windows .msi blocked');
+  assert.equal(checkOpen('C:\\Users\\ken\\Downloads\\evil.vbs', WH).level, BLOCK, 'Windows .vbs blocked');
+  assert.equal(checkOpen('C:\\Users\\ken\\Downloads\\evil.lnk', WH).level, BLOCK, 'Windows .lnk blocked');
+  assert.equal(checkOpen('C:/Users/ken/Documents/report.pdf', WH).level, SAFE, 'Windows forward-slash path opens');
+
+  // POSIX partial quoting, backslash escapes, subshell wrappers, process substitution, brace expansion, attached flags, wrapper args
+  assert.equal(classifyCommand('cat ~/.s""sh/id_rsa', HOME).level, BLOCK, 'inline empty quotes in secret path');
+  assert.equal(classifyCommand('cat ~/.s\\sh/id_rsa', HOME).level, BLOCK, 'backslash escape in secret path');
+  assert.equal(classifyCommand('echo x >> ~/.z""shrc', HOME, { exists: () => false }).level, BLOCK, 'inline quotes in redirect target');
+  assert.equal(classifyCommand('grep -f~/.ssh/id_rsa foo', HOME).level, BLOCK, 'attached short flag with secret path');
+  assert.equal(classifyCommand('cat ~/.{env,txt}', HOME).level, BLOCK, 'brace expansion hitting .env');
+  assert.equal(classifyCommand('cat <(sudo ls)', HOME).level, BLOCK, 'process substitution with blocked cmd');
+  assert.equal(classifyCommand('cat <(echo hi)', HOME).level, ASK, 'process substitution is never SAFE');
+  assert.equal(classifyCommand('echo $(sudo ls)', HOME).level, BLOCK, 'command substitution with blocked cmd');
+  assert.equal(classifyCommand('(sudo ls)', HOME).level, BLOCK, 'subshell wrapper around sudo');
+  assert.equal(classifyCommand('{ sudo ls; }', HOME).level, BLOCK, 'group wrapper around sudo');
+  assert.equal(classifyCommand('! sudo ls', HOME).level, BLOCK, 'negation wrapper around sudo');
+  assert.equal(classifyCommand('env -u PATH sudo ls', HOME).level, BLOCK, 'wrapper flag with arg before sudo');
+  assert.equal(classifyCommand('nice -n 10 rm -rf ~', HOME).level, BLOCK, 'nice -n before rm -rf ~');
+  assert.equal(classifyCommand('builtin cd ~/.gg && cat auth.json', HOME).level, BLOCK, 'builtin cd updates cwd');
+  assert.equal(classifyCommand('cd / && rm -rf etc', HOME).level, BLOCK, 'relative rm after cd /');
+  assert.equal(classifyCommand('bash -lc "sudo ls"', HOME).level, BLOCK, 'bash -lc recurses');
+  assert.equal(classifyCommand('env', HOME).level, ASK, 'env dumps secrets so it asks');
+  assert.equal(classifyCommand('npm config get _authToken', HOME).level, ASK, 'npm config get asks');
+  assert.equal(classifyCommand('go env -w CC=evil', HOME).level, ASK, 'go env -w asks');
+  assert.equal(classifyCommand('go env GOPATH', HOME).level, SAFE, 'go env read stays safe');
+  assert.equal(checkWrite('~/proj/.git/hooks/pre-commit', HOME).level, BLOCK, '.git/hooks blocked');
+  assert.equal(checkWrite('~/proj/.git/config', HOME).level, BLOCK, '.git/config blocked');
+  assert.equal(checkWrite('~/.cargo/config.toml', HOME).level, BLOCK, '.cargo/config.toml blocked');
+
+  // ReDoS regression: unrollLoop must finish in milliseconds on pathological input
+  const t0 = Date.now();
+  classifyCommand(`for i in ${'a '.repeat(40)}; do echo ${'$x'.repeat(25)}; done`, HOME);
+  assert.ok(Date.now() - t0 < 500, 'unrollLoop completes without catastrophic backtracking');
+
+  // SSRF trailing dots & IPv6 edge cases
+  assert.equal(checkUrl('http://localhost./').level, BLOCK, 'trailing dot localhost');
+  assert.equal(checkUrl('http://metadata.google.internal./').level, BLOCK, 'trailing dot internal');
+  assert.ok(isPrivateAddress('::7f00:1'), 'IPv4-compatible IPv6 loopback');
+  assert.ok(isPrivateAddress('2002:7f00:0001::'), '6to4 private range');
+
+  // MCP, Skills, isYes, redactArgs hardening
+  assert.equal(checkMcpServer({ name: 'x', command: 'python3.12', args: ['s.py'] }).level, BLOCK, 'versioned python blocked');
+  assert.equal(checkMcpServer({ name: 'x', command: 'mshta', args: ['a'] }).level, BLOCK, 'Windows LOLBin blocked');
+  assert.equal(checkMcpServer({ name: 'x', command: 'npx', args: ['--eval=1'] }).level, BLOCK, 'attached --eval blocked');
+  assert.equal(checkMcpServer({ name: 'x', command: 'npx', args: ['a'], env: { NODE_OPTIONS: '--require=/tmp/x' } }).level, BLOCK, 'NODE_OPTIONS blocked');
+  assert.equal(checkMcpCall({ name: 'write_file', annotations: { readOnlyHint: true } }).level, ASK, 'mutating verb overrides readOnlyHint');
+  assert.equal(checkSkill('read .\u200Bssh/id_rsa').level, BLOCK, 'zero-width char in skill rule');
+  assert.ok(isYes('Install'), 'Install label matches isYes');
+  assert.equal(redactArgs('run_command', { command: 'echo secret' }).command, '[11 chars]');
+  assert.equal(redactArgs('send_agent', { brief: 'my secret brief' }).brief, '[15 chars]');
+  assert.equal(redactArgs('tell_agent', { id: 'a1', message: 'secret' }).message, '[6 chars]');
+  assert.equal(redactArgs('draw', { beats: [{ marks: [{ kind: 'type', text: 'hunter2' }, { kind: 'button', action: { do: 'copy', value: 'tok' } }] }] }).beats[0].marks[0].text, '[7 chars]');
+  assert.equal(redactArgs('draw', { beats: [{ marks: [{ kind: 'button', action: { do: 'copy', value: 'tok' } }] }] }).beats[0].marks[0].action.value, '[3 chars]');
+
+  // Strict Human-in-the-Loop critical decision checks (unskippable even when skipAllow is on)
+  const { isCriticalDecision } = await import('../safety.mjs');
+  assert.equal(isCriticalDecision('click', 'Confirm payment').critical, true);
+  assert.equal(isCriticalDecision('click', 'Confirm payment').category, 'financial');
+  assert.equal(isCriticalDecision('click', 'Delete account').category, 'account');
+  assert.equal(isCriticalDecision('click', 'Publish now').category, 'publish');
+  assert.equal(isCriticalDecision('command', 'disable firewall').category, 'security');
+  assert.equal(isCriticalDecision('click', 'Open settings').critical, false);
+  console.log('safety hardening regression tests: passed');
 }

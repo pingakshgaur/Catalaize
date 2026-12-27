@@ -115,7 +115,7 @@ export function newsDesk({ gates, news, markTold, enqueue, say, signedIn, userNa
     const items = news().filter((i) => !i.old);
     if (!items.length || !canNudge({ ...g, quietMs: now() - quietSince })) return null;
     const ids = items.map((i) => i.id);
-    if (signedIn()) { enqueue(newsText(items, userName), ids); return 'turn'; }
+    if (signedIn()) { stir(); enqueue(newsText(items, userName), ids); return 'turn'; }
     markTold(ids);
     say(fallbackLine(items), items.some((i) => i.kind !== 'done') ? 'concerned' : 'happy');
     return 'said';
@@ -174,10 +174,17 @@ export function holdAfterLaunch(tools, requestOf) {
   for (const t of tools) {
     const run = t.execute;
     t.execute = async (args, ctx) => {
-      if (t.name !== 'send_agent' && launchedIn != null && launchedIn === requestOf()) return 'Not done: an agent just launched, and the launch is your whole reply to this request. Stop now and write nothing more.';
-      const out = await run(args, ctx);
-      if (t.name === 'send_agent') launchedIn = requestOf();
-      return out;
+      const req = requestOf();
+      if (t.name !== 'send_agent' && launchedIn != null && launchedIn === req) return 'Not done: an agent just launched, and the launch is your whole reply to this request. Stop now and write nothing more.';
+      if (t.name === 'send_agent') launchedIn = req;
+      try {
+        const out = await run(args, ctx);
+        if (t.name === 'tell_agent' && /is working again in the same folder/i.test(String(out))) launchedIn = req;
+        return out;
+      } catch (e) {
+        if (t.name === 'send_agent' && launchedIn === req) launchedIn = null;
+        throw e;
+      }
     };
   }
   return tools;
@@ -320,10 +327,26 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     const cap = md.provider === 'local' ? LIMITS.local : LIMITS.running, busy = running().length;
     if (busy >= cap) throw new Error(`${busy} agent${busy === 1 ? ' is' : 's are'} already working, and ${cap} at once is the most${md.provider === 'local' ? ' on a local model' : ''}. Tell ${userName}: they can stop one (or wait for one to finish) and ask again.`);
     let to = null;
+    const ro = config.readOnly?.() ?? [];
     if (deliverTo) {
       to = path.resolve(String(deliverTo).replace(/^~(?=$|\/|\\)/, home));
-      const v = safety.checkWrite(path.join(to, 'x'), home);
+      const v = safety.checkWrite(path.join(to, 'x'), home, { readOnly: ro });
       if (v.level === 'block') throw new Error(`Can't deliver to ${deliverTo}: ${v.reason}`);
+    }
+    // Validate inputs before mutating any existing agent's state or creating folders, so an invalid input never leaves a phantom 'working' agent.
+    const checkedInputs = [];
+    for (const item of (Array.isArray(inputs) ? inputs : []).slice(0, 10)) {
+      if (item === 'snap') {
+        const img = config.image?.();
+        if (img) checkedInputs.push({ snap: true, img });
+        continue;
+      }
+      const v = safety.checkRead(String(item).replace(/^~(?=$|\/|\\)/, home), home);
+      if (v.level === 'block') throw new Error(`Can't give it ${item}: ${v.reason}`);
+      const st = await fs.promises.stat(v.path).catch(() => null);
+      if (!st?.isFile()) throw new Error(`${item} isn't a file. Give files, not folders (it can read a folder by its path in the brief).`);
+      if (st.size > 50 << 20) throw new Error(`${item} is over 50 MB.`);
+      checkedInputs.push({ snap: false, path: v.path, size: st.size });
     }
     let a;
     if (cont) {
@@ -338,31 +361,24 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       await fs.promises.mkdir(dirOf, { recursive: true });
       const folder = folderName(title, new Date(now()), await fs.promises.readdir(dirOf).catch(() => []));
       a = { id: newId(), type, title: one(title, 60) || 'Agent', brief: String(brief), folder, dir: path.join(dirOf, folder), runs: 1, deliverTo: to, delivered: [], returns: returns ?? DEFAULT_RETURNS[type], ...(sub ? { sub: sub.id, subLabel: sub.label } : {}), ...(words ? { request: words } : {}) };
-      for (const sub of ['files', 'work', 'inputs']) await fs.promises.mkdir(path.join(a.dir, sub), { recursive: true });
+      for (const subDir of ['files', 'work', 'inputs']) await fs.promises.mkdir(path.join(a.dir, subDir), { recursive: true });
+    }
+    const images = [], given = [];
+    for (const ci of checkedInputs) {
+      if (ci.snap) {
+        const name = `snap-${Date.now()}.png`;
+        await fs.promises.writeFile(path.join(a.dir, 'inputs', name), Buffer.from(ci.img.data, 'base64'));
+        images.push(ci.img); given.push(`inputs/${name} (the picture ${userName} sent; you can see it above)`);
+        continue;
+      }
+      const dest = path.join(a.dir, 'inputs', path.basename(ci.path));
+      await fs.promises.copyFile(ci.path, dest);
+      const mt = IMAGE[path.extname(dest).toLowerCase()];
+      if (mt && ci.size <= 4 << 20 && images.length < 3) images.push({ type: 'image', mediaType: mt, data: (await fs.promises.readFile(dest)).toString('base64') });
+      given.push(`inputs/${path.basename(dest)}`);
     }
     a.returns = returnsOf(a);
     Object.assign(a, { state: 'working', told: true, started: now(), workMs: 0, workFrom: now(), turns: 0, tokens: { in: 0, out: 0 }, ask: null, model: { provider: md.provider, model: md.model, route: md.route } });
-    const images = [], given = [];
-    for (const item of (Array.isArray(inputs) ? inputs : []).slice(0, 10)) {
-      if (item === 'snap') {
-        const img = config.image?.();
-        if (!img) continue;
-        const name = `snap-${Date.now()}.png`;
-        await fs.promises.writeFile(path.join(a.dir, 'inputs', name), Buffer.from(img.data, 'base64'));
-        images.push(img); given.push(`inputs/${name} (the picture ${userName} sent; you can see it above)`);
-        continue;
-      }
-      const v = safety.checkRead(String(item).replace(/^~(?=$|\/|\\)/, home), home);
-      if (v.level === 'block') throw new Error(`Can't give it ${item}: ${v.reason}`);
-      const st = await fs.promises.stat(v.path).catch(() => null);
-      if (!st?.isFile()) throw new Error(`${item} isn't a file. Give files, not folders (it can read a folder by its path in the brief).`);
-      if (st.size > 50 << 20) throw new Error(`${item} is over 50 MB.`);
-      const dest = path.join(a.dir, 'inputs', path.basename(v.path));
-      await fs.promises.copyFile(v.path, dest);
-      const mt = IMAGE[path.extname(dest).toLowerCase()];
-      if (mt && st.size <= 4 << 20 && images.length < 3) images.push({ type: 'image', mediaType: mt, data: (await fs.promises.readFile(dest)).toString('base64') });
-      given.push(`inputs/${path.basename(dest)}`);
-    }
     let before = '';
     if (a.runs > 1) {
       const hist = await fs.promises.readFile(path.join(a.dir, 'history.md'), 'utf8').catch(() => '');
@@ -386,10 +402,14 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     procs.set(a.id, p);
     for (const s of [child.stdout, child.stderr]) s?.on('data', (d) => process.stderr.write(`[agent ${a.id}] ${d}`));
     child.on('message', (m) => onMessage(a, p, m));
-    child.on('error', (e) => log('agent_error', { id: a.id, error: String(e.message) }));
+    child.on('error', (e) => {
+      log('agent_error', { id: a.id, error: String(e.message) });
+      p.end ??= { ok: false, error: String(e.message) };
+      if (!child.connected && child.exitCode == null) finish(a, p, 1, null);
+    });
     // close, not exit: it comes after the last IPC message has been read.
     child.on('close', (code, signal) => finish(a, p, code, signal));
-    child.send(startMsg);
+    try { child.send(startMsg); } catch (e) { p.end = { ok: false, error: String(e.message) }; finish(a, p, 1, null); }
   }
 
   function onMessage(a, p, m) {
@@ -441,14 +461,31 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   // A copy of each file it made goes where they asked; nothing there is overwritten.
   async function deliver(a) {
     a.delivered = [];
+    const ro = config.readOnly?.() ?? [];
+    if (safety.checkWrite(path.join(a.deliverTo, 'x'), home, { readOnly: ro }).level === 'block') return;
+    let realDir;
+    try { realDir = fs.realpathSync.native(a.dir); } catch { return; }
     try { await fs.promises.mkdir(a.deliverTo, { recursive: true }); } catch { return; }
+    const checkTree = (src, dst) => {
+      if (safety.checkWrite(dst, home, { readOnly: ro }).level === 'block') return false;
+      try {
+        const st = fs.lstatSync(src);
+        if (st.isSymbolicLink()) return false;
+        if (st.isDirectory()) {
+          for (const e of fs.readdirSync(src)) if (!checkTree(path.join(src, e), path.join(dst, e))) return false;
+        }
+        return true;
+      } catch { return false; }
+    };
     for (const f of a.result.files) {
-      if (!f.path.startsWith(fs.realpathSync.native(a.dir) + path.sep)) continue;
+      let realSrc;
+      try { realSrc = fs.realpathSync.native(f.path); } catch { continue; }
+      if (!realSrc.startsWith(realDir + path.sep)) continue;
       const ext = path.extname(f.name), stem = f.name.slice(0, f.name.length - ext.length);
       let dest = path.join(a.deliverTo, f.name);
       for (let i = 2; await exists(dest); i++) dest = path.join(a.deliverTo, `${stem} ${i}${ext}`);
-      if (safety.checkWrite(dest, home).level === 'block') continue;
-      try { await fs.promises.cp(f.path, dest, { recursive: true, errorOnExist: true, force: false }); a.delivered.push(dest); } catch (e) { log('agent_deliver', { id: a.id, error: String(e.message) }); }
+      if (!checkTree(realSrc, dest)) continue;
+      try { await fs.promises.cp(realSrc, dest, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: false }); a.delivered.push(dest); } catch (e) { log('agent_deliver', { id: a.id, error: String(e.message) }); }
     }
   }
 
@@ -459,6 +496,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     p.stopping = { state, reason };
     try { p.child.kill('SIGTERM'); } catch {}
     p.kill = setTimeout(() => { try { p.child.kill('SIGKILL'); } catch {} }, LIMITS.killMs);
+    p.kill.unref?.();
     return true;
   }
   // Work time (waiting for a yes doesn't count), heartbeats and stalls, every few seconds.
@@ -477,8 +515,8 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
 
   function answer(id, allow) {
     const a = agents.get(String(id)), p = procs.get(String(id));
-    if (!a?.ask || !p) return false;
-    p.child.send({ t: 'reply', id: a.ask.id, value: !!allow });
+    if (!a?.ask || !p || !p.child.connected) return false;
+    try { p.child.send({ t: 'reply', id: a.ask.id, value: !!allow }); } catch { return false; }
     resume(a);
     return true;
   }
@@ -521,9 +559,11 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   async function steer(id, message) {
     const a = agents.get(String(id)), p = procs.get(String(id));
     if (!a) throw new Error(`No agent ${id}. The ids are in the Agents part of the live state.`);
-    if (p && (a.state === 'working' || a.state === 'waiting')) {
-      p.child.send({ t: 'steer', text: withWords(message, userName, config.userWords?.()) });
-      return `Passed on to ${a.id}. It takes it into account ${steersAfterTurn(a.model?.route) ? 'after its current turn' : 'right away'}.`;
+    if (p && p.child.connected && (a.state === 'working' || a.state === 'waiting')) {
+      try {
+        p.child.send({ t: 'steer', text: withWords(message, userName, config.userWords?.()) });
+        return `Passed on to ${a.id}. It takes it into account ${steersAfterTurn(a.model?.route) ? 'after its current turn' : 'right away'}.`;
+      } catch { /* child exited concurrently: fall through to restart */ }
     }
     const b = await start({ type: a.type, title: a.title, brief: String(message), continue: a.id });
     return `${b.id} is working again in the same folder. Don't add anything: the launch is your reply.`;

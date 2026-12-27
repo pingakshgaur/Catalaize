@@ -6,8 +6,10 @@
 (() => {
   const R = window.Jarvis;
   if (!R || typeof document === 'undefined') return;
-  // The pen's colours and size, the same as ink.js and voice/ink.swift.
-  const ACC = '#78ffe2', EDGE = 'rgba(3,39,34,0.6)', RADIUS = 2.8;
+  // The pen's colour dynamically tracks the active AI avatar's theme colour (10-dither.js / ink.js).
+  let ACC = R.theme?.accent || '#ffd644';
+  const EDGE = 'rgba(18,18,22,0.72)', RADIUS = 2.8;
+  R.onThemeChange?.((th) => { if (th?.accent) ACC = th.accent; });
   const reducedMQ = matchMedia('(prefers-reduced-motion: reduce)');
   const loc = (x, y) => [x - (R.origin?.x ?? 0), y - (R.origin?.y ?? 0)];
   let cv = null, ctx = null, raf = 0, cur = null;
@@ -73,11 +75,15 @@
     else if (m.ev === 'pt' && cur) cur.pts.push(loc(m.x, m.y));
     else if (m.ev === 'snap' && cur) {
       // Closed into the loop that starts at `from`; what came before it (the run-up) goes.
-      cur.pts = cur.pts.slice(m.from); cur.pts.push(cur.pts[0]);
-      cur.closed = true;
-      if (!reducedMQ.matches) cur.pulseAt = performance.now();
-      R.sfx?.play('tick');
-      cur = null;
+      const sliced = cur.pts.slice(Math.max(0, m.from ?? 0));
+      if (!sliced.length) { fade(cur, 350); cur = null; }
+      else {
+        cur.pts = sliced; cur.pts.push(cur.pts[0]);
+        cur.closed = true;
+        if (!reducedMQ.matches) cur.pulseAt = performance.now();
+        R.sfx?.play('tick');
+        cur = null;
+      }
     } else if (m.ev === 'drop' && cur) { fade(cur, 350); cur = null; }
     else if (m.ev === 'fade') { cur = null; for (const s of strokes) if (s.fadeAt == null) fade(s, 450, (+m.after || 0) * 1000); }
     redraw();

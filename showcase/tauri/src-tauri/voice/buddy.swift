@@ -24,6 +24,7 @@ final class Buddy: NSObject {
     private var link: AnyObject? // CADisplayLink (macOS 14+)
     private var timer: Timer?
     private var blinkID = 0
+    private var screenObs: NSObjectProtocol?
 
     override init() {
         panel = NSPanel(contentRect: NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1, height: 1), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -49,14 +50,20 @@ final class Buddy: NSObject {
         super.init()
     }
 
+    deinit {
+        if let obs = screenObs { NotificationCenter.default.removeObserver(obs) }
+        if #available(macOS 14.0, *) { (link as? CADisplayLink)?.invalidate() }
+        timer?.invalidate()
+    }
+
     /// Takes over drawing: picture, follow rules and the page's current position and motion.
     func show(_ m: [String: Any]) {
         let num = { (k: String, d: Double) -> Double in (m[k] as? NSNumber)?.doubleValue ?? d }
         guard let img = m["img"] as? [String: Any], let o = Self.image(img["open"]) else { return }
         open = o
         shut = Self.image(img["shut"]) ?? o
-        w = (img["w"] as? NSNumber)?.doubleValue ?? Double(o.width) / 2
-        h = (img["h"] as? NSNumber)?.doubleValue ?? Double(o.height) / 2
+        w = max(1, (img["w"] as? NSNumber)?.doubleValue ?? Double(o.width) / 2)
+        h = max(1, (img["h"] as? NSNumber)?.doubleValue ?? Double(o.height) / 2)
         ax = (img["ax"] as? NSNumber)?.doubleValue ?? w / 2
         ay = (img["ay"] as? NSNumber)?.doubleValue ?? h / 2
         x = num("x", x); y = num("y", y); vx = num("vx", 0); vy = num("vy", 0)
@@ -72,6 +79,18 @@ final class Buddy: NSObject {
         CATransaction.commit()
         screen = nil
         on = true
+        if screenObs == nil {
+            // A display was added, removed or rearranged: re-pick the screen and restart the display clock.
+            screenObs = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.on else { return }
+                self.screen = nil
+                self.stop()
+                if #available(macOS 14.0, *) { (self.link as? CADisplayLink)?.invalidate() }
+                self.link = nil
+                self.place()
+                self.run()
+            }
+        }
         lastMouse = Self.mouse()
         place()
         panel.alphaValue = hidden ? 0 : 1

@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { BLOCK, MCP_NAME, checkMcpServer } from './safety.mjs';
+import { BLOCK, MCP_NAME, checkFetch, checkLink, checkMcpServer } from './safety.mjs';
 import { DIR, readJson, writeJson } from './store.mjs';
 
 export const SECRET_MARK = '@jarvis-secret'; // an env or header value kept in the secret store
@@ -40,8 +40,20 @@ export const whereOf = (e) => (e.url ? e.url : [e.command, ...(e.args ?? [])].jo
 // manager: gg's MCPClientManager (a fake in tests). secrets: { get, set, delete } from secrets.mjs.
 export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager = null, loadManager = defaultManager, paths = importPaths(), log = () => {} } = {}) {
   const live = new Map(); // name → { ok, tools, error, requiresAuth, needsKey }
-  let mgr = manager, started = null;
-  const getManager = async () => (mgr ??= await loadManager());
+  let mgr = manager, mgrPending = null, started = null;
+  const getManager = async () => {
+    if (mgr) return mgr;
+    if (!mgrPending) mgrPending = Promise.resolve().then(loadManager).then((m) => (mgr = m), (e) => { mgrPending = null; throw e; });
+    return mgrPending;
+  };
+  const checkRemoteUrl = async (url) => {
+    if (!url) return;
+    let host = '';
+    try { host = new URL(String(url)).hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, ''); } catch {}
+    if (/^(localhost|127\.0\.0\.1|::1)$/i.test(host)) return;
+    const v = await checkFetch(url);
+    if (v.level === BLOCK) throw new Error(v.reason);
+  };
   const read = () => { const j = readJson(file, { backup: true }); return j && typeof j.mcpServers === 'object' && j.mcpServers ? j : { mcpServers: {} }; };
   const write = (j) => writeJson(file, j, { backup: true });
   const secretName = (server, key) => `mcp-${createHash('sha256').update(`${server}\0${key}`).digest('hex').slice(0, 16)}`;
@@ -79,19 +91,21 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
   }
 
   /** Checks a new server works (and lists its tools) without keeping it: { ok, toolCount, error, requiresAuth }. */
-  async function probe({ name, command, args, url, env = {}, headers = {} }) {
-    const v = checkMcpServer({ name, command, args, url });
+  async function probe({ name, command, args, url, env = {}, headers = {}, transport, oauth }) {
+    const v = checkMcpServer({ name, command, args, url, env });
     if (v.level === BLOCK) throw new Error(v.reason);
+    await checkRemoteUrl(url);
     const m = await getManager();
-    const r = await m.probe(toConfig(name, { command, args, url, env, headers }));
+    const r = await m.probe(toConfig(name, { command, args, url, env, headers, ...(transport ? { type: transport } : {}), ...(oauth ? { oauth } : {}) }));
     return { ok: !!r.ok, toolCount: r.toolCount ?? 0, error: r.error ?? null, requiresAuth: !!r.requiresAuth };
   }
 
   /** Saves a server (its secret values to the store) and connects it. secretEnv / secretHeaders: values to keep secret. */
-  async function add({ name, command, args = [], url, env = {}, headers = {}, secretEnv = {}, secretHeaders = {}, transport }) {
-    const v = checkMcpServer({ name, command, args, url });
+  async function add({ name, command, args = [], url, env = {}, headers = {}, secretEnv = {}, secretHeaders = {}, transport, oauth }) {
+    const v = checkMcpServer({ name, command, args, url, env: { ...env, ...secretEnv } });
     if (v.level === BLOCK) throw new Error(v.reason);
-    const entry = { ...(url ? { url, ...(transport ? { type: transport } : {}) } : { command, args: args.map(String) }), enabled: true };
+    await checkRemoteUrl(url);
+    const entry = { ...(url ? { url, ...(transport ? { type: transport } : {}), ...(oauth ? { oauth } : {}) } : { command, args: args.map(String) }), enabled: true };
     const e = { ...env }, h = { ...headers };
     for (const [k, val] of Object.entries(secretEnv)) { await secrets.set(secretName(name, `env:${k}`), String(val)); e[k] = SECRET_MARK; }
     for (const [k, val] of Object.entries(secretHeaders)) { await secrets.set(secretName(name, `headers:${k}`), String(val)); h[k] = SECRET_MARK; }
@@ -100,8 +114,9 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     const j = read();
     j.mcpServers[name] = entry;
     await write(j);
+    const wasStarted = !!started;
     await ready();
-    return connect(name, entry);
+    return wasStarted ? connect(name, entry) : (live.get(name) ?? connect(name, entry));
   }
 
   async function remove(name) {
@@ -121,8 +136,9 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     e.enabled = !!on;
     await write(j);
     if (!on) { if (mgr) await mgr.disconnect(name).catch(() => {}); live.delete(name); return null; }
+    const wasStarted = !!started;
     await ready();
-    return connect(name, e);
+    return wasStarted ? connect(name, e) : (live.get(name) ?? connect(name, e));
   }
 
   /** OAuth sign-in for a remote server: the browser opens at onUrl; then it's connected again. */
@@ -131,7 +147,12 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     if (!e) throw new Error(`No connection called ${name}.`);
     if (!e.url) throw new Error(`${name} runs on this computer, so it has no sign-in.`);
     const { cfg } = await resolved(name, e);
-    const r = await (await getManager()).login(cfg, onUrl);
+    const safeUrl = (u) => {
+      const v = checkLink(u);
+      if (v.level === BLOCK) throw new Error(`Blocked sign-in link: ${v.reason}`);
+      return onUrl?.(u);
+    };
+    const r = await (await getManager()).login(cfg, safeUrl);
     if (!r.ok) throw new Error(r.error || 'Sign-in didn\'t finish.');
     return connect(name, e);
   }
@@ -175,7 +196,12 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     const out = {};
     for (const [from, p] of Object.entries(paths)) {
       if (!existsSync(p)) continue;
-      try { const j = JSON.parse(readFileSync(p, 'utf8')); out[from] = Object.entries(j.mcpServers ?? {}).filter(([n]) => MCP_NAME.test(n)).map(([name, e]) => ({ name, where: whereOf(e), env: Object.keys(e.env ?? {}), headers: Object.keys(e.headers ?? {}), entry: e })); } catch {}
+      try {
+        const j = JSON.parse(readFileSync(p, 'utf8'));
+        out[from] = Object.entries(j.mcpServers ?? {})
+          .filter(([n, e]) => MCP_NAME.test(n) && e && typeof e === 'object')
+          .map(([name, e]) => ({ name, where: whereOf(e), env: Object.keys(e.env ?? {}), headers: Object.keys(e.headers ?? {}), entry: e }));
+      } catch {}
     }
     return out;
   }
@@ -217,29 +243,30 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
       timeoutMs: 6 * 60_000, executionMode: 'sequential',
       execute: async ({ name, url, command, args = [], env_keys: envKeys = [], header_keys: headerKeys = [], bearer = false, import_from: from }, ctx) => {
         const secretEnv = {}, secretHeaders = {};
+        let transport, oauth;
         if (from) {
           const list = mcp.importable()[from];
           if (!list) throw new Error(`There's no ${SOURCES[from]} list of servers on this computer.`);
           if (!name) return list.length ? `Servers in ${SOURCES[from]}:\n${list.map((s) => `- ${s.name}: ${s.where}${s.env.length + s.headers.length ? ` (keys: ${[...s.env, ...s.headers].join(', ')})` : ''}`).join('\n')}\nAdd one with add_connection, import_from and its name.` : `${SOURCES[from]} has no servers saved.`;
           const s = list.find((x) => x.name === name);
           if (!s) throw new Error(`${SOURCES[from]} has no server called ${name}.`);
-          ({ url, command } = s.entry); args = s.entry.args ?? [];
+          ({ url, command, type: transport, oauth } = s.entry); args = s.entry.args ?? [];
           // What the other app kept in env or headers is copied into the secret store, never into Jarvis' file.
           for (const [k, v] of Object.entries(s.entry.env ?? {})) secretEnv[k] = String(v);
           for (const [k, v] of Object.entries(s.entry.headers ?? {})) secretHeaders[k] = String(v);
         }
         if (!name) throw new Error('Give the connection a name.');
         if (mcp.has(name)) throw new Error(`There's already a connection called ${name}. Remove it first, or pick another name.`);
-        const v = checkMcpServer({ name, command, args, url });
+        const v = checkMcpServer({ name, command, args, url, env: [...envKeys, ...Object.keys(secretEnv)] });
         if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason}`);
         if (command && !allowActions()) throw new Error(`A server that runs on this computer is a command, and commands are switched off. Tell ${userName} to turn on "Allow File Edits & Commands" if they want it, or use the service's remote address if it has one.`);
         // Always asked, even with Allow prompts skipped: a server runs code or reaches a service for them from now on.
         if (!(await confirm(`Connect ${name}? ${v.reason}`, ctx, true))) throw new Error(`${userName} said no, so ${name} wasn't added.`);
         for (const k of envKeys) if (!(k in secretEnv)) secretEnv[k] = await askKey(k, name, ctx);
         for (const k of headerKeys) if (!(k in secretHeaders)) { const key = await askKey(k === 'Authorization' ? 'key or token' : k, name, ctx); secretHeaders[k] = bearer && !/^bearer\s/i.test(key) ? `Bearer ${key}` : key; }
-        const p = await mcp.probe({ name, command, args, url, env: secretEnv, headers: secretHeaders });
+        const p = await mcp.probe({ name, command, args, url, env: secretEnv, headers: secretHeaders, transport, oauth });
         if (!p.ok && !p.requiresAuth) throw new Error(`Couldn't connect to ${name}: ${p.error ?? 'no answer'}. Nothing was saved. Check the server's docs (the command, the address, which keys it needs) and try again, or tell ${userName} what went wrong.`);
-        let r = await mcp.add({ name, command, args, url, secretEnv, secretHeaders });
+        let r = await mcp.add({ name, command, args, url, secretEnv, secretHeaders, transport, oauth });
         if (r?.requiresAuth) {
           r = await mcp.login(name, (u) => openUrl(u)).catch((e) => { throw new Error(`${name} is saved, but its sign-in didn't finish (${e.message}). ${userName} can sign in on the Abilities page's Connections tab.`); });
         }

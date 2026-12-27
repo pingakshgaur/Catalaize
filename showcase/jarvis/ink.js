@@ -7,14 +7,28 @@
   const R = window.Jarvis;
   if (!R || typeof document === 'undefined') return;
 
-  // ---------------------------------------------------------------- look
+  // ---------------------------------------------------------------- look (dynamically synced to the active AI avatar's colour!)
   const P = 4, MONO = '"Martian Mono", "Jarvis Arabic", ui-monospace, monospace', DOTO = '"Doto", "Martian Mono", "Jarvis Arabic", ui-monospace, monospace';
-  const ACC = '#78ffe2', HOT = '#e6fffa', MID = '#28c4b8', DEEP = '#0e5c60', EDGE = 'rgba(3,39,34,0.6)';
-  const GLASS = 'rgba(6,22,24,0.94)', TEXT = '#dcfff6', DIM = '#8ab8b0', INKDARK = '#032722';
-  const TONES = { accent: ACC, teal: '#78ffe2', amber: '#ffcf5c', coral: '#ff8a7a', lilac: '#b9a4ff', sky: '#7cc8ff', lime: '#b6f36b', red: '#ff6b6b', white: '#e8fffa' };
-  const LED = ['#051214', '#0e5c60', '#28c4b8', '#78ffe2', '#e6fffa'];
+  let ACC = '#ffd644', HOT = '#fff8cc', MID = '#e4a816', DEEP = '#6b4a0c', INKDARK = '#1f1700';
+  const EDGE = 'rgba(18,18,22,0.72)';
+  const GLASS = 'rgba(22,22,26,0.95)', TEXT = '#f4f4f6', DIM = '#9a9aa8';
+  const TONES = { accent: ACC, teal: '#78ffe2', amber: '#ffd644', coral: '#ff8a7a', lilac: '#c58fff', sky: '#58b8ff', lime: '#66f0a8', red: '#ff6b6b', white: '#f4f4f8' };
+  let LED = ['#181204', '#805608', '#e4a816', '#ffd644', '#fff8cc'];
+  const syncInkTheme = (th) => {
+    if (!th) return;
+    ACC = th.accent || ACC;
+    HOT = th.hot || th.hi || HOT;
+    MID = th.mid || MID;
+    DEEP = th.deep || DEEP;
+    INKDARK = th.ink || INKDARK;
+    TONES.accent = ACC;
+    if (Array.isArray(th.led) && th.led.length === 5) LED = th.led.slice();
+    R.glass?.syncTheme?.(th);
+  };
+  if (R.theme) syncInkTheme(R.theme);
+  R.onThemeChange?.(syncInkTheme);
   const B4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-  const tone = (t) => TONES[t] || ACC;
+  const tone = (t) => (t && t !== 'accent' ? TONES[t] || ACC : ACC);
   const now = () => performance.now() / 1000;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -128,8 +142,8 @@
   const mount = () => { const st = document.getElementById('stage'); if (st?.parentNode) st.parentNode.insertBefore(view, st); else document.body.appendChild(view); };
   if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
   function allocate() {
-    W = innerWidth; H = innerHeight; DPR = Math.min(2, devicePixelRatio || 1);
-    for (const c of [view, litC]) { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); }
+    W = Math.max(1, innerWidth); H = Math.max(1, innerHeight); DPR = Math.min(2, devicePixelRatio || 1);
+    for (const c of [view, litC]) { c.width = Math.max(1, Math.round(W * DPR)); c.height = Math.max(1, Math.round(H * DPR)); }
     alloc = true; view.style.visibility = ''; lastU = null;
   }
   const freeCanvas = () => { for (const c of [view, litC]) { c.width = c.height = 1; } alloc = false; view.style.visibility = 'hidden'; lastU = null; };
@@ -187,8 +201,16 @@
   function render() {
     raf = 0;
     const t = now();
-    for (let i = marks.length - 1; i >= 0; i--) if (!marks[i].alive) marks.splice(i, 1);
+    let pruned = false;
+    for (let i = marks.length - 1; i >= 0; i--) if (!marks[i].alive) { marks[i].dispose?.(); marks.splice(i, 1); pruned = true; }
+    if (pruned) {
+      const liveParts = new Set(marks.map((m) => m.part).filter(Boolean));
+      for (const p of [...drawnBy.keys()]) if (!liveParts.has(p)) drawnBy.delete(p);
+      for (const p of [...deepParts]) if (!liveParts.has(p)) deepParts.delete(p);
+      for (const p of [...lists.keys()]) if (!liveParts.has(p)) lists.delete(p);
+    }
     if (!marks.length) { if (alloc) freeCanvas(); return; }
+    if (innerWidth <= 0 || innerHeight <= 0) return;
     if (!alloc) allocate();
     const full = t < until || !!drag || !!sizing || !lastU, live = full ? [] : marks.filter((m) => m.live?.(t));
     if (full) {
@@ -253,13 +275,14 @@
     const n = reduced() ? str.length : Math.floor(str.length * clamp(u, 0, 1));
     // Still typing in: keep repainting until it's all there (a card stopped after 1.5 s, freezing long text mid-word).
     if (n < str.length) touch(0.1);
+    const isRtl = !!R.rtl?.(str);
     if (o.rim) { c.lineWidth = o.rim; c.strokeStyle = EDGE; c.lineJoin = 'round'; c.strokeText(str.slice(0, n), x0, y); }
-    if (n >= str.length || o.land === false) { c.fillStyle = color; c.fillText(str.slice(0, n), x0, y); }
+    if (n >= str.length || o.land === false || isRtl) { c.fillStyle = color; c.fillText(str.slice(0, n), x0, y); }
     else { const head = str.slice(0, Math.max(0, n - 2)); c.fillStyle = color; c.fillText(head, x0, y); c.fillStyle = '#ffffff'; c.fillText(str.slice(head.length, n), x0 + c.measureText(head).width, y); }
     c.restore();
     return full;
   }
-  const textW = (str, font) => { meas.font = font; return meas.measureText(String(str)).width; };
+  const textW = (str, font) => { const s = String(str ?? ''); meas.font = R.rtlFont ? R.rtlFont(s, font) : font; return meas.measureText(s).width; };
   // Cut to fit maxW px with an ellipsis (by measured width, not a character count).
   function ellipsize(str, maxW, font) {
     str = String(str ?? '');
@@ -275,15 +298,16 @@
   // Lines of at most w px. A word wider than a line (a link, a long name) is broken across lines; past max rows the
   // last one ends in an ellipsis.
   function wrapRows(str, w, font, max = Infinity) {
-    meas.font = font;
+    const raw = String(str ?? '');
+    meas.font = R.rtlFont ? R.rtlFont(raw, font) : font;
     const fits = (t) => meas.measureText(t).width <= w, rows = [];
-    for (const para of String(str ?? '').split('\n')) {
+    for (const para of raw.split('\n')) {
       let row = '';
       for (let wd of para.split(/\s+/).filter(Boolean)) {
         const tr = row ? `${row} ${wd}` : wd;
         if (fits(tr)) { row = tr; continue; }
         if (row) { rows.push(row); row = ''; }
-        while (!fits(wd)) { let k = wd.length - 1; while (k > 1 && !fits(wd.slice(0, k))) k--; rows.push(wd.slice(0, k)); wd = wd.slice(k); }
+        while (wd.length > 1 && !fits(wd)) { let k = wd.length - 1; while (k > 1 && !fits(wd.slice(0, k))) k--; rows.push(wd.slice(0, k)); wd = wd.slice(k); }
         row = wd;
       }
       rows.push(row);
@@ -433,6 +457,7 @@
     check: (m) => { const [x, y] = glyphSpot(m); return glyph(m, [handLine([x - 9, y - 1], [x - 2, y + 7], { jitter: 1 }), handLine([x - 2, y + 7], [x + 11, y - 9], { jitter: 1, bow: 0.04 })], tone(m.tone || 'lime')); },
     cross: (m) => { const [x, y] = glyphSpot(m); return glyph(m, [handLine([x - 8, y - 8], [x + 8, y + 8], { jitter: 1 }), handLine([x + 8, y - 8], [x - 8, y + 8], { jitter: 1 })], tone(m.tone || 'coral')); },
     async connect(m) {
+      if (!m.at?.rect || !m.to?.rect) return;
       const A = rectOf(m), B = locRect(m.to.rect), ca = [B[0] + B[2] / 2, B[1] + B[3] / 2], cb = [A[0] + A[2] / 2, A[1] + A[3] / 2];
       await arrow(m.part, edgeToward(A, ca), edgeToward(B, cb, 8), { tone: m.tone, flow: !!m.flow });
       await name(m.part, B, m.label);
@@ -999,11 +1024,12 @@
     },
     async graph(m) {
       const w = 360, gx0 = 46, gy0 = 22, gw = w - gx0 - 22, gh = 168;
-      const all = [...(m.plots ?? []).flatMap((p) => p.points), ...(m.dots ?? []).map((d) => [d.x, d.y])];
+      const all = [...(m.plots ?? []).flatMap((p) => p.points ?? []), ...(m.dots ?? []).map((d) => [d.x, d.y])];
+      if (!all.length) return;
       const xr = m.x_range ?? [Math.min(...all.map((p) => p[0])), Math.max(...all.map((p) => p[0]))], yr = m.y_range ?? [Math.min(0, ...all.map((p) => p[1])), Math.max(...all.map((p) => p[1]))];
       const sx = (v) => gx0 + ((v - xr[0]) / ((xr[1] - xr[0]) || 1)) * gw, sy = (v) => gy0 + gh - ((v - yr[0]) / ((yr[1] - yr[0]) || 1)) * gh;
       const axes = handLine([gx0, gy0], [gx0, gy0 + gh], { jitter: 0.4, bow: 0.005 }).concat(handLine([gx0, gy0 + gh], [gx0 + gw, gy0 + gh], { jitter: 0.4, bow: 0.005 }));
-      const plots = (m.plots ?? []).map((p) => ({ ...p, pts: handPath([...p.points].sort((a, b) => a[0] - b[0]).map(([a, v]) => [sx(a), sy(v)]), 0.5), p: 0 }));
+      const plots = (m.plots ?? []).filter((p) => (p.points?.length ?? 0) >= 2).map((p) => ({ ...p, pts: handPath([...p.points].sort((a, b) => a[0] - b[0]).map(([a, v]) => [sx(a), sy(v)]), 0.5), p: 0 }));
       const dots = (m.dots ?? []).map((d) => ({ ...d, pts: loop(sx(d.x) - 5, sy(d.y) - 5, 10, 10, { pad: 0, r: 5 }), p: 0 }));
       const fmt = (v) => (Math.abs(v) >= 1000 ? `${Math.round(v / 100) / 10}k` : String(Math.round(v * 10) / 10));
       const keys = plots.filter((p) => p.label).map((p) => [p.tone, p.label]);
@@ -1070,13 +1096,14 @@
     molecule: (m) => drawMolecule(m),
     async model(m) {
       const w = 320, h = 26 + 236, view3d = R.ink3d?.create(m.parts, w - 24, 210);
-      await card(m, w, h, function (b, l, t, x, y, age) {
+      const c = await card(m, w, h, function (b, l, t, x, y, age) {
         if (!view3d) { typed(b, '3D isn’t available here', x + w / 2, y + 100, SMALL, DIM, 1, { anchor: 'middle' }); return; }
         const u = clamp(age / 0.8, 0, 1), f = view3d.frame(reduced() ? 0 : t);
         for (let i = 0; i < f.lv.length; i++) { const v = f.lv[i]; if (!v) continue; const gx = i % f.gw, gy = (i / f.gw) | 0; if ((B4[(gy % 4) * 4 + (gx % 4)] + 0.5) / 16 > u * 1.05) continue; b.fillStyle = LED[v]; b.fillRect(x + 12 + gx * 3, y + 6 + gy * 3, 3, 3); }
         // Labels follow their parts as it turns; one that would land on another this frame waits its turn.
         if (u >= 1) { const took = []; for (const lab of f.labels) { const lx = x + 12 + lab.x, ly = y + 6 + lab.y, r = [lx - 2, ly - 14, textW(lab.text, `600 10px ${MONO}`) + 10, 16]; if (took.some((q) => overlap(q, r) > 0)) continue; took.push(r); b.fillStyle = ACC; b.fillRect(lx - 1.5, ly - 1.5, 3, 3); typed(b, lab.text, lx + 6, ly - 4, `600 10px ${MONO}`, TEXT, 1, { rim: 3 }); } }
       }, { title: m.title || m.label || 'model', live: () => !!view3d && !reduced() });
+      if (c && view3d) c.dispose = () => view3d.dispose?.();
       sfx('scan');
     },
     table: (m) => drawTable(m),
@@ -1186,7 +1213,9 @@
   }
   const ATOM_TONE = { O: 'coral', N: 'sky', S: 'amber', P: 'lilac', F: 'lime', Cl: 'lime', Br: 'coral', I: 'lilac' };
   async function drawMolecule(m) {
-    const mol = m.mol, { pos, rings } = layoutMolecule(mol), w = 320, bw = w - 48, bh = 214;
+    const mol = m.mol;
+    if (!mol?.atoms?.length) return;
+    const { pos, rings } = layoutMolecule(mol), w = 320, bw = w - 48, bh = 214;
     const cap = m.label || m.text || '', CAPF = `800 16px ${DOTO}`, capRows = cap ? wrapRows(cap, w - 24, CAPF) : [];
     const h = 26 + 270 + Math.max(0, capRows.length - 1) * 20;
     const bx = boxOf(pos), s = Math.min(bw / Math.max(bx[2], 1), bh / Math.max(bx[3], 1), 34);
@@ -1290,7 +1319,9 @@
   // Whole numbers with thousands separators, a couple of decimals for small ones, M and B for the very big.
   const fmtValue = (v) => (Math.abs(v) >= 1e9 ? `${+(v / 1e9).toFixed(2)}B` : Math.abs(v) >= 1e6 ? `${+(v / 1e6).toFixed(2)}M` : v.toLocaleString('en-US', { maximumFractionDigits: Math.abs(v) < 100 ? 2 : 1 }));
   async function drawBars(m) {
-    const bars = m.bars, unit = m.unit ? ` ${m.unit}` : '', top = Math.max(...bars.map((q) => q.value)) || 1, LH = 15, BH = 12;
+    const bars = m.bars ?? [];
+    if (!bars.length) return;
+    const unit = m.unit ? ` ${m.unit}` : '', top = Math.max(0, ...bars.map((q) => Math.abs(q.value))) || 1, LH = 15, BH = 12;
     // Names on the left (wrapped, never cut), the bar, then its value: the words sit on the card, not on the colour.
     const vals = bars.map((q) => `${fmtValue(q.value)}${unit}`), valW = Math.ceil(Math.max(...vals.map((v) => textW(v, TD1))));
     const labW = Math.min(150, Math.ceil(Math.max(...bars.map((q) => textW(q.label, TD))))), names = bars.map((q) => wrapRows(q.label, labW, TD));
@@ -1304,7 +1335,7 @@
         const a = age - 0.25 - i * 0.08, mid = y + tops[i] + rowH[i] / 2;
         names[i].forEach((r, k) => typed(b, r, x + 16 + labW, mid + 4 - ((names[i].length - 1) * LH) / 2 + k * LH, TD, TEXT, (age - i * 0.05) / 0.3, { anchor: 'end' }));
         if (a <= 0) return;
-        const u = reduced() ? 1 : ease(clamp(a / 0.5, 0, 1)), full = Math.max(2, (q.value / top) * track), bw = Math.max(2, full * u), col = tone(q.tone);
+        const u = reduced() ? 1 : ease(clamp(a / 0.5, 0, 1)), full = Math.max(2, (Math.max(0, q.value) / top) * track), bw = Math.max(2, full * u), col = tone(q.tone);
         if (u < 1) touch(0.1);
         b.fillStyle = col; b.fillRect(x + x0, mid - BH / 2, bw, BH);
         b.fillStyle = 'rgba(255,255,255,0.45)'; b.fillRect(x + x0, mid - BH / 2, bw, 1.5); b.fillStyle = 'rgba(3,39,34,0.3)'; b.fillRect(x + x0, mid + BH / 2 - 1.5, bw, 1.5);
@@ -1596,7 +1627,9 @@
   // ---------------------------------------------------------------- geometry: points, lines, angles and circles
   async function drawGeometry(m) {
     const w = 340, GW = w - 84, GH = 196, col = tone(m.tone);
-    const vs = m.vertices, by = new Map(vs.map((v) => [v.id, v])), circles = (m.circles ?? []).filter((q) => by.has(q.at));
+    const vs = m.vertices ?? [];
+    if (!vs.length) return;
+    const by = new Map(vs.map((v) => [v.id, v])), circles = (m.circles ?? []).filter((q) => by.has(q.at));
     // Fitted to the card: the figure's own units, y up, scaled to fill the drawing area with room for names.
     const ext = [...vs.map((v) => [v.x, v.y]), ...circles.flatMap((q) => { const o = by.get(q.at); return [[o.x - q.r, o.y - q.r], [o.x + q.r, o.y + q.r]]; })];
     const bx = boxOf(ext), k = Math.min(GW / Math.max(bx[2], 1e-9), GH / Math.max(bx[3], 1e-9)), fw = bx[2] * k, fh = bx[3] * k;
@@ -1770,7 +1803,9 @@
   // One question at a time. A click on an option marks it right or wrong there and then (a tick or a cross as well as
   // a colour) and shows why; the last Next shows the score and tells the sidecar which options were picked.
   async function drawQuiz(m) {
-    const qs = m.questions, QF = `600 13px ${MONO}`, PAD = 18, OPX = 34, NUMF = `500 10px ${MONO}`;
+    const qs = m.questions ?? [];
+    if (!qs.length) return;
+    const QF = `600 13px ${MONO}`, PAD = 18, OPX = 34, NUMF = `500 10px ${MONO}`;
     const lay = (w) => {
       const pages = qs.map((q) => {
         const text = wrapRows(q.text, w - 2 * PAD, QF), opts = q.options.map((o) => wrapRows(o, w - 2 * PAD - OPX - 10, TD)), why = q.explain ? wrapRows(q.explain, w - 2 * PAD, SMALL) : [], tops = [];
@@ -2022,6 +2057,7 @@
   // Waits for a click on (or hover over) the marked thing; the shell reports presses while armed (ink_wait).
   function waitFor(b, made, gen) {
     const m = b.marks.find((q) => (q.kind === 'target' || q.kind === 'hover') && q.at) ?? b.marks.find((q) => q.at);
+    if (!m) return Promise.resolve('skipped');
     const rect = grow(rectOf(m), 10), mark = made.find((q) => q?.parkAt);
     if (mark) { mark.waiting = true; park(mark.parkAt[2], mark.parkAt[0], mark.parkAt[1]); touch(); }
     return new Promise((resolve) => {
@@ -2328,7 +2364,10 @@
     }
     setHover(hitAt(e.clientX, e.clientY));
   }, true);
-  addEventListener('pointerup', (e) => { if (drag || sizing) { drag = null; sizing = null; e.stopPropagation(); touch(0.2); } }, true);
+  const endDrag = (e) => { if (drag || sizing) { drag = null; sizing = null; e?.stopPropagation?.(); touch(0.2); } };
+  addEventListener('pointerup', endDrag, true);
+  addEventListener('pointercancel', endDrag, true);
+  addEventListener('blur', () => endDrag(null));
   addEventListener('wheel', (e) => {
     if (!ours(e)) return;
     e.stopPropagation();

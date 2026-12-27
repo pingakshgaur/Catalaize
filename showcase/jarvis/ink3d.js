@@ -53,8 +53,20 @@
   const persp = (fov, asp, n, f) => { const t = 1 / Math.tan(fov / 2); return [t / asp, 0, 0, 0, 0, t, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, (2 * f * n) / (n - f), 0]; };
   const apply = (m, [x, y, z]) => [0, 1, 2, 3].map((r) => m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r]);
 
-  const VS = `attribute vec3 p; attribute vec3 n; uniform mat4 mvp; uniform mat4 model; varying vec3 vn; varying vec3 vp;
-    void main(){ vec4 w = model * vec4(p, 1.0); vp = w.xyz; vn = (model * vec4(n, 0.0)).xyz; gl_Position = mvp * vec4(p, 1.0); }`;
+  const VS = `attribute vec3 p; attribute vec3 n; uniform mat4 mvp; uniform mat4 model; uniform mat3 normMat; varying vec3 vn; varying vec3 vp;
+    void main(){ vec4 w = model * vec4(p, 1.0); vp = w.xyz; vn = normMat * n; gl_Position = mvp * vec4(p, 1.0); }`;
+  const normalMat3 = (m) => {
+    const a00 = m[0], a01 = m[1], a02 = m[2], a10 = m[4], a11 = m[5], a12 = m[6], a20 = m[8], a21 = m[9], a22 = m[10];
+    const b01 = a22 * a11 - a12 * a21, b11 = -a22 * a10 + a12 * a20, b21 = a21 * a10 - a11 * a20;
+    const det = a00 * b01 + a01 * b11 + a02 * b21;
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-8) return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const inv = 1 / det;
+    return [
+      b01 * inv, (-a22 * a01 + a02 * a21) * inv, (a12 * a01 - a02 * a11) * inv,
+      b11 * inv, (a22 * a00 - a02 * a20) * inv, (-a12 * a00 + a02 * a10) * inv,
+      b21 * inv, (-a21 * a00 + a01 * a20) * inv, (a11 * a00 - a01 * a10) * inv,
+    ];
+  };
   // glass: a casing with parts inside it is drawn as every other cell, so what moves inside shows through.
   const FS = `precision mediump float; varying vec3 vn; varying vec3 vp; uniform float k; uniform vec3 eye; uniform float glass;
     void main(){ if (glass > 0.5 && mod(floor(gl_FragCoord.x / 2.0) + floor(gl_FragCoord.y / 2.0), 2.0) < 0.5) discard; vec3 N = normalize(vn); vec3 L = normalize(vec3(-0.45, 0.75, 0.55)); vec3 Vd = normalize(eye - vp);
@@ -68,9 +80,11 @@
     const mo = it.motion;
     let at = it.at, size = it.size, turn = null;
     if (mo) {
-      const ph = (t / Math.max(0.3, Math.min(60, mo.secs ?? CYCLE[mo.do]))) * TAU;
-      if (mo.do === 'spin') turn = ROT[mo.axis ?? 'y'](ph);
-      else if (mo.do === 'orbit') { const c = mo.around ?? [0, 0, 0]; turn = ROT[mo.axis ?? 'y'](ph); at = apply(turn, at.map((v, i) => v - c[i])).slice(0, 3).map((v, i) => v + c[i]); }
+      const cyc = mo.secs ?? CYCLE[mo.do] ?? 4;
+      const ph = (t / Math.max(0.3, Math.min(60, Number.isFinite(cyc) ? cyc : 4))) * TAU;
+      const rotFn = ROT[mo.axis ?? 'y'] ?? RY;
+      if (mo.do === 'spin') turn = rotFn(ph);
+      else if (mo.do === 'orbit') { const c = mo.around ?? [0, 0, 0]; turn = rotFn(ph); at = apply(turn, at.map((v, i) => v - c[i])).slice(0, 3).map((v, i) => v + c[i]); }
       else if (mo.do === 'slide') { const k = (1 - Math.cos(ph)) / 2, to = mo.to ?? at; at = at.map((v, i) => v + (to[i] - v) * k); }
       else if (mo.do === 'pulse') size = size.map((v) => v * (1 + 0.14 * Math.sin(ph)));
     }
@@ -81,25 +95,29 @@
   /** A model from parts [{shape, at, size, rot (degrees), tone, label, motion}], drawn into a cell grid (3 px cells) w × h px.
    *  frame(t) → { gw, gh, lv: levels 0 (empty) … 4, labels: [{x, y, text}] in px within the area }. null without WebGL. */
   function create(parts, w, h) {
+    const validParts = (Array.isArray(parts) ? parts : []).filter((q) => q && typeof SHAPES[q.shape] === 'function').slice(0, 40);
+    if (!validParts.length) return null;
     const gw = Math.max(8, Math.floor(w / 3)), gh = Math.max(8, Math.floor(h / 3)), SS = 2;
     const cv = document.createElement('canvas'); cv.width = gw * SS; cv.height = gh * SS;
     const gl = cv.getContext('webgl', { antialias: false, preserveDrawingBuffer: true, alpha: true });
     if (!gl) return null;
+    let lost = false;
+    cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; });
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
     const prog = gl.createProgram();
     try { gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog); } catch (e) { console.error('ink3d', e); return null; }
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
     gl.useProgram(prog);
-    const loc = { p: gl.getAttribLocation(prog, 'p'), n: gl.getAttribLocation(prog, 'n'), mvp: gl.getUniformLocation(prog, 'mvp'), model: gl.getUniformLocation(prog, 'model'), k: gl.getUniformLocation(prog, 'k'), eye: gl.getUniformLocation(prog, 'eye'), glass: gl.getUniformLocation(prog, 'glass') };
+    const loc = { p: gl.getAttribLocation(prog, 'p'), n: gl.getAttribLocation(prog, 'n'), mvp: gl.getUniformLocation(prog, 'mvp'), model: gl.getUniformLocation(prog, 'model'), normMat: gl.getUniformLocation(prog, 'normMat'), k: gl.getUniformLocation(prog, 'k'), eye: gl.getUniformLocation(prog, 'eye'), glass: gl.getUniformLocation(prog, 'glass') };
     const cache = {};
     const buf = (data) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW); return b; };
-    const items = parts.slice(0, 40).map((q) => {
+    const items = validParts.map((q) => {
       const g = (cache[q.shape] ??= (() => { const [p, n] = SHAPES[q.shape](); return { p: buf(p), n: buf(n), count: p.length / 3 }; })());
       const [x, y, z] = q.at ?? [0, 0, 0], [sx, sy, sz] = q.size ?? [0.5, 0.5, 0.5], [rx, ry, rz] = (q.rot ?? [0, 0, 0]).map((d) => (d * Math.PI) / 180);
       return { g, turn: mul(RZ(rz), mul(RY(ry), RX(rx))), size: [sx, sy, sz], motion: q.motion, k: TONE_K[q.tone] ?? 1, label: q.label, at: [x, y, z], r: Math.max(sx, sy, sz) * (q.motion?.do === 'pulse' ? 1.14 : 1) };
     });
     // Fit the whole model in view, wherever its parts move to: centre it and scale its bounding sphere to about one unit.
-    const reach = items.map((it) => (it.motion ? Array.from({ length: 8 }, (_, k) => moved(it, (k / 8) * Math.max(0.3, Math.min(60, it.motion.secs ?? CYCLE[it.motion.do]))).at) : [it.at]));
+    const reach = items.map((it) => (it.motion ? Array.from({ length: 8 }, (_, k) => moved(it, (k / 8) * Math.max(0.3, Math.min(60, it.motion.secs ?? CYCLE[it.motion.do] ?? 4))).at) : [it.at]));
     // A still part that holds smaller ones inside it, wherever they move (a cylinder round its piston): see-through.
     const within = (it, q) => { const d = q.map((v, i) => v - it.at[i]), m = it.turn; return [0, 4, 8].every((c, i) => Math.abs((m[c] * d[0] + m[c + 1] * d[1] + m[c + 2] * d[2]) / (it.size[i] || 1e-6)) < 0.5); };
     for (const it of items) it.glass = !it.motion && items.some((o, n) => o !== it && o.r < it.r && reach[n].every((q) => within(it, q)));
@@ -113,6 +131,7 @@
     gl.enable(gl.DEPTH_TEST); gl.viewport(0, 0, gw * SS, gh * SS);
     return {
       frame(t) {
+        if (lost || gl.isContextLost()) return out;
         // A slow turn, redrawn about 30 times a second.
         if (lastT >= 0 && Math.abs(t - lastT) < 1 / 30) return out;
         lastT = t;
@@ -123,6 +142,7 @@
         for (const [n, it] of items.entries()) {
           const model = mul(view, mul(fit, now[n].local));
           gl.uniformMatrix4fv(loc.model, false, new Float32Array(model));
+          gl.uniformMatrix3fv(loc.normMat, false, new Float32Array(normalMat3(model)));
           gl.uniformMatrix4fv(loc.mvp, false, new Float32Array(mul(proj, model)));
           gl.uniform1f(loc.k, it.k); gl.uniform1f(loc.glass, it.glass ? 1 : 0);
           gl.bindBuffer(gl.ARRAY_BUFFER, it.g.p); gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 0, 0);
@@ -148,6 +168,15 @@
         }
         out = { gw, gh, lv, labels };
         return out;
+      },
+      dispose() {
+        if (lost) return;
+        lost = true;
+        try {
+          for (const g of Object.values(cache)) { gl.deleteBuffer(g.p); gl.deleteBuffer(g.n); }
+          gl.deleteProgram(prog);
+          gl.getExtension('WEBGL_lose_context')?.loseContext();
+        } catch {}
       },
     };
   }

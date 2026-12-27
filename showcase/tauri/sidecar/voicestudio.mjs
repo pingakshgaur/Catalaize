@@ -157,7 +157,8 @@ export class StudioVoice {
     if (text == null) { if (this.ending) this.finish(); return; }
     this.busy = true;
     this.limit = this.sent++ ? this.sentenceTimeout : this.firstSentenceTimeout;
-    this.ws.send(JSON.stringify({ text, ...(this.voice ? { voice: this.voice } : {}) }));
+    try { this.ws.send(JSON.stringify({ text, ...(this.voice ? { voice: this.voice } : {}) })); }
+    catch { this.fail('closed'); return; }
     this.arm(this.limit, 'timeout');
   }
 

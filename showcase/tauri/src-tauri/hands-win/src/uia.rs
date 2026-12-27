@@ -21,13 +21,16 @@ unsafe impl Sync for Uia {}
 pub fn uia() -> &'static Uia {
     static U: OnceLock<Uia> = OnceLock::new();
     U.get_or_init(|| unsafe {
-        let a: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).expect("UI Automation");
+        let a: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            .unwrap_or_else(|e| crate::fail(&format!("UI Automation unavailable: {e}")));
         // An app that stops answering mustn't hang the helper.
         if let Ok(a2) = a.cast::<IUIAutomation2>() {
             let _ = a2.SetConnectionTimeout(4000);
             let _ = a2.SetTransactionTimeout(8000);
         }
-        let cr = a.CreateCacheRequest().expect("cache request");
+        let cr = a
+            .CreateCacheRequest()
+            .unwrap_or_else(|e| crate::fail(&format!("UI Automation cache request failed: {e}")));
         for p in PROPS {
             let _ = cr.AddProperty(p);
         }

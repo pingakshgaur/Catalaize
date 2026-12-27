@@ -293,6 +293,7 @@ export function createToolBridge({ tools, signal, maxToolResultChars, onEvent })
           const toolCallId = typeof metaId === 'string' ? metaId : `gg_call_${++callCount}`;
           void callTool(String(params.name), params.arguments ?? {}, toolCallId, controller.signal)
             .then((result) => { results.set(toolCallId, result); reply(id, { result: { content: toMcpContent(result.content), ...(result.isError ? { isError: true } : {}) } }); })
+            .catch((err) => reply(id, { result: { content: [{ type: 'text', text: err instanceof Error ? err.message : String(err) }], isError: true } }))
             .finally(() => inFlight.delete(id));
           return;
         }
@@ -396,21 +397,29 @@ async function* claudeCodeLoop(messages, o) {
 
   // A warm spare if one was started for exactly this; else (or if it turns out dead) a fresh process.
   const link = { signal: o.signal, onEvent: (event) => channel.push({ kind: 'event', event }), stderr: (d) => { stderrTail = (stderrTail + d).slice(-STDERR_TAIL_CHARS); } };
-  let run, input, q, warmUsed = false;
+  let run, input, q, warmUsed = false, closed = false;
   const begin = async (s) => {
-    const fresh = {};
-    run = s ?? { link: fresh, ...sdkOptions(o, o.resume, fresh) };
-    Object.assign(run.link, link);
-    input = new Channel();
-    input.push(toSdkUserMessage(first));
-    const w = s ? await s.warm : null;
-    warmUsed = !!w;
-    q = w ? w.query(input) : (o.query ?? sdkQuery)({ prompt: input, options: run.options });
-    if (aborted) { input.end(); q.interrupt().catch(() => {}); }
     let seen = false;
-    try { for await (const message of q) { seen = true; channel.push({ kind: 'sdk', message }); } channel.push({ kind: 'end' }); }
-    catch (error) {
-      if (warmUsed && !seen && !aborted) { try { q.close(); } catch {} return begin(null); } // the spare died while parked
+    try {
+      const fresh = {};
+      run = s ?? { link: fresh, ...sdkOptions(o, o.resume, fresh) };
+      Object.assign(run.link, link);
+      input = new Channel();
+      input.push(toSdkUserMessage(first));
+      const w = s ? await s.warm : null;
+      if (aborted || closed) {
+        try { w?.close(); } catch {}
+        input.end();
+        channel.push({ kind: 'end' });
+        return;
+      }
+      warmUsed = !!w;
+      q = w ? w.query(input) : (o.query ?? sdkQuery)({ prompt: input, options: run.options });
+      if (aborted || closed) { input.end(); q.interrupt().catch(() => {}); }
+      for await (const message of q) { seen = true; channel.push({ kind: 'sdk', message }); }
+      channel.push({ kind: 'end' });
+    } catch (error) {
+      if (warmUsed && !seen && !aborted && !closed) { try { q?.close(); } catch {} return begin(null); } // the spare died while parked
       channel.push({ kind: 'error', error });
     }
   };
@@ -450,6 +459,7 @@ async function* claudeCodeLoop(messages, o) {
       break;
     }
   } finally {
+    closed = true;
     o.signal?.removeEventListener('abort', onAbort);
     input?.end(); channel.end();
     if (killTimer) clearTimeout(killTimer);

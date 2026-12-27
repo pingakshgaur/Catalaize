@@ -228,12 +228,16 @@ impl Ink {
         self.last = Some(m);
         self.last_moved = now;
         if self.stroke.as_ref().is_none_or(|s| s.1 != mon) {
+            let crossed = self.stroke.is_some();
             if self.end() {
                 self.snapped = true;
                 return;
             }
-            self.stroke = Some((vec![prev], mon));
-            emit(json!({ "type": "ink", "ev": "start", "x": prev.0, "y": prev.1 }));
+            // Crossing monitors changes DPI space: start the new stroke at `m` (the new monitor's coordinates),
+            // never `prev` (which belonged to the old monitor's scale).
+            let start = if crossed { m } else { prev };
+            self.stroke = Some((vec![start], mon));
+            emit(json!({ "type": "ink", "ev": "start", "x": start.0, "y": start.1 }));
         }
         let Some((pts, _)) = self.stroke.as_mut() else { return };
         if add_point(pts, m) {
@@ -296,6 +300,12 @@ impl Ink {
             self.loops.clear();
             emit(json!({ "type": "ink", "ev": "fade", "after": 0 }));
         }
+    }
+}
+
+impl Drop for Ink {
+    fn drop(&mut self) {
+        self.discard();
     }
 }
 

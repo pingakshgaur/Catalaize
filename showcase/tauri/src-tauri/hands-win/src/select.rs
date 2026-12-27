@@ -129,7 +129,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LBUTTONUP => {
             let p = point(lp);
             let _ = unsafe { ReleaseCapture() };
-            let sel = SNAP.with(|s| s.borrow_mut().as_mut().and_then(|s| s.start.take().map(|a| norm(a, p))));
+            let sel = SNAP.with(|s| {
+                s.borrow_mut().as_mut().and_then(|s| {
+                    s.start.take().map(|a| {
+                        let r = norm(a, p);
+                        RECT {
+                            left: r.left.clamp(0, s.w),
+                            top: r.top.clamp(0, s.h),
+                            right: r.right.clamp(0, s.w),
+                            bottom: r.bottom.clamp(0, s.h),
+                        }
+                    })
+                })
+            });
             match sel {
                 Some(r) if r.right - r.left >= 4 && r.bottom - r.top >= 4 => finish(hwnd, Some(r)),
                 // A click without a drag: let them try again.
@@ -188,7 +200,16 @@ pub fn select(file: &str) -> Result<Option<[u32; 2]>, String> {
         snap.paint(RECT { left: 0, top: 0, right: vw, bottom: vh }, None);
         SNAP.with(|s| *s.borrow_mut() = Some(snap));
 
-        let inst = GetModuleHandleW(None).map_err(|e| e.to_string())?;
+        let inst = match GetModuleHandleW(None) {
+            Ok(i) => i,
+            Err(e) => {
+                SNAP.with(|s| { s.borrow_mut().take(); });
+                SelectObject(mem, old);
+                let _ = DeleteObject(bmp.into());
+                let _ = DeleteDC(mem);
+                return Err(e.to_string());
+            }
+        };
         let class = WNDCLASSW {
             lpfnWndProc: Some(proc),
             hInstance: inst.into(),
@@ -197,8 +218,17 @@ pub fn select(file: &str) -> Result<Option<[u32; 2]>, String> {
             ..Default::default()
         };
         RegisterClassW(&class);
-        let hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("JarvisSnap"), w!("Jarvis: drag an area"), WS_POPUP, vx, vy, vw, vh, None, None, Some(inst.into()), None)
-            .map_err(|e| e.to_string())?;
+        let hwnd = match CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("JarvisSnap"), w!("Jarvis: drag an area"), WS_POPUP, vx, vy, vw, vh, None, None, Some(inst.into()), None) {
+            Ok(h) => h,
+            Err(e) => {
+                SNAP.with(|s| { s.borrow_mut().take(); });
+                let _ = UnregisterClassW(w!("JarvisSnap"), Some(inst.into()));
+                SelectObject(mem, old);
+                let _ = DeleteObject(bmp.into());
+                let _ = DeleteDC(mem);
+                return Err(e.to_string());
+            }
+        };
         let _ = ShowWindow(hwnd, SW_SHOW);
         force_front(hwnd);
         let _ = SetFocus(Some(hwnd));
@@ -208,11 +238,22 @@ pub fn select(file: &str) -> Result<Option<[u32; 2]>, String> {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        let _ = KillTimer(Some(hwnd), 1);
+        let _ = UnregisterClassW(w!("JarvisSnap"), Some(inst.into()));
         let snap = SNAP.with(|s| s.borrow_mut().take()).ok_or("lost the selection")?;
         SelectObject(mem, old);
         let _ = DeleteObject(bmp.into());
         let _ = DeleteDC(mem);
-        let Some(Some(r)) = snap.done else { return Ok(None) };
+        let Some(Some(r0)) = snap.done else { return Ok(None) };
+        let r = RECT {
+            left: r0.left.clamp(0, vw),
+            top: r0.top.clamp(0, vh),
+            right: r0.right.clamp(0, vw),
+            bottom: r0.bottom.clamp(0, vh),
+        };
+        if r.right <= r.left || r.bottom <= r.top {
+            return Ok(None);
+        }
         let (w, h) = ((r.right - r.left) as usize, (r.bottom - r.top) as usize);
         let mut rgba = Vec::with_capacity(w * h * 4);
         for y in r.top..r.bottom {

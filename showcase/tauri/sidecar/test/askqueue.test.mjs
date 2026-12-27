@@ -46,6 +46,19 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 }
 
 {
+  const o = overlay();
+  const ask = oneYesNoAtATime(o.ask);
+  const preAborted = new AbortController();
+  preAborted.abort();
+  assert.equal(await ask({ placeholder: 'already dead', choices: ['Allow'] }, preAborted.signal), null, 'pre-aborted signal returns null immediately');
+  const next = ask({ placeholder: 'afterwards', choices: ['Allow'] });
+  await tick();
+  assert.deepEqual(o.shown, ['afterwards'], 'queue is not deadlocked after a pre-aborted ask');
+  o.answer('yes');
+  assert.equal(await next, 'yes');
+}
+
+{
   const typed = [];
   const ask = oneYesNoAtATime(async (opts) => { typed.push(opts.placeholder); return 'k'; });
   ask({ placeholder: 'blocker', choices: ['Allow'] }).catch(() => {});

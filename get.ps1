@@ -1,4 +1,4 @@
-# Jarvis one-line installer for Windows 10 and 11 (stock Windows PowerShell 5.1 and the built-in curl.exe).
+# Catalaize one-line installer for Windows 10 and 11 (stock Windows PowerShell 5.1 and the built-in curl.exe).
 #
 #   curl.exe -fsSL https://raw.githubusercontent.com/EricTechPro/jarvis/main/get.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
 #
@@ -20,25 +20,26 @@
   $ProgressPreference = 'SilentlyContinue'
 
   # Keep in step with the "Attach to a draft release" step in .github/workflows/release.yml.
-  $name = 'Jarvis-windows-x64-setup.exe'
-  $repo = if ($env:JARVIS_REPO) { $env:JARVIS_REPO } else { 'EricTechPro/jarvis' }
-  $url = $env:JARVIS_URL
+  $name = 'Catalaize-windows-x64-setup.exe'
+  $repo = if ($env:CATALAIZE_REPO) { $env:CATALAIZE_REPO } elseif ($env:JARVIS_REPO) { $env:JARVIS_REPO } else { 'pingakshgaur/Catalaize' }
+  $url = if ($env:CATALAIZE_URL) { $env:CATALAIZE_URL } else { $env:JARVIS_URL }
+  $ver = if ($env:CATALAIZE_VERSION) { $env:CATALAIZE_VERSION } else { $env:JARVIS_VERSION }
   if (-not $url) {
-    if ($env:JARVIS_VERSION) { $url = "https://github.com/$repo/releases/download/$($env:JARVIS_VERSION)/$name" }
+    if ($ver) { $url = "https://github.com/$repo/releases/download/$ver/$name" }
     else { $url = "https://github.com/$repo/releases/latest/download/$name" }
   }
 
   if (-not [Environment]::Is64BitOperatingSystem) {
-    Write-Host 'error: Jarvis needs 64-bit Windows.' -ForegroundColor Red
+    Write-Host 'error: Catalaize needs 64-bit Windows.' -ForegroundColor Red
     exit 1
   }
 
-  $tmp = Join-Path ([IO.Path]::GetTempPath()) ('jarvis-' + [Guid]::NewGuid().ToString('N'))
+  $tmp = Join-Path ([IO.Path]::GetTempPath()) ('catalaize-' + [Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Force -Path $tmp | Out-Null
   $setup = Join-Path $tmp $name
 
   try {
-    Write-Host 'Jarvis installer'
+    Write-Host 'Catalaize installer'
     Write-Host "-> downloading $url"
     $curl = Get-Command curl.exe -CommandType Application -ErrorAction SilentlyContinue
     if ($curl) {
@@ -50,23 +51,25 @@
     }
     if (-not (Test-Path $setup) -or (Get-Item $setup).Length -lt 1MB) { throw "download failed: $url" }
 
-    # Close a running copy so the installer can replace it (roamies: its program name before the rename).
-    $dirs = @((Join-Path $env:LOCALAPPDATA 'Jarvis'), (Join-Path $env:ProgramFiles 'Jarvis'))
-    Get-Process -Name jarvis, roamies -ErrorAction SilentlyContinue | Where-Object {
-      $p = $_.Path; $p -and ($dirs | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })
+    # Close a running copy and its helpers so the installer can replace the files.
+    $dirs = @((Join-Path $env:LOCALAPPDATA 'Catalaize'), (Join-Path $env:ProgramFiles 'Catalaize'), (Join-Path $env:LOCALAPPDATA 'Jarvis'), (Join-Path $env:ProgramFiles 'Jarvis'))
+    $under = $dirs | ForEach-Object { $_.TrimEnd('\') + '\' }
+    Get-Process -Name catalaize, jarvis, roamies, jarvis-node, jarvis-voice, jarvis-hands -ErrorAction SilentlyContinue | Where-Object {
+      $p = $_.Path; $p -and ($under | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })
     } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
 
     Write-Host '-> installing'
     $proc = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
     if ($proc.ExitCode -ne 0) { throw "the installer failed (exit code $($proc.ExitCode))" }
 
-    $app = $dirs | ForEach-Object { Join-Path $_ 'jarvis.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $app) { throw 'the installer finished, but Jarvis is not where it should be' }
-    # The programs an install from before the rename left beside it (roamies.exe and its helpers): unused now.
+    $app = $dirs | ForEach-Object { @((Join-Path $_ 'catalaize.exe'), (Join-Path $_ 'jarvis.exe')) } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $app) { throw 'the installer finished, but Catalaize is not where it should be' }
+    # The programs an install from before the rename left beside it: unused now.
     Get-ChildItem (Split-Path $app) -Filter 'roamies*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
-    if ($env:JARVIS_NO_OPEN -ne '1') { Start-Process -FilePath $app }
-    Write-Host "Jarvis is installed in $(Split-Path $app)" -ForegroundColor Green
+    if ($env:CATALAIZE_NO_OPEN -ne '1' -and $env:JARVIS_NO_OPEN -ne '1') { Start-Process -FilePath $app }
+    Write-Host "Catalaize is installed in $(Split-Path $app)" -ForegroundColor Green
   } catch {
     Write-Host "error: $($_.Exception.Message)" -ForegroundColor Red
     exit 1

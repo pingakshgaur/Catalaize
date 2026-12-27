@@ -7,13 +7,15 @@ import os from 'node:os';
 import path from 'node:path';
 
 const KEYS = [
-  [/\b(?:sk|rk|pk)-(?:ant-|proj-|or-|svcacct-)?[A-Za-z0-9_-]{16,}/g, '<key>'],
+  [/\b(?:sk|rk|pk)-(?:ant-|proj-|or-|svcacct-|live_|test_)?[A-Za-z0-9_-]{16,}/g, '<key>'],
+  [/\b(?:sk|pk)_(?:live|test)_[A-Za-z0-9]{16,}/g, '<key>'],
   [/\bxai-[A-Za-z0-9_-]{16,}/g, '<key>'],
   [/\bAIza[0-9A-Za-z_-]{30,}/g, '<key>'],
   [/\bgh[pousr]_[A-Za-z0-9]{20,}/g, '<key>'],
+  [/\b(?:xox[baprs]-[A-Za-z0-9-]{16,}|AKIA[0-9A-Z]{16}|npm_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9]{20,})\b/g, '<key>'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '<token>'],
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi, '$1 <token>'],
-  [/([?&](?:key|token|access_token|refresh_token|api_key|apikey|code|sig|signature)=)[^&\s"']+/gi, '$1<redacted>'],
+  [/([?&](?:key|token|access_token|refresh_token|api_key|apikey|code|sig|signature|secret|password|auth)=)[^&\s"']+/gi, '$1<redacted>'],
   [/("(?:[A-Za-z_]*(?:key|token|secret|password)[A-Za-z_]*)"\s*:\s*)"[^"]{6,}"/gi, '$1"<redacted>"'],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<email>'],
 ];
@@ -42,7 +44,7 @@ function safeUser() {
 export function scrubConfig(value, key = '') {
   if (Array.isArray(value)) return value.map((v) => scrubConfig(v, key));
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubConfig(v, k)]));
-  if (typeof value === 'string' && /key|token|secret|password|auth|cookie|name$|email/i.test(key) && !/^keys?$/i.test(key)) return value ? '<redacted>' : '';
+  if (typeof value === 'string' && /key|token|secret|password|auth|cookie|name$|email/i.test(key) && !/^keys$/i.test(key)) return value ? '<redacted>' : '';
   return value;
 }
 

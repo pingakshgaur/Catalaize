@@ -60,7 +60,14 @@ export async function updateJob(id, { paused, due, repeat, title, brief } = {}, 
   if (!j) return null;
   if (title !== undefined && String(title).trim()) j.title = String(title).trim().slice(0, 60);
   if (brief !== undefined && String(brief).trim()) j.brief = String(brief).trim().slice(0, 8000);
-  if (due !== undefined) { j.due = dueOf(due, now); if (j.repeat) j.repeatFrom = j.due; }
+  if (due !== undefined) {
+    j.due = dueOf(due, now);
+    if (j.repeat) {
+      const r = parseRepeat(j.repeat);
+      if (r) j.due = firstOn(r, j.due);
+      j.repeatFrom = j.due;
+    }
+  }
   if (repeat !== undefined) {
     const r = repeat === 'none' ? null : repeatOf(repeat);
     if (r && j.due == null) j.due = now; // a finished one-off made to repeat starts again now
@@ -70,7 +77,8 @@ export async function updateJob(id, { paused, due, repeat, title, brief } = {}, 
   if (paused !== undefined) {
     j.paused = !!paused;
     // Resumed after a while: carry on from the next time still to come, not with the ones that went by.
-    if (!j.paused && j.repeat && j.due != null && j.due <= now) j.due = nextOccurrence(parseRepeat(j.repeat).rule, j.repeatFrom ?? j.due, now);
+    const r = j.repeat ? parseRepeat(j.repeat) : null;
+    if (!j.paused && r && j.due != null && j.due <= now) j.due = nextOccurrence(r.rule, j.repeatFrom ?? j.due, now);
   }
   await save();
   return copy(j);

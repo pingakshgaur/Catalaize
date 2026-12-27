@@ -1419,91 +1419,6 @@ slides.forEach(function(s,i){
   var b=document.createElement('div');b.className='brand';b.innerHTML='<i class="av" aria-hidden="true"></i><span>Eric Tech</span>';st.appendChild(b);
 });
 
-/* ---------- the spine: one factory loop, six versions, same layout every time ----------
-   Top row runs left→right, bottom row right→left. Straight thin arrows box to box.
-   The only curve is the loop back (Bugs → Idea). Accent colour = new on this slide. */
-var SVGNS='http://www.w3.org/2000/svg';
-var CX=960,W=280,H=150,TY=400,BY=860;
-var NODES=[
- {id:'idea',l:'Idea',x:260,y:TY,ic:null,cap:'',human:1,col:'Backlog'},
- {id:'ticket',l:'Ticket',x:610,y:TY,ic:'logo-jira.png',ic2:'logo-linear.svg',cap:'Jira/Linear',human:1,col:'Ready'},
- {id:'build',l:'Build',x:960,y:TY,ic:'logo-vscode.png',cap:'VS Code',human:1,col:'Build'},
- {id:'test',l:'Test',x:1310,y:TY,ic:'logo-playwright.svg',cap:'Playwright',human:1,col:'QA'},
- {id:'pr',l:'PR',x:1660,y:TY,ic:'logo-github.png',cap:'GitHub',col:'Review'},
- {id:'ci',l:'CI',x:1660,y:BY,ic:'check',cap:'Actions',col:'Review'},
- {id:'review',l:'Review',x:1310,y:BY,ic:'logo-github.png',cap:'GitHub',human:1,col:'Review'},
- {id:'ship',l:'Ship',x:960,y:BY,ic:'logo-vercel.svg',cap:'Vercel/AWS',col:'Done'},
- {id:'users',l:'Users',x:610,y:BY,ic:'logo-posthog.svg',cap:'PostHog',col:''},
- {id:'bugs',l:'Bugs',x:260,y:BY,ic:'logo-sentry.svg',cap:'Sentry',human:1,col:'Backlog'}];
-var CENTER={1:['THE 2022 FACTORY','a full circle'],2:['NO PEOPLE IN THE LOOP','fully autonomous'],3:['PLAN FIRST','then build'],4:['THE CHECKER','never wrote the code'],5:['THE CIRCLE','closes itself'],6:['SUPER BOARD','one loop, one board']};
-function el(tag,attrs,parent,text){var e=document.createElementNS(SVGNS,tag);for(var k in attrs)e.setAttribute(k,attrs[k]);if(text!=null)e.textContent=text;if(parent)parent.appendChild(e);return e;}
-function head(x2,y2,ux,uy){var hl=20,s=Math.sin(.42),c=Math.cos(.42);
-  return ' M'+(x2-hl*(ux*c-uy*s)).toFixed(1)+','+(y2-hl*(uy*c+ux*s)).toFixed(1)+' L'+x2.toFixed(1)+','+y2.toFixed(1)+' L'+(x2-hl*(ux*c+uy*s)).toFixed(1)+','+(y2-hl*(uy*c-ux*s)).toFixed(1)+' Z';}
-function arrowPath(x1,y1,x2,y2){var dx=x2-x1,dy=y2-y1,L=Math.hypot(dx,dy);return 'M'+x1.toFixed(1)+','+y1.toFixed(1)+' L'+x2.toFixed(1)+','+y2.toFixed(1)+head(x2,y2,dx/L,dy/L);}
-function logo(g,src,x,y,s){el('rect',{x:x,y:y,width:s,height:s,rx:12,'class':'dg-lgbg'},g);el('image',{href:'assets/'+src,x:x+6,y:y+6,width:s-12,height:s-12,preserveAspectRatio:'xMidYMid meet'},g);}
-function person(g,x,y){el('circle',{cx:x,cy:y,r:26,'class':'dg-hchip'},g);el('circle',{cx:x,cy:y-7,r:7,'class':'dg-hico'},g);el('path',{d:'M'+(x-12)+','+(y+14)+' a12,11 0 0 1 24,0 z','class':'dg-hico'},g);}
-function scribble(g,x,y){el('path',{d:'M'+(x-28)+','+(y-12)+' l54,-8 l-52,17 l54,-6 l-50,18','class':'dg-x'},g);}
-function stateOf(n,v,base){
-  /* Spine 2 only: every people box is an agent (fully autonomous). Later spines keep their own story, so base=true gives the pre-override state for their diff. */
-  if(v===2&&!base&&n.human)return {agent:true,sub:'AI agent',icon:'logo-clawd.svg',human:true,crossed:true};
-  var agent=(v>=2&&['build','test','review'].indexOf(n.id)>=0)||(v>=5&&n.id==='bugs');
-  var sub=agent?(n.id==='bugs'?'SUPER-COLLECT':(v>=4&&(n.id==='test'||n.id==='review'))?'CHECKER':'Claude Code'):n.cap;
-  return {agent:agent,sub:sub,icon:agent?'logo-clawd.svg':n.ic,human:!!n.human,crossed:agent&&!!n.human};}
-function sameState(a,b){return JSON.stringify(a)===JSON.stringify(b);}
-function drawNode(p,n,st,nw,v){
-  var g=el('g',{},p),x0=n.x-W/2,y0=n.y-H/2,tx=n.x,anchor='middle';
-  el('rect',{x:x0,y:y0,width:W,height:H,rx:16,'class':(st.agent?'dg-agent':'dg-node')+(nw?' dg-nw':'')},g);
-  var recap=p.ownerSVGElement&&p.ownerSVGElement.dataset.recap;var sub=recap?'':st.sub;
-  if(st.icon==='check'){el('circle',{cx:x0+50,cy:n.y,r:30,fill:'var(--good)'},g);el('path',{d:'M'+(x0+36)+','+n.y+' l10,11 l19,-21',fill:'none',stroke:'#fff','stroke-width':6,'stroke-linecap':'round','stroke-linejoin':'round'},g);tx=x0+98;anchor='start';}
-  else if(st.agent){logo(g,st.icon,x0+14,n.y-28,56);tx=x0+82;anchor='start';}
-  else if(st.icon&&n.ic2){logo(g,st.icon,x0+16,n.y-60,56);logo(g,n.ic2,x0+16,n.y+4,56);tx=x0+86;anchor='start';}
-  else if(st.icon){logo(g,st.icon,x0+18,n.y-32,64);tx=x0+98;anchor='start';}
-  el('text',{x:tx,y:sub?n.y+6:n.y+17,'text-anchor':anchor,'class':'dg-txt'},g,n.l);
-  if(sub)el('text',{x:tx,y:n.y+46,'text-anchor':anchor,'class':st.agent?'dg-sub dg-sub-ic':'dg-cap'},g,sub);
-  if(st.human){var hx=x0+6,hy=y0-6;person(g,hx,hy);if(st.crossed)scribble(g,hx,hy);}
-  if(v>=6&&n.col&&!recap){var tw=n.col.length*17.2+36;var tg=el('g',{},g);el('rect',{x:n.x-tw/2,y:n.y+H/2+10,width:tw,height:44,rx:22,'class':'dg-col'},tg);el('text',{x:n.x,y:n.y+H/2+42,'text-anchor':'middle','class':'dg-col-t'},tg,n.col.toUpperCase());tg.setAttribute('data-tag','1');}
-  return g;}
-function drawSpine(svg){
-  var v=+svg.dataset.spine,steps=!svg.dataset.nobuild; svg.innerHTML='';
-  function S(e,k){if(steps&&k)e.setAttribute('data-s',k);return e;}
-  var gE=el('g',{},svg),gN=el('g',{},svg),gA=el('g',{},svg),N=NODES;
-  /* change order: which nodes are new in this version, and their build step */
-  var changed=[];if(v>1)N.forEach(function(n){if(!sameState(stateOf(n,v),stateOf(n,v-1,v>2)))changed.push(n.id);});
-  /* edges (straight) */
-  function edge(i){var a=N[i],b=N[i+1],d;
-    if(a.y===b.y){var s=a.x<b.x?1:-1;d=arrowPath(a.x+s*(W/2+10),a.y,b.x-s*(W/2+12),b.y);}
-    else d=arrowPath(a.x+100,a.y+H/2+10,b.x+100,b.y-H/2-12);
-    return el('path',{d:d,'class':'dg-edge'},gE);}
-  for(var i=0;i<N.length-1;i++){if(v>=3&&i===0)continue;var e=edge(i);if(v===1)S(e,i+2);}
-  /* the loop back: Bugs → Idea, the only curve */
-  var b0=N[9],i0=N[0],lx=b0.x-W/2-10,ix=i0.x-W/2-12;
-  var loop=el('g',{},gE);el('path',{d:'M'+lx+','+b0.y+' C52,'+b0.y+' 52,'+i0.y+' '+(ix-6)+','+i0.y,'class':'dg-loop'+(v===5?' nw':'')},loop);
-  el('path',{d:'M'+ix+','+i0.y+head(ix,i0.y,1,0),'class':'dg-edge'+(v===5?' nw':'')},loop);
-  if(v===1)S(loop,11);if(v===5)S(loop,2);
-  var ll=el('text',{x:80,y:v>=5?712:646,'class':'dg-hw '+(v===5?'acc':'mut')},gA,v>=5?'verified bugs → Backlog':'loop');
-  if(v===1)S(ll,11);if(v===5)S(ll,2);
-  /* plan-first detour (v3+) replaces Idea → Ticket */
-  if(v>=3){var gp=el('g',{},svg);S(gp,v===3?1:0);
-    var rc=!!svg.dataset.recap;
-    el('rect',{x:rc?150:190,y:rc?548:556,width:rc?680:560,height:rc?84:68,rx:rc?42:34,'class':'dg-pill'+(v===3?' dg-nw':'')},gp);
-    var pt=el('text',{x:rc?490:470,y:rc?603:600,'text-anchor':'middle','class':'dg-pill-t'},gp,'grill → to-spec → to-tickets');if(rc)pt.style.fontSize='38px';
-    el('path',{d:arrowPath(370,TY+H/2+8,370,548),'class':'dg-edge'+(v===3?' nw':'')},gp);
-    el('path',{d:arrowPath(530,550,530,TY+H/2+10),'class':'dg-edge'+(v===3?' nw':'')},gp);}
-  /* nodes: a changed node draws its old self underneath, the new self fades in on top */
-  N.forEach(function(n,k){var st=stateOf(n,v),ci=changed.indexOf(n.id);
-    if(ci>=0&&steps)drawNode(gN,n,stateOf(n,v-1,v>2),false,v-1);
-    var g=drawNode(gN,n,st,ci>=0,v);
-    if(v===1)S(g,k+1);else if(ci>=0)S(g,ci+1);});
-  if(v>=6)[].slice.call(gN.querySelectorAll('[data-tag]')).forEach(function(t){S(t,1);});
-  /* margin notes (handwritten, red = replaced) */
-  if(v===2)S(el('text',{x:1135,y:556,'text-anchor':'middle','class':'dg-hw'},gA,'people → agents'),changed.length+1);
-  if(!svg.dataset.nocenter){var c=CENTER[v];
-    el('text',{x:CX,y:662,'text-anchor':'middle','class':'dg-center k'},svg,c[0]);
-    var t=el('text',{x:CX,y:740,'text-anchor':'middle','class':'dg-center'},svg,c[1]);
-    if(v===1){var lg=el('g',{},svg);person(lg,1250,560);el('text',{x:1290,y:574,'class':'dg-hw mut'},lg,'= a person does it');}}
-}
-[].slice.call(document.querySelectorAll('svg[data-spine]')).forEach(drawSpine);
-
 var hooks={};
 hooks.spot=function(s,st,full){var w=s.querySelector('.yw'),on=!full&&st>0&&st<maxStep(s);w.classList.toggle('spot',on);[].slice.call(w.querySelectorAll('[data-k]')).forEach(function(e){e.classList.toggle('on',on&&+e.dataset.k===st);});};
 
@@ -1537,17 +1452,18 @@ function renderNotes(){if(!np.classList.contains('show'))return;var s=slides[cur
 
 /* overview */
 var ov=document.getElementById('ov');
-function openOv(){ov.innerHTML='';slides.forEach(function(s,i){var c=document.createElement('div');c.className='ovc'+(i===cur?' cur':'');
+function openOv(keepScroll){ov.innerHTML='';slides.forEach(function(s,i){var c=document.createElement('div');c.className='ovc'+(i===cur?' cur':'');
   var inner=document.createElement('div');inner.className='ovi';var cl=s.cloneNode(true);cl.classList.add('active');cl.querySelectorAll('.hid').forEach(function(e){e.classList.remove('hid');});cl.querySelectorAll('[id]').forEach(function(e){e.removeAttribute('id');});inner.appendChild(cl);c.appendChild(inner);
   var nb=document.createElement('span');nb.className='num';nb.textContent=(i+1)+' · '+s.dataset.title;c.appendChild(nb);
   c.addEventListener('click',function(e){e.stopPropagation();closeOv();go(i);});
   c.draggable=true;c.dataset.i=i;
   c.addEventListener('dragstart',function(e){dragFrom=i;c.classList.add('drag');try{e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',String(i));}catch(err){}});
-  c.addEventListener('dragend',function(){c.classList.remove('drag');});
+  c.addEventListener('dragend',function(){c.classList.remove('drag');ov.querySelectorAll('.over').forEach(function(o){o.classList.remove('over');});dragFrom=-1;});
+  c.addEventListener('dragleave',function(){c.classList.remove('over');});
   c.addEventListener('dragover',function(e){e.preventDefault();ov.querySelectorAll('.over').forEach(function(o){o.classList.remove('over');});c.classList.add('over');});
-  c.addEventListener('drop',function(e){e.preventDefault();e.stopPropagation();moveSlide(dragFrom,i);});
+  c.addEventListener('drop',function(e){e.preventDefault();e.stopPropagation();c.classList.remove('over');moveSlide(dragFrom,i);});
   ov.appendChild(c);});
-  ov.classList.add('show');updOvBar();ctlOv.setAttribute('aria-pressed','true');requestAnimationFrame(function(){[].slice.call(ov.querySelectorAll('.ovc')).forEach(function(c){c.firstChild.style.transform='scale('+(c.clientWidth/1920)+')';});var cc=ov.querySelector('.cur');if(cc)cc.scrollIntoView({block:'center'});});}
+  ov.classList.add('show');updOvBar();ctlOv.setAttribute('aria-pressed','true');requestAnimationFrame(function(){[].slice.call(ov.querySelectorAll('.ovc')).forEach(function(c){c.firstChild.style.transform='scale('+(c.clientWidth/1920)+')';});if(typeof keepScroll==='number')ov.scrollTop=keepScroll;else{var cc=ov.querySelector('.cur');if(cc)cc.scrollIntoView({block:'center'});}});}
 function closeOv(){ov.classList.remove('show');ov.innerHTML='';ctlOv.setAttribute('aria-pressed','false');updOvBar();}
 
 /* reorder in the grid: drag a thumbnail onto another; Save order writes order.js (File System Access API) */
@@ -1557,20 +1473,20 @@ function same(a,b){return a.join('|')===b.join('|');}
 function dirty(){return !same(curOrder(),SAVED_ORDER);}
 function updOvBar(){var open=ov.classList.contains('show');ovBar.classList.toggle('show',open);ovSave.hidden=!dirty();ovReset.hidden=same(curOrder(),HTML_ORDER);}
 function setOrder(ids){var keep=slides[cur];slides=applyOrder(ids);cur=slides.indexOf(keep);
-  store('gl-order-pending',dirty()?JSON.stringify(curOrder()):null);go(cur);var y=ov.scrollTop;openOv();ov.scrollTop=y;}
+  store('gl-order-pending',dirty()?JSON.stringify(curOrder()):null);go(cur);var y=ov.scrollTop;openOv(y);}
 function moveSlide(a,b){if(a<0||a===b)return;var ids=curOrder(),id=ids.splice(a,1)[0];ids.splice(b,0,id);setOrder(ids);toast('Moved to '+(b+1)+(dirty()?' · unsaved, press Save order':''));}
 function orderFile(ids){return '/* Slide order for index.html. Saved from the grid overview (O → drag → Save order); edit by hand if you like. */\nwindow.SLIDE_ORDER = [\n'+ids.map(function(i){return '  "'+i+'"';}).join(',\n')+'\n];\n';}
 function idb(mode,fn){return new Promise(function(res,rej){var q=indexedDB.open('gemini-live-agents',1);q.onupgradeneeded=function(){q.result.createObjectStore('kv');};
   q.onerror=function(){rej(q.error);};q.onsuccess=function(){var t=q.result.transaction('kv',mode),r=fn(t.objectStore('kv'));t.oncomplete=function(){res(r&&r.result);};t.onerror=function(){rej(t.error);};};});}
 function saved(ids,msg){SAVED_ORDER=ids;store('gl-order-pending',null);updOvBar();toast(msg);}
-function download(ids){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([orderFile(ids)],{type:'text/javascript'}));a.download='order.js';document.body.appendChild(a);a.click();a.remove();
-  saved(ids,'Downloaded order.js, move it into _slides/gemini-live-agents');}
+function download(ids){var url=URL.createObjectURL(new Blob([orderFile(ids)],{type:'text/javascript'}));var a=document.createElement('a');a.href=url;a.download='order.js';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},1000);
+  saved(ids,'Downloaded order.js, move it into the slides/ folder');}
 async function saveOrder(){var ids=curOrder();
   if(!window.showDirectoryPicker){download(ids);return;}
   try{var dir=null;try{dir=await idb('readonly',function(st){return st.get('dir');});}catch(e){}
     if(dir&&(await dir.requestPermission({mode:'readwrite'}))!=='granted')dir=null;
     if(!dir){dir=await window.showDirectoryPicker({id:'gemini-live-agents',mode:'readwrite'});
-      try{await dir.getFileHandle('index.html');}catch(e){toast('That folder has no index.html · pick the _slides/gemini-live-agents folder');return;}
+      try{await dir.getFileHandle('index.html');}catch(e){toast('That folder has no index.html · pick the slides/ folder');return;}
       try{await idb('readwrite',function(st){return st.put(dir,'dir');});}catch(e){}}
     var w=await (await dir.getFileHandle('order.js',{create:true})).createWritable();await w.write(orderFile(ids));await w.close();
     saved(ids,'Order saved to order.js');}

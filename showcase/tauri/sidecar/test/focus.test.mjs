@@ -8,6 +8,7 @@ assert.equal(distraction({ app: 'Safari', title: 'Watch', url: 'https://m.youtub
 assert.equal(distraction({ app: 'Firefox', title: 'Lo-fi beats – YouTube — Mozilla Firefox' }, L), 'YouTube', 'by title when no address');
 assert.equal(distraction({ app: 'Arc', title: 'r/gaming', url: 'https://old.reddit.com/r/gaming' }, L), 'reddit.com');
 assert.equal(distraction({ app: 'Steam', title: 'Steam' }, L), 'Steam');
+assert.equal(distraction({ app: 'Battle.net', title: 'Blizzard' }, L), 'Battle.net', 'app name with a dot matches');
 assert.equal(distraction({ app: 'steamwebhelper', title: 'Library' }, L), 'Steam', 'app name contains it');
 assert.equal(distraction({ app: 'Minecraft Launcher', title: 'Minecraft' }, L), 'Minecraft');
 assert.equal(distraction({ app: 'Code', title: 'focus.mjs — Jarvis' }, L), null, 'work is fine');

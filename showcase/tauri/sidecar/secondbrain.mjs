@@ -23,8 +23,8 @@ export function checkSecondBrain(raw, home) {
   let real, h;
   try { if (!statSync(d).isDirectory()) return { ok: false, why: "That's a file, not a folder." }; real = realpathSync(d); } catch { return { ok: false, why: "I can't find that folder on this computer." }; }
   try { h = realpathSync(home); } catch { h = path.resolve(home); }
-  if (real === h) return { ok: false, why: 'Pick the second brain folder itself, not your whole home folder.' };
-  if (!real.startsWith(h + path.sep)) return { ok: false, why: 'The second brain folder has to be inside your home folder.' };
+  if (samePath(real, h)) return { ok: false, why: 'Pick the second brain folder itself, not your whole home folder.' };
+  if (!inside(real, h)) return { ok: false, why: 'The second brain folder has to be inside your home folder.' };
   return { ok: true, dir: d };
 }
 
@@ -82,7 +82,10 @@ function realOf(p) {
   }
 }
 const homeOf = (home) => { try { return realpathSync(home); } catch { return path.resolve(home); } };
-const inside = (p, dir) => p.startsWith(dir + path.sep);
+const foldCase = process.platform === 'win32' || process.platform === 'darwin';
+const normPath = (p) => (foldCase ? p.toLowerCase() : p);
+const samePath = (a, b) => normPath(a) === normPath(b);
+const inside = (p, dir) => normPath(p).startsWith(normPath(dir) + path.sep);
 
 /** One location's typed path → { ok, dir } or { ok: false, why }. Any location: a full path inside the home folder
  *  (where it really leads), not the home folder itself and not a file. It needn't exist yet. '' means unset. */
@@ -92,7 +95,7 @@ export function checkLocation(raw, home) {
   if (d == null) return { ok: false, why: 'Give the full path of the folder, like ~/Documents/Notes.' };
   try { if (!statSync(d).isDirectory()) return { ok: false, why: "That's a file, not a folder." }; } catch {}
   const real = realOf(d), h = homeOf(home);
-  if (real === h) return { ok: false, why: 'Pick a folder in it, not your whole home folder.' };
+  if (samePath(real, h)) return { ok: false, why: 'Pick a folder in it, not your whole home folder.' };
   if (!inside(real, h)) return { ok: false, why: 'It has to be inside your home folder.' };
   return { ok: true, dir: d };
 }
@@ -154,7 +157,7 @@ export function checkForm(form = {}, home, { create = false } = {}) {
     let there = false;
     try { there = statSync(c.dir).isDirectory(); } catch {}
     out[k] = { path: c.dir, status: there ? 'found' : create ? 'will create' : 'missing' };
-    if (k !== 'root' && root && !inside(c.dir, root) && c.dir !== root) out[k].warn = "Outside the root folder. That's fine while it's in your home folder.";
+    if (k !== 'root' && root && !inside(c.dir, root) && !samePath(c.dir, root)) out[k].warn = "Outside the root folder. That's fine while it's in your home folder.";
   }
   if (!create && out.root.status === 'found' && root) { const r = checkSecondBrain(root, home); if (!r.ok) out.root = { path: root, status: 'bad', why: r.why }; }
   return { status: out, found };

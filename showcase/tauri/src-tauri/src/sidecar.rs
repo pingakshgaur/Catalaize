@@ -49,12 +49,15 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
         return;
     };
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    // Drop the previous sidecar's stdin so an old instance exits cleanly on manual restart.
+    *app.state::<Sidecar>().0.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let stderr = log_stdio("sidekick.log");
     let mut cmd = Command::new(node);
     hide_console(&mut cmd);
     cmd.arg(&script)
         .env("JARVIS_VERSION", app.package_info().version.to_string())
         .env("JARVIS_HANDS", helper_binary("jarvis-hands").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
+        .env("JARVIS_BUNDLED_MODELS", app.path().resource_dir().map(|d| d.join("local-speech").to_string_lossy().into_owned()).unwrap_or_default())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(stderr);
@@ -86,7 +89,10 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
             let _ = app.run_on_main_thread(move || handle_sidecar(&app2, msg));
         }
         end_orphans(pid, child.wait().ok());
-        *app.state::<Sidecar>().0.lock().unwrap() = None;
+        // Only clear the active stdin slot if no newer generation has replaced us.
+        if GENERATION.load(Ordering::SeqCst) == generation {
+            *app.state::<Sidecar>().0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
         if QUITTING.load(Ordering::SeqCst) || GENERATION.load(Ordering::SeqCst) != generation {
             return;
         }

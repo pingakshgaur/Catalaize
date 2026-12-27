@@ -84,7 +84,7 @@ export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speech
     const ac = new AbortController();
     running.set(id, ac);
     emit({ type: 'tool', id, name, args });
-    const cancelled = new Promise((res) => ac.signal.addEventListener('abort', () => res(null), { once: true }));
+    const cancelled = new Promise((res) => ac.signal.addEventListener('abort', () => { running.delete(id); res(null); }, { once: true }));
     const work = (async () => {
       let response, ok = false;
       try {
@@ -115,7 +115,9 @@ export function createLiveBrain({ emit, tools, system, slow = SLOW_TOOLS, speech
     stop() {
       live.stop();
       held.length = 0;
-      for (const ac of running.values()) ac.abort();
+      const active = [...running.values()];
+      running.clear();
+      for (const ac of active) ac.abort();
     },
     /** True when nothing is going on in the call: she isn't talking or thinking and no tool is running. */
     quiet,

@@ -69,24 +69,25 @@ export async function downloadModel(dir, { model = MODEL, onProgress = () => {},
 
   for (const f of model.files) {
     const final = path.join(dir, f.name), part = `${final}.part`;
-    if (existsSync(final) && statSync(final).size === f.size) {
-      if (await sha256(final) === f.sha256) continue;
+    if (existsSync(final)) {
+      const sz = statSync(final).size;
+      if (sz === f.size && await sha256(final) === f.sha256) continue;
       await fs.rm(final, { force: true });
-      done -= f.size; onProgress({ done, total });
+      done = Math.max(0, done - Math.min(sz, f.size)); onProgress({ done, total });
     }
     for (let attempt = 0; ; attempt++) {
       if (signal?.aborted) throw fail('aborted', 'Download stopped.');
       let start = 0;
       try { start = (await fs.stat(part)).size; } catch {}
-      if (start > f.size) { await fs.rm(part, { force: true }); done -= start; start = 0; }
+      if (start > f.size) { await fs.rm(part, { force: true }); done = Math.max(0, done - Math.min(start, f.size)); start = 0; }
       try {
         if (start < f.size) {
           const res = await fetchImpl(model.base + f.name, { headers: start ? { Range: `bytes=${start}-` } : {}, signal, redirect: 'follow' });
           // 206: resuming. 200: the server sent it all, so start over. 416: what's there is already complete or wrong.
-          if (res.status === 416) { await fs.rm(part, { force: true }); done -= start; onProgress({ done, total }); throw fail('network', 'Range not satisfiable'); }
+          if (res.status === 416) { await fs.rm(part, { force: true }); done = Math.max(0, done - start); onProgress({ done, total }); throw fail('network', 'Range not satisfiable'); }
           if (!res.ok || !res.body) throw fail('network', `HTTP ${res.status}`);
           const resumed = res.status === 206 && start > 0;
-          if (!resumed && start) { done -= start; start = 0; }
+          if (!resumed && start) { done = Math.max(0, done - start); start = 0; }
           // Each chunk is written before the next is read, so a dropped connection keeps everything that arrived.
           const fh = await fs.open(part, resumed ? 'a' : 'w');
           try {
@@ -96,15 +97,20 @@ export async function downloadModel(dir, { model = MODEL, onProgress = () => {},
         if ((await fs.stat(part)).size !== f.size) throw fail('network', 'Download ended early');
         if (await sha256(part) !== f.sha256) {
           await fs.rm(part, { force: true });
-          done -= f.size; onProgress({ done, total });
+          done = Math.max(0, done - f.size); onProgress({ done, total });
           throw fail('checksum', `${f.name} didn't match its checksum`);
         }
+        await fs.rm(final, { force: true }).catch(() => {});
         await fs.rename(part, final);
         break;
       } catch (e) {
         if (signal?.aborted || e.name === 'AbortError') throw fail('aborted', 'Download stopped.');
         if (attempt >= retries) throw e.code === 'checksum' ? e : fail('network', `Couldn't download the voice model (${e.message}).`);
-        await new Promise((r) => setTimeout(r, retryDelay * (attempt + 1)));
+        await new Promise((r) => {
+          const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); r(); }, retryDelay * (attempt + 1));
+          const onAbort = () => { clearTimeout(t); r(); };
+          signal?.addEventListener('abort', onAbort, { once: true });
+        });
       }
     }
   }

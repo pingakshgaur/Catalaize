@@ -7,10 +7,18 @@ cd "$(dirname "$0")"
 rm -rf dist && mkdir -p dist
 cp ../desktop.html dist/
 cp -R ../jarvis ../onboarding ../panel dist/
-../tauri/sidecar/bundle.sh
+./sidecar/bundle.sh
+# ./build.sh [dev|release] [--target <triple>] [cargo/tauri args]: the mode is the first argument unless it is an option.
+MODE=""
+if [ $# -gt 0 ] && [[ "$1" != -* ]]; then MODE="$1"; shift; fi
 # Ship a Node.js runtime with the app, for the target being built (--target <triple>, else this machine).
-TARGET=""; prev=""; for a in "$@"; do [ "$prev" = "--target" ] && TARGET="$a"; prev="$a"; done
-../tauri/sidecar/fetch-node.sh ${TARGET:+"$TARGET"}
+TARGET=""; prev=""; for a in "$@"; do
+  [ "$prev" = "--target" ] && TARGET="$a"
+  case "$a" in --target=*) TARGET="${a#--target=}" ;; esac
+  prev="$a"
+done
+./sidecar/fetch-node.sh ${TARGET:+"$TARGET"}
+./sidecar/fetch-local-speech.sh ${TARGET:+"$TARGET"}
 # Windows helpers: voice (Parakeet speech on the PC) and hands (windows, capture, UI Automation, OCR); macOS
 # builds its Swift twins in build.rs. Linux has the voice helper only (the same Rust one as Windows).
 # Always optimised: a debug voice build is far too slow at reading speech.
@@ -21,8 +29,14 @@ case "$TRIPLE" in
     # ONNX Runtime in the voice helper needs the Visual C++ runtime, which a fresh Windows can lack (#121): it's
     # installed beside the helpers (app-local, as Microsoft allows), copied from this build machine.
     mkdir -p src-tauri/vcruntime
-    sys32="$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32"
-    for dll in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do cp "$sys32/$dll" src-tauri/vcruntime/; done
+    if [ "$TRIPLE" = "x86_64-pc-windows-msvc" ]; then
+      sysroot="${SYSTEMROOT:-C:\\Windows}"
+      if command -v cygpath >/dev/null 2>&1; then sys32="$(cygpath -u "$sysroot")/System32"; else sys32="${sysroot//\\//}/System32"; fi
+      for dll in msvcp140.dll msvcp140_1.dll vcruntime140.dll vcruntime140_1.dll; do cp "$sys32/$dll" src-tauri/vcruntime/; done
+    else
+      # The build machine's System32 holds x64 DLLs: never ship those in another architecture's installer.
+      echo "build.sh: $TRIPLE: not bundling the VC++ runtime (this machine's DLLs are x64); the installer must provide it" >&2
+    fi
     for h in voice hands; do
       cargo build --release --locked --manifest-path "src-tauri/$h-win/Cargo.toml" --target "$TRIPLE"
       cp "src-tauri/$h-win/target/$TRIPLE/release/jarvis-$h.exe" "src-tauri/binaries/jarvis-$h-$TRIPLE.exe"
@@ -44,5 +58,4 @@ if [ "$(uname)" = "Darwin" ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
   export APPLE_SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
 fi
 # ./build.sh release --target <triple> builds for one target (used by the release workflow).
-MODE="${1:-}"; [ $# -gt 0 ] && shift
-if [ "$MODE" = "dev" ]; then cargo build; else cargo tauri build ${TAURI_BUNDLES:+--bundles $TAURI_BUNDLES} "$@"; fi
+if [ "$MODE" = "dev" ]; then cargo build ${TARGET:+--target "$TARGET"}; else cargo tauri build ${TAURI_BUNDLES:+--bundles $TAURI_BUNDLES} "$@"; fi

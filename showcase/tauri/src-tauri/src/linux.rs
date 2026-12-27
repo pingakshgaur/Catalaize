@@ -393,19 +393,44 @@ async fn portal_screenshot_async() -> Result<PathBuf, String> {
     file_uri_path(uri).ok_or_else(|| "the portal sent a link that isn't a file".to_string())
 }
 
-/// Awaits `fut`, or gives up (None) once `limit` has passed. A plain thread keeps the time, as zbus's runtime
-/// timer isn't public.
+/// Awaits `fut`, or gives up (None) once `limit` has passed. Uses a Condvar so the timer thread exits immediately
+/// when `fut` completes instead of sleeping for the full timeout duration.
 async fn within<T>(limit: Duration, fut: impl std::future::Future<Output = T>) -> Option<T> {
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Condvar, Mutex};
     use std::task::{Poll, Waker};
-    let alarm = Arc::new((AtomicBool::new(false), Mutex::new(None::<Waker>)));
-    let timer = alarm.clone();
+    struct State {
+        done: bool,
+        waker: Option<Waker>,
+    }
+    struct CancelGuard(Arc<(AtomicBool, Mutex<State>, Condvar)>);
+    impl Drop for CancelGuard {
+        fn drop(&mut self) {
+            let mut st = self.0 .1.lock().unwrap_or_else(|e| e.into_inner());
+            st.done = true;
+            self.0 .2.notify_one();
+        }
+    }
+    let shared = Arc::new((AtomicBool::new(false), Mutex::new(State { done: false, waker: None }), Condvar::new()));
+    let _guard = CancelGuard(shared.clone());
+    let timer = shared.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(limit);
-        timer.0.store(true, Ordering::Release);
-        if let Some(w) = timer.1.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            w.wake();
+        let mut st = timer.1.lock().unwrap_or_else(|e| e.into_inner());
+        let deadline = std::time::Instant::now() + limit;
+        while !st.done {
+            let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else { break };
+            let (guard, res) = timer.2.wait_timeout(st, left).unwrap_or_else(|e| e.into_inner());
+            st = guard;
+            if res.timed_out() {
+                break;
+            }
+        }
+        if !st.done {
+            timer.0.store(true, Ordering::Release);
+            if let Some(w) = st.waker.take() {
+                drop(st);
+                w.wake();
+            }
         }
     });
     let mut fut = std::pin::pin!(fut);
@@ -414,14 +439,15 @@ async fn within<T>(limit: Duration, fut: impl std::future::Future<Output = T>) -
             return Poll::Ready(Some(v));
         }
         // The waker goes in before the flag is read, so a timer that fires in between still wakes this.
-        *alarm.1.lock().unwrap_or_else(|e| e.into_inner()) = Some(cx.waker().clone());
-        if alarm.0.load(Ordering::Acquire) { Poll::Ready(None) } else { Poll::Pending }
+        shared.1.lock().unwrap_or_else(|e| e.into_inner()).waker = Some(cx.waker().clone());
+        if shared.0.load(Ordering::Acquire) { Poll::Ready(None) } else { Poll::Pending }
     })
     .await
 }
 
 /// Overlays go clear for a moment so Jarvis isn't in its own screenshot (macOS and Windows leave them out of
-/// captures instead). Main thread only.
+/// captures instead). Ref-counted so overlapping screenshots don't restore opacity prematurely. Main thread only.
+static FADE_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 fn fade_overlays(app: &AppHandle, opacity: f64) {
     use gtk::prelude::WidgetExt;
     for (label, w) in app.webview_windows() {
@@ -430,6 +456,17 @@ fn fade_overlays(app: &AppHandle, opacity: f64) {
                 g.set_opacity(opacity);
             }
         }
+    }
+}
+fn fade_push(app: &AppHandle) {
+    if FADE_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+        fade_overlays(app, 0.0);
+    }
+}
+fn fade_pop(app: &AppHandle) {
+    let prev = FADE_COUNT.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |v| Some(v.saturating_sub(1))).unwrap_or(0);
+    if prev <= 1 {
+        fade_overlays(app, 1.0);
     }
 }
 
@@ -446,13 +483,21 @@ pub(crate) fn screenshot(app: &AppHandle, id: Value, file: String) {
     };
     // Long enough for the compositor to draw a frame without the overlays.
     const CLEAR: Duration = Duration::from_millis(150);
-    fade_overlays(app, 0.0);
+    fade_push(app);
     let app = app.clone();
     if session() == Session::X11 {
         gtk::glib::timeout_add_local_once(CLEAR, move || {
-            let shot = grab_root();
-            fade_overlays(&app, 1.0);
-            done(&app, &id, shot.and_then(|p| save_fitted(&p, &file)));
+            let shot = grab_root().map(|p| (p.read_pixel_bytes(), p.colorspace(), p.has_alpha(), p.bits_per_sample(), p.width(), p.height(), p.rowstride()));
+            fade_pop(&app);
+            // Resize + JPEG encode off the GTK main thread so the UI doesn't stall.
+            std::thread::spawn(move || {
+                let r = shot.and_then(|(bytes, cs, alpha, bps, w, h, stride)| {
+                    let p = gtk::gdk_pixbuf::Pixbuf::from_bytes(&bytes, cs, alpha, bps, w, h, stride);
+                    save_fitted(&p, &file)
+                });
+                let app2 = app.clone();
+                let _ = app.run_on_main_thread(move || done(&app2, &id, r));
+            });
         });
         return;
     }
@@ -460,7 +505,7 @@ pub(crate) fn screenshot(app: &AppHandle, id: Value, file: String) {
         std::thread::sleep(CLEAR);
         let shot = portal_screenshot();
         let app2 = app.clone();
-        let _ = app.run_on_main_thread(move || fade_overlays(&app2, 1.0));
+        let _ = app.run_on_main_thread(move || fade_pop(&app2));
         let r = shot.and_then(|path| {
             let loaded = gtk::gdk_pixbuf::Pixbuf::from_file(&path).map_err(|e| e.to_string());
             // The portal keeps its picture (in Pictures, on most desktops): this one was only for the question asked.

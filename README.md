@@ -1,146 +1,96 @@
 <div align="center">
 
-<img src="docs/art/jarvis-orb.gif" width="180" alt="JARVIS, a glowing orb of light that ripples as it speaks">
+<img src="docs/art/jarvis-orb.gif" width="160" alt="Catalaize glowing LED AI orb">
 
-<h1>Jarvis</h1>
+<h1>Catalaize</h1>
 
-<p><strong>Talk to your computer like Jarvis.</strong></p>
-
-<p>It sees your screen, points, draws, clicks and calls tools, all grounded in your second brain.</p>
+<p><strong>A living, cursor-floating AI desktop companion that sees, speaks, draws 2D &amp; 3D visuals, and operates your computer — while keeping you in control.</strong></p>
 
 <p>
-<img alt="Platforms" src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-desktop-1f883d?style=flat-square">
-<img alt="Models" src="https://img.shields.io/badge/Gemini%20%C2%B7%20Claude%20%C2%B7%20ChatGPT%20%C2%B7%20local-models-d97757?style=flat-square">
-<img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0-0969da?style=flat-square">
+  <a href="https://github.com/pingakshgaur/Catalaize/releases/latest">
+    <img alt="Download Windows EXE" src="https://img.shields.io/badge/Download-Windows%20EXE-ffd644?style=for-the-badge&logo=windows&logoColor=161619">
+  </a>
+  <img alt="Platforms" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-desktop-1f883d?style=for-the-badge">
+  <img alt="Offline Speech" src="https://img.shields.io/badge/Offline%20Speech-Kokoro%20%2B%20Whisper-58b8ff?style=for-the-badge">
+  <img alt="License" src="https://img.shields.io/badge/License-AGPL--3.0-9a9aa8?style=for-the-badge">
 </p>
 
-<p>⭐ Star it · <a href="https://www.skool.com/erictech">Join the community →</a></p>
-
-<p>🎤 DevFest Vancouver 2026 talk: <a href="slides/Gemini%20Live%20Agents.pdf"><strong>Gemini Live Agents slides (PDF)</strong></a> · <a href="slides/">deck folder</a></p>
-
-<p><a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#second-brain">Second brain</a> · <a href="#models">Models</a> · <a href="#safety">Safety</a></p>
+<p>
+  <a href="#install">Install</a> ·
+  <a href="#highlights">Highlights</a> ·
+  <a href="#voice-commands">Voice Commands</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="PRIVACY.md">Privacy</a>
+</p>
 
 </div>
 
-## Install
+---
 
-macOS and Linux:
+## Preview
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/EricTechPro/jarvis/main/get.sh | bash
-```
+<p align="center">
+  <img src="docs/art/catalaize-avatars.png" width="49%" alt="Catalaize charcoal theme with 6 colored AI avatars and Pixel Squares / Pixel Dots toggle">
+  <img src="docs/art/catalaize-home.png" width="49%" alt="Catalaize live golden JARVIS orb, spoken bubble, and Home panel">
+</p>
 
-Windows (PowerShell):
-
-```powershell
-curl.exe -fsSL https://raw.githubusercontent.com/EricTechPro/jarvis/main/get.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
-```
-
-Build from source instead:
-
-```bash
-git clone https://github.com/EricTechPro/jarvis.git
-cd jarvis/showcase/tauri
-(cd sidecar && npm ci && npm test)
-./build.sh
-```
-
-- Needs Rust, Node.js 22+, [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
-
-## How it works
-
-```md
-# how-it-works.md
-
-1. Hold ⌃ + ⌥ and talk
-2. Jarvis reads your notes
-3. It answers out loud
-4. It points, draws or clicks
-```
-
-<p align="center"><img src="docs/art/jarvis-shows-you-how.gif" width="49%" alt="Jarvis rings the button to click"> <img src="docs/art/jarvis-explains.gif" width="49%" alt="Jarvis sketches an answer on screen"></p>
-
-## Second brain
-
-Your notes folder is the memory.
-
-```
-your-notes/
-├── AGENTS.md
-├── _context/
-│   └── index.md
-├── _raw/
-├── _research/
-├── projects/
-│   └── index.md
-└── .agents/
-```
-
-```md
-# AGENTS.md
-
-- Read _context first
-- Cite _raw, never edit it
-- Put outputs in _research
-```
-
-- Every chat starts with your `AGENTS.md`
-
-## Shortcuts
-
-```md
-# shortcuts.md
-
-talk       ⌃ + ⌥        Ctrl + Alt
-highlight  ⌃ + ⌘        (Mac: hold and circle)
-type       ⌥ + ⌘        Ctrl + Shift
-show       ⌃ + ⌥ + S    Ctrl + Shift + S
-```
-
-## Models
-
-```md
-# models.md
-
-- Gemini    free key, AI Studio
-- Claude    subscription
-- ChatGPT   subscription
-- Local     Ollama, LM Studio
-```
-
-- Free Gemini key: [AI Studio](https://aistudio.google.com/apikey)
-- Local models need vision, tool calls, **32k+ context**
-
-## Safety
-
-Risky things start off. Defaults:
-
-```jsonc
-// Change them in the panel. Fixed rules can't be turned off.
-{
-  "allowActions": false, // file edits, commands, app control
-  "skipAllow":    false, // risky steps ask you first
-  "rawReadOnly":  true,  // fixed: _raw is never written
-  "telemetry":    false  // fixed: nothing goes to the developer
-}
-```
-
-- Data goes only to the model you pick ([PRIVACY.md](PRIVACY.md))
-
-## Settings
-
-- Starters to copy into `~/Jarvis/Data/settings.json` (keys stay in the keychain): [Classic](docs/settings.classic.example.json), [Live](docs/settings.live.example.json)
+<p align="center">
+  <img src="docs/art/jarvis-shows-you-how.gif" width="49%" alt="Catalaize circling elements directly on screen">
+  <img src="docs/art/jarvis-explains.gif" width="49%" alt="Catalaize drawing live visual explanations">
+</p>
 
 ---
 
-## Credits
+## Install
 
-- Based on [Roamies](https://github.com/KenKaiii/Roamies) by Ken Kai
-- Agent: Ken Kai's [gg-framework](https://github.com/KenKaiii/gg-framework)
-- Modified by Eric Tech, 2026-11-22: renamed, second brain, updater off
-- License: [AGPL-3.0](LICENSE). Share source if you ship changes
-- Other licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+**Windows (Direct EXE Installer)** — grab `Catalaize-windows-x64-setup.exe` from the **[Releases page](https://github.com/pingakshgaur/Catalaize/releases/latest)**, or install in one line via PowerShell:
 
-<sub>Art by Ken Kai. Not affiliated with Marvel, Disney or Valve. [Takedown request](https://github.com/EricTechPro/jarvis/issues)</sub>
+```powershell
+curl.exe -fsSL https://raw.githubusercontent.com/pingakshgaur/Catalaize/main/get.ps1 | powershell -NoProfile -ExecutionPolicy Bypass -Command -
+```
 
-<p align="center"><sub>Made by Eric Tech</sub></p>
+**macOS & Linux**:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/pingakshgaur/Catalaize/main/get.sh | bash
+```
+
+---
+
+## Highlights
+
+| Capability | What Catalaize Gives You |
+| :--- | :--- |
+| **Floating Cursor Companion** | Floats transparently over your desktop, docks beside your cursor when called, reacts to clicks & typing, and glides calmly to the bottom-left corner (over the taskbar) or upper-center edge when told to rest. |
+| **6 Colored Avatars, One Unified Brain** | Switch between **JARVIS** (gold), **Ultren** (electric blue), **GlayOS** (amber-orange), **Sarah** (rose-pink), **Adrian** (emerald), and **Rita X** (violet). All avatars share one memory, session, and brain while each keeps its own wake word, voice, and customizable persona (tone, emotion, word speed, sentence style, grammar/vocab). |
+| **Pixel Squares ↔ Pixel Dots + Dynamic Ink** | Toggle LED aesthetics live between techy **Pixel Squares** and **Pixel Dots**. Every highlight, ring, flowchart, graph, and rotating WebGL **3D model** matches your active avatar's color. |
+| **Free Offline Speech + Custom APIs** | Ships with **Kokoro Multi-Lang v1.0** (TTS) + **Sherpa-ONNX Whisper Small** (STT) — free, unlimited, `<100ms` local CPU latency, **zero Ollama required**. Add/remove any custom Model API or custom Voice/Live Speech API key anytime. |
+| **1 FPS Screen Vision + Human-in-the-Loop Safety** | Optional **1 FPS Skydive Vision** (RAM-only, deduplicated, auto-skips password managers & banking windows) lets Catalaize see & operate your PC fast — while critical payments, account deletions, publishing, and security actions **always** require your explicit approval. |
+| **Self-Evolving Brain** | Locally learns your speaking, writing, and decision style, retains self-correction lessons, and deterministically verifies math calculations so Catalaize improves every day (`Memory → Evolution`). |
+
+---
+
+## Voice Commands
+
+Say your active avatar's name (`Hey Jarvis`, `Hey Ultren`, `Hey Sarah`, … — never `"Catalaize"`) or hold **`Ctrl + Alt`** (`⌃ + ⌥` on macOS):
+
+- **Visualize in 2D / 3D**: *"Draw a 3D Saturn"*, *"Draw a flowchart of how HTTPS works"*, *"Circle the export button"*
+- **Privacy (all phrases customizable in `Listening → Privacy`)**: *"Mute me"* / *"Mute my mic"*, *"Mute yourself"*, *"Hide screen"*, *"Show screen"*
+- **Presence**: *"Go away"* / *"Keep quiet"* / *"Dock top center"* → rests calmly at the screen edge · *"Come back"* / *"Follow my cursor"* → glides right back to you
+
+---
+
+## Build from Source
+
+Requires **Node.js 22+**, **Rust**, and [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+```bash
+git clone https://github.com/pingakshgaur/Catalaize.git
+cd Catalaize/showcase/tauri
+(cd sidecar && npm ci && npm test)
+JARVIS_BUNDLE_LOCAL_SPEECH=1 ./build.sh
+```
+
+## License
+
+Licensed under [AGPL-3.0](LICENSE). See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for privacy and security guarantees.

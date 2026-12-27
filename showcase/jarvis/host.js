@@ -11,7 +11,7 @@
   if (Jarvis.ink) { Jarvis.ink.send = send; Jarvis.ink.invoke = (cmd, args) => invoke(cmd, args).catch(() => {}); }
   // The agents' corner (agent-home.js): Stop, Allow, file tiles and Open folder go to the sidecar.
   if (Jarvis.agentHome) Jarvis.agentHome.send = send;
-  window.__jarvisClick = (x, y) => Jarvis.ink?.click(x, y);
+  window.__jarvisClick = (x, y) => { Jarvis.ink?.click(x, y); getAgent()?.reactClick?.(x, y); };
 
   window.__jarvisSafe = (s) => Jarvis.setSafe?.(s);
   // macOS: the voice helper can draw the cursor-form sidekick while it just follows the cursor (agent.js nativeStep,
@@ -41,7 +41,7 @@
   // The shell only sends the cursor when it moves, but what's under a resting cursor can change (an Allow button
   // grows into place there while a reply is spoken): look again a few times a second, or a click on it goes to the
   // app below until the mouse moves. Linux sends its click areas on a timer of its own (below).
-  if (!LINUX) setInterval(() => { if (cursor && window.Jarvis?.ptr) setHot(Jarvis.ptr(cursor[0], cursor[1]) && !handsBusy && !Jarvis.game); }, 120);
+  if (!LINUX) setInterval(() => { if (cursor && window.Jarvis?.ptr) setHot((Jarvis.isHot ? Jarvis.isHot(cursor[0], cursor[1]) : Jarvis.ptr(cursor[0], cursor[1])) && !handsBusy && !Jarvis.game); }, 120);
   // macOS: a fullscreen game is in front (fullscreen.rs). It holds the cursor, so every click is its own and the
   // Sidekick stops following the cursor (agent.js).
   window.__jarvisGame = (on) => { if (!window.Jarvis) return; Jarvis.game = !!on; if (on) setHot(false); };
@@ -129,13 +129,18 @@
     field.type = m.mask ? 'password' : 'text';
     // The question goes in the placeholder, so the bubble reads "Paste your API key…" until you type.
     const question = m.prompt || m.placeholder || '';
-    // A yes/no: Allow answers yes, any other button no. The field only takes keys then (Y, N, Tab, arrows, Enter).
+    // A yes/no: first choice answers 'yes', a 2nd choice cancels (null), >2 choices return the chosen label.
     const choices = Array.isArray(m.choices) && m.choices.length ? m.choices.map(String) : null;
+    const pickChoice = (i) => (i === 0 ? 'yes' : choices && choices.length > 2 && i >= 0 && i < choices.length ? choices[i] : null);
     const h = capR() && choices && !m.mask
-      ? N().prompt(question, choices, (i) => finishAsk(i === 0 ? 'yes' : null))
-      : a.prompt({ placeholder: question, mask: m.mask, onPress: focusField, choices, onChoose: (i) => finishAsk(i === 0 ? 'yes' : null) });
+      ? N().prompt(question, choices, (i) => finishAsk(pickChoice(i)))
+      : a.prompt({ placeholder: question, mask: m.mask, onPress: focusField, choices, onChoose: (i) => finishAsk(pickChoice(i)) });
     ask = { id: m.id, h, choices, sel: -1, label: null };
-    if (choices) { ask.label = field.getAttribute('aria-label'); field.setAttribute('aria-label', `${question} Press Y to allow or N to decline.`); }
+    if (choices) {
+      ask.label = field.getAttribute('aria-label');
+      const hint = choices.length === 2 ? `Press Y for ${choices[0]} or N for ${choices[1]}.` : `Use Tab or arrow keys and Enter to pick: ${choices.join(', ')}.`;
+      field.setAttribute('aria-label', `${question} ${hint}`);
+    }
     focusField();
   };
   // The bubble draws the caret where the field has it, so moving back to fix a word shows where typing goes.
@@ -155,7 +160,7 @@
         const back = key === 'arrowleft' || (key === 'tab' && e.shiftKey);
         ask.sel = ask.sel < 0 ? (back ? n - 1 : 0) : (ask.sel + (back ? n - 1 : 1)) % n;
         ask.h.select(ask.sel);
-      } else if ((key === 'enter' || key === ' ') && ask.sel >= 0) finishAsk(ask.sel === 0 ? 'yes' : null);
+      } else if ((key === 'enter' || key === ' ') && ask.sel >= 0) finishAsk(ask.sel === 0 ? 'yes' : ask.choices.length > 2 ? ask.choices[ask.sel] : null);
       return;
     }
     setTimeout(syncField, 0); // arrows, Home and End move the caret without an input event
@@ -237,11 +242,16 @@
       const job = jobs.shift(), a = getAgent();
       if (!a) break;
       current = job;
-      job.h = a.tool(job.anim.tool, { variant: job.anim.variant, label: job.anim.label, detail: job.anim.detail, live: true, rect: job.target, rectName: job.targetName });
-      if (job.image) job.h.state.image = job.image;
-      if (job.result !== undefined) job.h.done(!job.result);
-      await job.h.closed;
-      current = null;
+      try {
+        job.h = a.tool(job.anim.tool, { variant: job.anim.variant, label: job.anim.label, detail: job.anim.detail, live: true, rect: job.target, rectName: job.targetName });
+        if (job.image) job.h.state.image = job.image;
+        if (job.result !== undefined) job.h.done(!job.result);
+        await job.h.closed;
+      } catch (err) {
+        console.error('tool animation failed:', err);
+      } finally {
+        current = null;
+      }
     }
     // Every queued tool has finished but the turn is still going: keep a quiet thinking tag up until the next thing.
     if (responding && !notchOn() && !speech && !thought && !listen?.open && !research && !agentish && !Jarvis.ink?.playing) {
@@ -257,7 +267,7 @@
 
   // While a drawing plays, the rest of the answer (its last line, the end of the turn) waits for it, so the reply's
   // bubble doesn't ride along on the drawing cursor. Drawings themselves, and a new request or an error, never wait.
-  let deferred = null;
+  let deferred = null, deferGen = 0;
   const PASS = new Set(['draw', 'ink_clear', 'ink_stale', 'start', 'error', 'tool_target', 'tool_image', 'list_items']);
   function onAgent(e) {
     if (e.type === 'start' || e.type === 'error') flushDeferred();
@@ -266,13 +276,14 @@
     if (deferred && !PASS.has(e.type)) { deferred.push(e); return; }
     if (!PASS.has(e.type) && ['text', 'done', 'emote', 'trail'].includes(e.type) && Jarvis.ink?.playing) {
       deferred = [e];
+      const gen = ++deferGen;
       // Never held for good, even if a drawing gets stuck.
-      Promise.race([Jarvis.ink.whenIdle(), new Promise((r) => setTimeout(r, 150_000))]).then(flushDeferred);
+      Promise.race([Jarvis.ink.whenIdle(), new Promise((r) => setTimeout(r, 150_000))]).then(() => { if (gen === deferGen) flushDeferred(); });
       return;
     }
     agentEvent(e);
   }
-  function flushDeferred() { const q = deferred; deferred = null; for (const e of q ?? []) agentEvent(e); }
+  function flushDeferred() { deferGen++; const q = deferred; deferred = null; for (const e of q ?? []) agentEvent(e); }
   function agentEvent(e) {
     const a = getAgent();
     if (!a) return;
@@ -506,12 +517,15 @@
 
   // Moved to the screen the cursor is on: drop the sidekick from its old spot and hold messages until
   // the page has its new size and the cursor's new position, so it appears right beside the cursor.
-  let held = null;
-  const flush = () => {
-    if (!held) return;
-    const q = held.q; clearTimeout(held.t); held = null;
-    dispatchEvent(new Event('resize')); // the screen's scale may differ even when its size doesn't
-    for (const m of q) window.__jarvisHost(m);
+  let held = null, synthResize = false;
+  const flush = (mine) => {
+    if (!held || (mine && held !== mine)) return;
+    const h = held; held = null;
+    clearTimeout(h.t);
+    removeEventListener('resize', h.onResize);
+    synthResize = true;
+    try { dispatchEvent(new Event('resize')); } finally { synthResize = false; } // the screen's scale may differ even when its size doesn't
+    for (const m of h.q) window.__jarvisHost(m);
   };
   window.__jarvisMoved = () => {
     dropAutoListen();
@@ -521,8 +535,11 @@
     if (a?.visible) a.hide({ instant: true });
     Jarvis.notch?.close();
     if (held) return;
-    held = { q: [], t: setTimeout(flush, 150) };
-    addEventListener('resize', () => requestAnimationFrame(() => requestAnimationFrame(flush)), { once: true });
+    const mine = { q: [], t: 0, onResize: null };
+    mine.onResize = () => { if (!synthResize) requestAnimationFrame(() => requestAnimationFrame(() => flush(mine))); };
+    mine.t = setTimeout(() => flush(mine), 150);
+    held = mine;
+    addEventListener('resize', mine.onResize);
   };
 
   window.__jarvisHost = (m) => {
@@ -534,8 +551,15 @@
     if (m.kind === 'size') { for (const t of Jarvis.tiles ?? []) t.creature.setForm?.(m.size); return; }
     if (m.kind === 'look') {
       for (const t of Jarvis.tiles ?? []) t.creature.setLook?.(m.look);
+      Jarvis.applyLookTheme?.(m.look);
       field.setAttribute('aria-label', `Message for ${NAMES[m.look] ?? NAMES.jarvis}`);
       if (Jarvis.notch) { Jarvis.notch.name = NAMES[m.look] ?? NAMES.jarvis; Jarvis.notch.look = m.look; }
+      return;
+    }
+    if (m.kind === 'pixel_style') {
+      const style = m.style === 'dots' ? 'dots' : 'squares';
+      for (const t of Jarvis.tiles ?? []) t.creature.setPixelStyle?.(style);
+      if (Jarvis.notch) Jarvis.notch.pixelStyle = style;
       return;
     }
     if (!getAgent()) return;
@@ -555,6 +579,12 @@
         if (px >= 0 && py >= 0 && px <= innerWidth && py <= innerHeight) { hand?.begin(); hand?.at(px, py); }
       } else if (m.borrow) hand?.begin();
       else { handsBusy = !!m.on; if (handsBusy) setHot(false); else hand?.end(); }
+      return;
+    }
+    if (m.kind === 'dock') {
+      const a = getAgent();
+      if (m.where === 'cursor') { a?.wakeToCursor?.(); if (m.wave) a?.act?.('wave'); }
+      else a?.park?.(m.where === 'top-center' ? 'top-center' : 'bottom-left');
       return;
     }
     if (m.kind === 'greet') { getAgent().act('wave'); return; }

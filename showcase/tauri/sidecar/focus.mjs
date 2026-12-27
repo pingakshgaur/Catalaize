@@ -29,7 +29,8 @@ export function distraction(front, list = DEFAULT_DISTRACTIONS) {
   for (const entry of list) {
     const e = entry.toLowerCase();
     if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(e)) {
-      // An address: the site or a subdomain of it; without an address (some browsers), its name in the title.
+      // An address: the site or a subdomain of it; also match app names containing a dot (e.g. Battle.net).
+      if (app.includes(e)) return entry;
       if (host && (host === e || host.endsWith(`.${e}`))) return entry;
       if (!host && new RegExp(`(^|[^a-z0-9])${escape(e)}($|[^a-z0-9])`, 'i').test(title)) return entry;
     } else if (app.includes(e)) return entry;

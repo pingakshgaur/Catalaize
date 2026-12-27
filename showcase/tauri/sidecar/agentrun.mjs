@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { ClaudeCodeAgent } from './claudecode.mjs';
 import { CodexAgent } from './codex.mjs';
 import { agentEvents } from './agentstream.mjs';
-import { createTools } from './tools.mjs';
+import { createTools, oneYesNoAtATime } from './tools.mjs';
 import { guardTools } from './loopguard.mjs';
 import { agentSystem, checkFinish, steersAfterTurn, toolsFor } from './agents.mjs';
 
@@ -24,6 +24,7 @@ let seq = 0;
 const waiting = new Map();
 // A question for the sidecar (a yes, credentials); null when the call is cut off.
 function request(msg, signal) {
+  if (signal?.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
     const id = ++seq;
     waiting.set(id, resolve);
@@ -61,7 +62,12 @@ const msgSize = (m) => (m.role === 'tool' ? m.content.reduce((n, r) => n + sizeO
 export function trimRun(msgs, budgetChars) {
   if (msgs.reduce((n, m) => n + msgSize(m), 0) <= budgetChars) return msgs;
   const keep = msgs.length - 12;
-  const short = (c) => { const t = typeof c === 'string' ? c : (Array.isArray(c) ? c.map((p) => p?.text ?? '').join('') : ''); return t.length > 300 ? `${t.slice(0, 300)}\n…(trimmed to save space; read it again if you need it)` : t; };
+  const short = (c) => {
+    const hasImg = Array.isArray(c) && c.some((p) => p?.type === 'image');
+    const t = typeof c === 'string' ? c : (Array.isArray(c) ? c.map((p) => p?.text ?? '').join('') : '');
+    if (!t && hasImg) return '[image trimmed]';
+    return t.length > 300 ? `${t.slice(0, 300)}\n…(trimmed to save space; read it again if you need it)` : t;
+  };
   return msgs.map((m, i) => (m.role === 'tool' && i > 1 && i < keep ? { ...m, content: m.content.map((r) => ({ ...r, content: short(r.content) })) } : m));
 }
 
@@ -75,7 +81,7 @@ async function run({ agent: a, model: md, content }) {
     commitmentsText: () => '', userName: a.userName || 'The user', workdir: a.dir, own: a.dir, readOnly: () => a.readOnly ?? [], pointScale: () => pointScale(md.model ?? ''),
     // Its whole job is one request (nothing here starts a new one), so a yes covers one risky click, never the rest of the run.
     rememberAllow: false,
-    ask: (opts, signal) => request({ t: 'ask', question: String(opts?.placeholder ?? '').slice(0, 300) }, signal).then((yes) => (yes ? 'yes' : null)),
+    ask: oneYesNoAtATime((opts, signal) => request({ t: 'ask', question: String(opts?.placeholder ?? '').slice(0, 300) }, signal).then((yes) => (yes ? 'yes' : null))),
     // web_search's side search runs on the same Anthropic sign-in as this agent; other providers use the keyless engines.
     sideSearch: async () => {
       if (md.provider !== 'anthropic') return null;
@@ -105,6 +111,9 @@ async function run({ agent: a, model: md, content }) {
   ];
   if (md.modelInfo) registerRuntimeModels([md.modelInfo]);
   const ctl = new AbortController();
+  const onTerm = () => ctl.abort();
+  process.once('SIGTERM', onTerm);
+  process.once('SIGINT', onTerm);
   const budget = (md.budget ?? 100_000) * 3.6;
   const common = {
     model: md.model, system: agentSystem(a.type, { dir: a.dir, userName: a.userName, deliverTo: a.deliverTo, returns: a.returns }), tools, maxTurns: a.maxTurns ?? 80,
@@ -144,8 +153,11 @@ async function run({ agent: a, model: md, content }) {
   };
   await once(content);
   // Claude Code and Codex have no mid-run steering: what was said meanwhile is the next turn.
-  while (queued.length && !outOfTurns) await once(queued.splice(0).join('\n'));
-  if (!result && !outOfTurns) await once('(You stopped without calling finish. Call finish now with what you made. If you couldn\'t make it, finish with an outcome that says so in plain words.)');
+  while (queued.length && !outOfTurns && !ctl.signal.aborted) await once(queued.splice(0).join('\n'));
+  if (!result && !outOfTurns && !ctl.signal.aborted) await once('(You stopped without calling finish. Call finish now with what you made. If you couldn\'t make it, finish with an outcome that says so in plain words.)');
+  process.removeListener('SIGTERM', onTerm);
+  process.removeListener('SIGINT', onTerm);
+  if (ctl.signal.aborted) return end(false, 'Stopped.');
   if (result) return end(true);
   end(false, outOfTurns ? `Used all its ${common.maxTurns} turns` : 'Ended without a result');
 }

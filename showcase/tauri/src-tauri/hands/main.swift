@@ -162,18 +162,24 @@ func strOf(_ v: AnyObject?) -> String? {
     if let n = v as? NSNumber { return n.stringValue }
     return nil
 }
+/// Safe CFType-checked casts for Accessibility objects (avoids traps when apps return NSNull/other CFTypes).
+func asAXEl(_ v: AnyObject?) -> AXUIElement? {
+    guard let v, CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+    return (v as! AXUIElement)
+}
+func asAXVal(_ v: AnyObject?) -> AXValue? {
+    guard let v, CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+    return (v as! AXValue)
+}
 /// frame() from already-fetched position and size.
 func frameOf(_ p: AnyObject?, _ s: AnyObject?) -> CGRect? {
-    guard let p, let s, CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+    guard let pv = asAXVal(p), let sv = asAXVal(s) else { return nil }
     var pt = CGPoint.zero, sz = CGSize.zero
-    guard AXValueGetValue(p as! AXValue, .cgPoint, &pt), AXValueGetValue(s as! AXValue, .cgSize, &sz) else { return nil }
+    guard AXValueGetValue(pv, .cgPoint, &pt), AXValueGetValue(sv, .cgSize, &sz) else { return nil }
     return CGRect(origin: pt, size: sz)
 }
 func frame(_ el: AXUIElement) -> CGRect? {
-    guard let p = attr(el, kAXPositionAttribute), let s = attr(el, kAXSizeAttribute) else { return nil }
-    var pt = CGPoint.zero, sz = CGSize.zero
-    guard AXValueGetValue(p as! AXValue, .cgPoint, &pt), AXValueGetValue(s as! AXValue, .cgSize, &sz) else { return nil }
-    return CGRect(origin: pt, size: sz)
+    frameOf(attr(el, kAXPositionAttribute), attr(el, kAXSizeAttribute))
 }
 
 let INTERACTIVE: Set<String> = ["AXButton", "AXTextField", "AXTextArea", "AXSearchField", "AXSecureTextField", "AXCheckBox", "AXRadioButton",
@@ -195,7 +201,7 @@ func axWindow(_ app: AXUIElement, _ w: Win?) -> AXUIElement? {
         // Windows stacked at the same size (Safari's often are): the title tells them apart.
         if let m = same.first(where: { str($0, kAXTitleAttribute) == w.title }) ?? same.first { return m }
     }
-    if let f = attr(app, kAXFocusedWindowAttribute) { return (f as! AXUIElement) }
+    if let f = asAXEl(attr(app, kAXFocusedWindowAttribute)) { return f }
     return all.first
 }
 
@@ -232,7 +238,7 @@ func bringToFront(_ w: Win, _ app: AXUIElement, raise: Bool = true) -> Bool {
 func nearbyLabel(_ e: AXUIElement) -> String? {
     var cur = e
     for _ in 0..<3 {
-        guard let parent = attr(cur, kAXParentAttribute).map({ $0 as! AXUIElement }),
+        guard let parent = asAXEl(attr(cur, kAXParentAttribute)),
               let kids = attr(parent, kAXChildrenAttribute) as? [AXUIElement],
               let at = kids.firstIndex(where: { CFEqual($0, cur) }) else { return nil }
         for sib in kids[..<at].reversed() {
@@ -257,7 +263,7 @@ func walk(_ app: AXUIElement, _ w: Win? = nil, limit: Int = 260) -> [(AXUIElemen
     guard let root = axWindow(app, w) else { return [] }
     let view = w.map { CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h) } ?? frame(root) ?? .infinite
     var found: [(AXUIElement, [String: Any])] = [], hidden: [(AXUIElement, [String: Any])] = []
-    var stack: [(AXUIElement, Int)] = [(root as! AXUIElement, 0)]
+    var stack: [(AXUIElement, Int)] = [(root, 0)]
     var visited = 0
     while let (el, depth) = stack.popLast(), found.count < limit, visited < 8000 {
         visited += 1
@@ -341,7 +347,7 @@ func inDialog(_ e: AXUIElement) -> Bool {
     for _ in 0..<40 {
         guard let c = cur else { return false }
         if isModal(str(c, kAXRoleAttribute) ?? "", str(c, kAXSubroleAttribute) ?? "") { return true }
-        cur = attr(c, kAXParentAttribute).map { $0 as! AXUIElement }
+        cur = asAXEl(attr(c, kAXParentAttribute))
     }
     return false
 }
@@ -382,12 +388,12 @@ func pressText(_ e: AXUIElement) -> Bool {
     // Words inside a button or link (a web "Sign in" button holds a text "Sign in"): press the button itself. Safari
     // reports pressing the inner text as done but never submits the form, so the login silently didn't happen.
     if ["AXStaticText", "AXImage", "AXHeading", "AXGroup"].contains(str(e, kAXRoleAttribute) ?? "") {
-        var up = attr(e, kAXParentAttribute).map { $0 as! AXUIElement }
+        var up = asAXEl(attr(e, kAXParentAttribute))
         for _ in 0..<3 {
             guard let c = up else { break }
             if ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXTab", "AXCheckBox", "AXRadioButton"].contains(str(c, kAXRoleAttribute) ?? ""),
                AXUIElementPerformAction(c, kAXPressAction as CFString) == .success { return true }
-            up = attr(c, kAXParentAttribute).map { $0 as! AXUIElement }
+            up = asAXEl(attr(c, kAXParentAttribute))
         }
     }
     var cur: AXUIElement? = e
@@ -402,7 +408,7 @@ func pressText(_ e: AXUIElement) -> Bool {
         var names: CFArray?
         if AXUIElementCopyActionNames(c, &names) == .success, let n = names as? [String], n.contains(kAXPressAction as String),
            AXUIElementPerformAction(c, kAXPressAction as CFString) == .success { return true }
-        cur = attr(c, kAXParentAttribute).map { $0 as! AXUIElement }
+        cur = asAXEl(attr(c, kAXParentAttribute))
     }
     return false
 }
@@ -416,11 +422,11 @@ func risky(_ s: String) -> Bool { RISKY.firstMatch(in: s, range: NSRange(s.start
 /// Text fields inside web pages (browsers, Electron apps) ignore a value set through accessibility:
 /// the page never hears about it and submits an empty field. Those need real keystrokes.
 func inWebPage(_ e: AXUIElement) -> Bool {
-    var cur = attr(e, kAXParentAttribute).map { $0 as! AXUIElement }
+    var cur = asAXEl(attr(e, kAXParentAttribute))
     for _ in 0..<40 {
         guard let c = cur else { return false }
         if str(c, kAXRoleAttribute) == "AXWebArea" { return true }
-        cur = attr(c, kAXParentAttribute).map { $0 as! AXUIElement }
+        cur = asAXEl(attr(c, kAXParentAttribute))
     }
     return false
 }
@@ -477,7 +483,7 @@ func fieldFor(_ app: AXUIElement, _ w: Win, _ controls: [(AXUIElement, [String: 
 }
 
 /// The element that has keyboard focus in this app, if any.
-func focusedEl(_ app: AXUIElement) -> AXUIElement? { attr(app, kAXFocusedUIElementAttribute).map { $0 as! AXUIElement } }
+func focusedEl(_ app: AXUIElement) -> AXUIElement? { asAXEl(attr(app, kAXFocusedUIElementAttribute)) }
 
 /// Somewhere typing goes into text: a field, or anything whose value can be edited.
 func isEditable(_ e: AXUIElement?) -> Bool {
@@ -569,8 +575,9 @@ func typeInto(_ app: AXUIElement, _ e: AXUIElement, _ text: String) -> (ok: Bool
         for (seg, part) in pairs {
             if let seg { click(CGPoint(x: seg.1.midX, y: seg.1.midY)); Thread.sleep(forTimeInterval: 0.08) }
             for ch in part {
-                guard let k = digitKey[ch] else { continue }
-                let d = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: true)!, u = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: false)!
+                guard let k = digitKey[ch],
+                      let d = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: true),
+                      let u = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: false) else { continue }
                 d.flags = []; u.flags = []
                 send(d); send(u)
                 Thread.sleep(forTimeInterval: 0.03)
@@ -617,7 +624,7 @@ func findOption(_ app: AXUIElement, _ w: Win, _ option: String, excluding: AXUIE
 }
 
 /// The frame of the window an element is in.
-func axWindowFrame(_ e: AXUIElement) -> CGRect? { attr(e, kAXWindowAttribute).flatMap { frame($0 as! AXUIElement) } }
+func axWindowFrame(_ e: AXUIElement) -> CGRect? { asAXEl(attr(e, kAXWindowAttribute)).flatMap { frame($0) } }
 
 /// Of many matches (every post's "Reply" button), the one that belongs with the anchor text: the first one at
 /// or below the anchor's top, nearest first; if none is below, the nearest one above.
@@ -635,7 +642,7 @@ func anchorFrame(_ app: AXUIElement, _ w: Win, _ near: String) -> CGRect? {
 func optionText(_ el: AXUIElement) -> [String] { [str(el, kAXTitleAttribute), str(el, kAXValueAttribute), str(el, kAXDescriptionAttribute)].compactMap { $0 }.map(fold) }
 func isInside(_ el: AXUIElement, _ ancestor: AXUIElement) -> Bool {
     var cur: AXUIElement? = el
-    for _ in 0..<12 { guard let c = cur else { return false }; if CFEqual(c, ancestor) { return true }; cur = attr(c, kAXParentAttribute).map { $0 as! AXUIElement } }
+    for _ in 0..<12 { guard let c = cur else { return false }; if CFEqual(c, ancestor) { return true }; cur = asAXEl(attr(c, kAXParentAttribute)) }
     return false
 }
 /// The list a dropdown opened: the on-screen list, menu or table nearest below the dropdown (or above it).
@@ -734,7 +741,7 @@ func scrollToText(_ app: AXUIElement, _ w: Win, _ q: String) -> Bool {
     for _ in 0..<4 {
         guard let c = cur else { break }
         if AXUIElementPerformAction(c, "AXScrollToVisible" as CFString) == .success { Thread.sleep(forTimeInterval: 0.35); return true }
-        cur = attr(c, kAXParentAttribute).map { $0 as! AXUIElement }
+        cur = asAXEl(attr(c, kAXParentAttribute))
     }
     return false
 }
@@ -1040,8 +1047,8 @@ func bgClick(_ pid: pid_t, _ p: CGPoint) -> Bool {
         var names: CFArray?
         if small(cur), AXUIElementCopyActionNames(cur, &names) == .success, let n = names as? [String], n.contains(kAXPressAction as String),
            AXUIElementPerformAction(cur, kAXPressAction as CFString) == .success { return true }
-        guard let up = attr(cur, kAXParentAttribute) else { return false }
-        cur = up as! AXUIElement
+        guard let up = asAXEl(attr(cur, kAXParentAttribute)) else { return false }
+        cur = up
     }
     return false
 }
@@ -1109,7 +1116,8 @@ func giveBack() {
 /// Saves the document in that window without bringing its app forward: AppleScript's save, which document-based
 /// apps (TextEdit, Pages, Numbers, Preview…) support. Only documents that already have a file (no Save dialog).
 func saveInBackground(_ w: Win) -> Bool {
-    guard let bundle = NSRunningApplication(processIdentifier: w.pid)?.bundleIdentifier else { return false }
+    guard let bundle = NSRunningApplication(processIdentifier: w.pid)?.bundleIdentifier,
+          bundle.range(of: #"^[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil else { return false }
     // The window's own file, from its accessibility info: matches the right document even when several share a name.
     // TextEdit saves but often never answers the save event, so don't wait for a reply: watch the file change instead.
     if let axw = axWindow(axApp(w), w), let doc = str(axw, "AXDocument"), let url = URL(string: doc), url.isFileURL {
@@ -1179,8 +1187,8 @@ func pressMenuShortcut(_ app: AXUIElement, _ combo: String, press: Bool = true) 
     guard let key = parts.last, key.count == 1, parts.contains(where: { ["cmd", "command", "meta", "super"].contains($0) }) else { return .notFound }
     let shift = parts.contains("shift"), opt = parts.contains { ["opt", "option", "alt"].contains($0) }, ctrl = parts.contains { ["ctrl", "control"].contains($0) }
     let want = (shift ? 1 : 0) | (opt ? 2 : 0) | (ctrl ? 4 : 0)
-    guard let bar = attr(app, kAXMenuBarAttribute) else { return .notFound }
-    var stack: [(AXUIElement, Int)] = [(bar as! AXUIElement, 0)]
+    guard let bar = asAXEl(attr(app, kAXMenuBarAttribute)) else { return .notFound }
+    var stack: [(AXUIElement, Int)] = [(bar, 0)]
     var visited = 0, greyed = false
     while let (el, d) = stack.popLast(), visited < 3000 {
         visited += 1
@@ -1197,7 +1205,8 @@ func pressMenuShortcut(_ app: AXUIElement, _ combo: String, press: Bool = true) 
 func typeText(_ s: String) {
     for chunk in Array(s.utf16).chunked(16) {
         var u = chunk
-        let d = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true)!, up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false)!
+        guard let d = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true),
+              let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false) else { continue }
         d.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u)
         up.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u)
         d.flags = []; up.flags = []
@@ -1242,8 +1251,9 @@ func pressKey(_ combo: String) -> Bool {
         default: key = KEYS[part]
         }
     }
-    guard let k = key else { return false }
-    let d = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: true)!, u = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: false)!
+    guard let k = key,
+          let d = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: true),
+          let u = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: false) else { return false }
     d.flags = flags; u.flags = flags
     send(d); send(u)
     Thread.sleep(forTimeInterval: 0.05)
@@ -1255,8 +1265,11 @@ func click(_ p: CGPoint) {
         withRealCursor { click(p) }
         return
     }
+    // Re-verify right before clicking: a HANDS_OFF window may have appeared during the idle wait.
+    if let fp = frontPid(), handsOff(fp) != nil { return }
+    if let under = windows().first(where: { CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h).contains(p) }), handsOff(under.pid) != nil { return }
     for t in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-        let e = CGEvent(mouseEventSource: src, mouseType: t, mouseCursorPosition: p, mouseButton: .left)!
+        guard let e = CGEvent(mouseEventSource: src, mouseType: t, mouseCursorPosition: p, mouseButton: .left) else { return }
         e.flags = []
         e.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: 0.04)
@@ -1272,13 +1285,17 @@ let HANDS_OFF: [String: String] = [
     "com.apple.keychainaccess": "Keychain Access", "com.apple.Passwords": "Passwords", "com.apple.ScriptEditor2": "Script Editor",
     "com.apple.Automator": "Automator", "com.apple.systempreferences": "System Settings", "com.apple.Settings": "System Settings",
     "com.1password.1password": "1Password", "com.agilebits.onepassword7": "1Password", "com.bitwarden.desktop": "Bitwarden",
+    "org.keepassxc.keepassxc": "KeePassXC", "com.apple.Spotlight": "Spotlight",
     "com.apple.dt.Xcode": "Xcode", "com.apple.Console": "Console", "com.apple.ActivityMonitor": "Activity Monitor",
     "com.apple.DiskUtility": "Disk Utility", "com.apple.MigrateAssistant": "Migration Assistant", "com.apple.installer": "Installer",
 ]
+let HANDS_OFF_EXE: Set<String> = ["terminal", "iterm2", "alacritty", "kitty", "ghostty", "wezterm-gui", "wezterm", "warp", "hyper", "rio", "xterm", "urxvt", "sh", "bash", "zsh", "fish", "tmux", "ssh"]
 
 func handsOff(_ pid: pid_t) -> String? {
-    guard let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier else { return nil }
-    return HANDS_OFF[id]
+    guard let app = NSRunningApplication(processIdentifier: pid) else { return nil }
+    if let id = app.bundleIdentifier { return HANDS_OFF[id] }
+    if let exe = app.executableURL?.lastPathComponent.lowercased(), HANDS_OFF_EXE.contains(exe) { return exe }
+    return nil
 }
 
 // ---------- permission guide ----------
@@ -1662,8 +1679,7 @@ case "front":
     let ax = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(ax, 0.25)
     var title = wins.first { $0.pid == pid }?.title ?? ""
-    if let w = attr(ax, kAXFocusedWindowAttribute) {
-        let win = w as! AXUIElement
+    if let win = asAXEl(attr(ax, kAXFocusedWindowAttribute)) {
         if let t = str(win, kAXTitleAttribute) { title = t }
         // Browsers put the address on the window (Safari) or on the web area inside it (Chromium browsers).
         if BROWSERS.contains(app.localizedName ?? "") {
@@ -2138,7 +2154,8 @@ case "act":
                     last = pageText(app, w, cap: 4000).joined(separator: "|")
                     if last == before { usedRealCursor = true; fgActive = false }
                 }
-                if BG, usedRealCursor, !fgActive, withRealCursor({ true }) == nil { usedRealCursor = false }
+                // The real cursor couldn't be taken (the user is using the mouse): stop here instead of looping for 25 s.
+                if BG, usedRealCursor, !fgActive, withRealCursor({ true }) == nil { usedRealCursor = false; done.append("couldn't scroll further: the mouse is in use"); controls = walk(app, w); continue }
                 while Date() < deadline, same < 2 {
                     for _ in 0..<4 {
                         moveTo(p)
@@ -2250,6 +2267,7 @@ case "secret-set":
         var add = secretQuery(name)
         add[kSecValueData as String] = data
         add[kSecAttrLabel as String] = "Jarvis (\(name))"
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         st = SecItemAdd(add as CFDictionary, nil)
     }
     guard st == errSecSuccess else { fail("keychain save failed (\(st))") }

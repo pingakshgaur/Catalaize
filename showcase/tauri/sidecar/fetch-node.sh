@@ -26,13 +26,16 @@ BASE="https://nodejs.org/dist/$NODE_VERSION"
 echo "fetch-node: $NAME" >&2
 curl -fsSL --retry 3 -o "$TMP/$NAME.$EXT" "$BASE/$NAME.$EXT"
 curl -fsSL --retry 3 -o "$TMP/SHASUMS256.txt" "$BASE/SHASUMS256.txt"
-WANT="$(grep "  $NAME.$EXT\$" "$TMP/SHASUMS256.txt" | cut -d' ' -f1)"
+WANT="$(grep "  $(printf '%s' "$NAME.$EXT" | sed 's/[.[\*^$]/\\&/g')\$" "$TMP/SHASUMS256.txt" | cut -d' ' -f1)"
 if command -v sha256sum >/dev/null; then GOT="$(sha256sum "$TMP/$NAME.$EXT" | cut -d' ' -f1)"; else GOT="$(shasum -a 256 "$TMP/$NAME.$EXT" | cut -d' ' -f1)"; fi
 [ -n "$WANT" ] && [ "$WANT" = "$GOT" ] || { echo "fetch-node: checksum mismatch for $NAME.$EXT" >&2; exit 1; }
 case "$EXT" in
   zip)
     if command -v unzip >/dev/null; then unzip -q "$TMP/$NAME.$EXT" "$NAME/node.exe" -d "$TMP"
-    else powershell -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$TMP/$NAME.$EXT" 2>/dev/null || echo "$TMP/$NAME.$EXT")' -DestinationPath '$(cygpath -w "$TMP" 2>/dev/null || echo "$TMP")'"; fi
+    else
+      ZIP_W="$(cygpath -w "$TMP/$NAME.$EXT" 2>/dev/null || echo "$TMP/$NAME.$EXT")"; DEST_W="$(cygpath -w "$TMP" 2>/dev/null || echo "$TMP")"
+      # Paths go through the environment, so a quote in a user name (O'Brien) can't break the command.
+      ZIP_W="$ZIP_W" DEST_W="$DEST_W" powershell -NoProfile -Command 'Expand-Archive -LiteralPath $env:ZIP_W -DestinationPath $env:DEST_W'; fi
     cp "$TMP/$NAME/node.exe" "$OUT" ;;
   *)
     tar -xf "$TMP/$NAME.$EXT" -C "$TMP" "$NAME/bin/node"

@@ -78,5 +78,15 @@ console.log('askbar tests: passed');
   bar.close();
   open(); ta.value = '   '; now = 3000; ta.on.blur();
   open(); assert.equal(bar.value, '', 'nothing but spaces is not kept');
+  bar.close();
+  // Regression: a single stray blur right after open (< 120ms) retries focus once; a second blur closes normally.
+  now = 4000; let leftBefore = left;
+  open();
+  now = 4050; ta.on.blur();
+  assert.equal(left, leftBefore, 'first stray blur within 120ms retries focus');
+  assert.equal(bar.isOpen, true);
+  now = 4080; ta.on.blur();
+  assert.equal(left, leftBefore + 1, 'second blur closes instead of trapping focus');
+  assert.equal(bar.isOpen, false);
   console.log('askbar click-away tests: passed');
 }

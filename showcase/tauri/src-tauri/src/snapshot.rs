@@ -27,6 +27,9 @@ pub(crate) fn watch_screenshots(app: AppHandle) {
         let mut faded = false;
         loop {
             thread::sleep(Duration::from_millis(100));
+            if crate::sidecar::QUITTING.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             let fade = screenshot_on_screen();
             // Re-applied while fading, so overlays rebuilt mid-screenshot (a display change) fade too.
             if fade || fade != faded {
@@ -75,15 +78,16 @@ pub(crate) unsafe fn ns_string(s: &std::ffi::CStr) -> *mut AnyObject {
 }
 
 fn set_overlay_alpha(app: &AppHandle, alpha: f64) {
-    let ptrs: Vec<usize> = app
-        .webview_windows()
-        .into_iter()
-        .filter(|(label, _)| super::is_overlay(label))
-        .filter_map(|(_, w)| w.ns_window().ok().map(|p| p as usize))
-        .collect();
+    // Resolve NSWindow handles on the main thread right before calling setAlphaValue so a
+    // concurrently destroyed overlay can never be dereferenced (use-after-free).
+    let app2 = app.clone();
     let _ = app.run_on_main_thread(move || unsafe {
-        for p in ptrs {
-            let _: () = msg_send![p as *mut AnyObject, setAlphaValue: alpha];
+        for (label, w) in app2.webview_windows() {
+            if super::is_overlay(&label) {
+                if let Ok(p) = w.ns_window() {
+                    let _: () = msg_send![p as *mut AnyObject, setAlphaValue: alpha];
+                }
+            }
         }
     });
 }

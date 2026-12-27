@@ -336,3 +336,20 @@ console.log('store tests: all passed');
   assert.equal(fs.readFileSync(mem, 'utf8'), newer, 'newer memory.json left untouched');
   console.log('downgrade guard: passed');
 }
+
+// Regression: non-Latin facts keep distinct keys instead of all collapsing to empty string, and NaN timestamps never hang nextOccurrence.
+{
+  const data = fs.mkdtempSync(path.join(TMP, 'unicode-'));
+  const prev = process.env.JARVIS_DATA_DIR;
+  process.env.JARVIS_DATA_DIR = data;
+  const U = await import(STORE + '?unicode');
+  if (prev === undefined) delete process.env.JARVIS_DATA_DIR; else process.env.JARVIS_DATA_DIR = prev;
+  await U.addFact('東京に住んでいる');
+  await U.addFact('猫が好き');
+  await U.addFact('مرحبا بالعالم');
+  assert.equal(U.listFacts().length, 3, 'distinct non-Latin facts do not overwrite each other');
+  await U.addFact('東京に住んでいる！');
+  assert.equal(U.listFacts().length, 3, 'near-duplicate non-Latin fact deduplicates');
+  assert.equal(U.nextOccurrence({ months: 1 }, NaN, Date.now()), null, 'NaN start does not hang nextOccurrence');
+  console.log('non-latin facts & nextOccurrence guard: passed');
+}

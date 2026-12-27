@@ -71,8 +71,10 @@ export class FishVoice {
       if (this.state === 'done') return;
       this.state = this.state === 'ending' ? 'ending' : 'open';
       this.clear();
-      ws.send(encode({ event: 'start', request: startRequest(this.voice, this.rate) }));
-      for (const m of this.queue.splice(0)) ws.send(m);
+      try {
+        ws.send(encode({ event: 'start', request: startRequest(this.voice, this.rate) }));
+        for (const m of this.queue.splice(0)) ws.send(m);
+      } catch (e) { return this.fail(e instanceof Error ? e : new Error(String(e))); }
       if (this.said) this.arm(this.audioTimeout, 'Fish Audio stopped sending audio');
     };
     ws.onmessage = (e) => {
@@ -80,11 +82,14 @@ export class FishVoice {
       let m;
       try { m = decode(new Uint8Array(e.data)); } catch { return; }
       if (m.event === 'audio' && m.audio?.length) {
-        this.heard = true;
-        // Audio is flowing: after the last sentence, keep watching until it finishes; before that, the gap until
-        // the next sentence is the model thinking (or a tool running), which can be long and is fine.
-        if (this.state === 'ending') this.arm(this.audioTimeout, 'Fish Audio stopped sending audio'); else this.clear();
-        this.onAudio?.(this.whole(m.audio));
+        const pcm = this.whole(m.audio);
+        if (pcm.length) {
+          this.heard = true;
+          // Audio is flowing: after the last sentence, keep watching until it finishes; before that, the gap until
+          // the next sentence is the model thinking (or a tool running), which can be long and is fine.
+          if (this.state === 'ending') this.arm(this.audioTimeout, 'Fish Audio stopped sending audio'); else this.clear();
+          this.onAudio?.(pcm);
+        }
       } else if (m.event === 'finish') {
         if (m.reason === 'error') return this.fail(new Error('Fish Audio could not finish speaking'));
         this.finish();
@@ -97,7 +102,9 @@ export class FishVoice {
 
   send(msg) {
     const m = encode(msg);
-    if (this.state === 'open' || (this.state === 'ending' && this.ws?.readyState === 1)) this.ws.send(m); else this.queue.push(m);
+    if (this.state === 'open' || (this.state === 'ending' && this.ws?.readyState === 1)) {
+      try { this.ws.send(m); } catch (e) { this.fail(e instanceof Error ? e : new Error(String(e))); }
+    } else this.queue.push(m);
   }
 
   say(text) {
