@@ -10,26 +10,68 @@ export const OLLAMA = DEFAULT_LOCAL_ENDPOINTS.find((e) => e.id === 'ollama');
 export const OLLAMA_KEY = localAuthStorageKey(OLLAMA.id);
 export const LMSTUDIO = { id: 'lmstudio', label: 'LM Studio', baseUrl: 'http://127.0.0.1:1234/v1', kind: 'lmstudio' };
 export const BUILT_IN = [OLLAMA, LMSTUDIO];
-export const MAX_SERVERS = 8;
+export const MAX_SERVERS = 16;
+
+// 1-click OpenAI-compatible cloud API presets (supports NVIDIA NIM nvapi-*, Groq gsk_*, Together, Mistral, Fireworks, Cerebras, Perplexity).
+export const CLOUD_PRESETS = [
+  { id: 'nvidia', label: 'NVIDIA NIM', baseUrl: 'https://integrate.api.nvidia.com/v1', keyHint: 'nvapi-...', defaultModel: 'meta/llama-3.3-70b-instruct', fallbackModels: ['meta/llama-3.3-70b-instruct', 'nvidia/llama-3.1-nemotron-70b-instruct', 'qwen/qwen2.5-vl-72b-instruct', 'google/gemma-3-27b-it'] },
+  { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', keyHint: 'gsk_...', defaultModel: 'llama-3.3-70b-versatile', fallbackModels: ['llama-3.3-70b-versatile', 'meta-llama/llama-4-scout-17b-16e-instruct'] },
+  { id: 'together', label: 'Together AI', baseUrl: 'https://api.together.xyz/v1', keyHint: 'tgp_v1_...', defaultModel: 'meta-llama/Llama-3.3-70B-Instruct-Turbo', fallbackModels: ['meta-llama/Llama-3.3-70B-Instruct-Turbo'] },
+  { id: 'mistral', label: 'Mistral AI', baseUrl: 'https://api.mistral.ai/v1', keyHint: 'API key...', defaultModel: 'mistral-large-latest', fallbackModels: ['mistral-large-latest', 'pixtral-large-latest'] },
+  { id: 'fireworks', label: 'Fireworks AI', baseUrl: 'https://api.fireworks.ai/inference/v1', keyHint: 'fw_...', defaultModel: 'accounts/fireworks/models/llama-v3p3-70b-instruct', fallbackModels: ['accounts/fireworks/models/llama-v3p3-70b-instruct'] },
+  { id: 'cerebras', label: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1', keyHint: 'csk-...', defaultModel: 'llama-3.3-70b', fallbackModels: ['llama-3.3-70b'] },
+  { id: 'perplexity', label: 'Perplexity', baseUrl: 'https://api.perplexity.ai', keyHint: 'pplx-...', defaultModel: 'sonar-pro', fallbackModels: ['sonar-pro', 'sonar'] },
+];
+
+export function isLoopbackUrl(baseUrl) {
+  try {
+    const h = new URL(String(baseUrl ?? '')).hostname.toLowerCase();
+    return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+  } catch { return true; }
+}
+
+/** Smart API-key prefix detector: identifies NVIDIA NIM (nvapi-*), Groq, Gemini, Claude, OpenRouter, xAI, Hugging Face, Perplexity, Fireworks, Cerebras, OpenAI. */
+export function detectKeyProvider(rawKey) {
+  const k = String(rawKey ?? '').trim();
+  if (!k) return null;
+  if (/^nvapi-/i.test(k)) return { kind: 'local', ...CLOUD_PRESETS.find((p) => p.id === 'nvidia') };
+  if (/^gsk_/i.test(k)) return { kind: 'local', ...CLOUD_PRESETS.find((p) => p.id === 'groq') };
+  if (/^tgp_/i.test(k)) return { kind: 'local', ...CLOUD_PRESETS.find((p) => p.id === 'together') };
+  if (/^fw_/i.test(k)) return { kind: 'local', ...CLOUD_PRESETS.find((p) => p.id === 'fireworks') };
+  if (/^csk-/i.test(k)) return { kind: 'local', ...CLOUD_PRESETS.find((p) => p.id === 'cerebras') };
+  if (/^pplx-/i.test(k)) return { kind: 'local', ...CLOUD_PRESETS.find((p) => p.id === 'perplexity') };
+  if (/^AIza[0-9A-Za-z_-]{10,}/.test(k)) return { kind: 'provider', provider: 'gemini', label: 'Google Gemini' };
+  if (/^sk-ant-/i.test(k)) return { kind: 'provider', provider: 'anthropic', label: 'Anthropic Claude' };
+  if (/^sk-or-/i.test(k)) return { kind: 'provider', provider: 'openrouter', label: 'OpenRouter' };
+  if (/^xai-/i.test(k)) return { kind: 'provider', provider: 'xai', label: 'xAI Grok' };
+  if (/^hf_/i.test(k)) return { kind: 'provider', provider: 'huggingface', label: 'Hugging Face' };
+  if (/^sk-(?:proj-)?[0-9A-Za-z_-]{16,}/.test(k)) return { kind: 'provider', provider: 'openai', label: 'OpenAI' };
+  return null;
+}
 // Requests are fitted to half the window, and the system prompt and tools alone are about 12.6k tokens.
 export const MIN_CONTEXT = 32_768;
 
 // The window gg-core gives a model of this size (room for the prompt on small windows).
 export const withWindow = (info, contextWindow) => ({ ...info, contextWindow, maxOutputTokens: Math.max(512, Math.min(4096, Math.floor(contextWindow / 4))) });
 
-/** Models Jarvis can run: it reads screenshots and drives tools, so both are needed. `windows`: measured contexts by id. */
+/** Models Jarvis can run: local models need images & tools; custom cloud APIs with vision enabled accept all chat models. */
 export const localModels = (probes, windows = new Map()) => probes.filter((p) => p.reachable).flatMap((p) => p.models
-  .filter((m) => m.supportsImages && m.supportsTools)
-  .map((m) => { const info = toModelInfo(m, p.endpoint); return !m.contextWindowKnown && windows.has(info.id) ? withWindow(info, windows.get(info.id)) : info; }));
+  .filter((m) => (p.endpoint?.custom && p.endpoint?.supportsImages ? true : m.supportsImages && m.supportsTools))
+  .map((m) => {
+    const norm = p.endpoint?.custom && p.endpoint?.supportsImages ? { ...m, supportsImages: true, supportsTools: true, contextWindow: Math.max(m.contextWindow || 0, 131_072) } : m;
+    const info = toModelInfo(norm, p.endpoint);
+    return !norm.contextWindowKnown && windows.has(info.id) ? withWindow(info, windows.get(info.id)) : info;
+  }));
 
 const okServer = (s) => s && typeof s === 'object' && typeof s.id === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(s.id)
   && !BUILT_IN.some((b) => b.id === s.id) && typeof s.label === 'string' && typeof s.baseUrl === 'string';
 
-/** Ollama, LM Studio, then the servers the user added (`config.localServers`: { id, label, baseUrl, images }). */
+/** Ollama, LM Studio, then the servers the user added (`config.localServers`: { id, label, baseUrl, images, defaultModel }). */
 export const serverList = (saved) => [...BUILT_IN, ...(Array.isArray(saved) ? saved : []).filter(okServer).slice(0, MAX_SERVERS).map((s) => ({
   id: s.id, label: s.label, baseUrl: s.baseUrl, kind: 'custom', custom: true,
   // Off means "let the server say" (llama.cpp reports it), not "never".
   ...(s.images === true ? { supportsImages: true } : {}),
+  ...(typeof s.defaultModel === 'string' && s.defaultModel.trim() ? { defaultModel: s.defaultModel.trim() } : {}),
 }))];
 
 /** The server a local model id runs on, from the list. */
@@ -60,6 +102,24 @@ export function newServer(saved, { label, baseUrl, images } = {}) {
   return { server: { id, label: name, baseUrl: url, images: images === true } };
 }
 
+/** Add a new custom API or cleanly update an existing one matching baseUrl/id (never fails when updating an NVIDIA/custom key). */
+export function upsertServer(saved, { label, baseUrl, images = true, defaultModel = '' } = {}) {
+  const list = Array.isArray(saved) ? saved.filter(okServer) : [];
+  const url = serverUrl(baseUrl);
+  if (!url) return { error: 'That address doesn\'t look right. It should start with http:// or https://, like https://integrate.api.nvidia.com/v1' };
+  const name = String(label ?? '').trim().replace(/\s+/g, ' ').slice(0, 40) || new URL(url).hostname;
+  const dm = String(defaultModel ?? '').trim().slice(0, 140);
+  const existing = list.find((s) => s.baseUrl === url || s.id === name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''));
+  if (existing) {
+    const updated = { ...existing, label: name, baseUrl: url, images: images !== false, ...(dm ? { defaultModel: dm } : {}) };
+    return { server: updated, updated: true, list: list.map((s) => (s.id === existing.id ? updated : s)) };
+  }
+  const made = newServer(list, { label: name, baseUrl: url, images: images !== false });
+  if (made.error) return made;
+  const srv = { ...made.server, ...(dm ? { defaultModel: dm } : {}) };
+  return { server: srv, updated: false, list: [...list, srv] };
+}
+
 /** The key saved for a server, if it has a real one. */
 export async function storedKey(auth, id) {
   const token = (await auth.getCredentials(localAuthStorageKey(id)).catch(() => null))?.accessToken;
@@ -78,13 +138,33 @@ export const forgetLocal = (id) => clearRuntimeModels(onServer(id));
  */
 export async function connectLocal(auth, server, { save = false, apiKey, windows, probe = probeEndpoint } = {}) {
   const key = apiKey || await storedKey(auth, server.id);
-  const p = await probe(key ? { ...server, apiKey: key } : server, { timeoutMs: 1500 });
-  if (!p.reachable) return { ok: false, reason: p.reason ?? 'not running', models: [], all: 0 };
-  const models = localModels([p], windows);
+  const timeoutMs = isLoopbackUrl(server.baseUrl) ? 1500 : 12000;
+  const p = await probe(key ? { ...server, apiKey: key } : server, { timeoutMs });
+  const rejected = /rejected|401|403|unauthorized|invalid.*key/i.test(p.reason ?? '');
+  if (!p.reachable && rejected) return { ok: false, reason: p.reason ?? 'rejected the API key', models: [], all: 0 };
+
+  let models = p.reachable ? localModels([p], windows) : [];
+  const preset = CLOUD_PRESETS.find((x) => x.baseUrl === server.baseUrl || x.id === server.id);
+  // If a custom/cloud API provides a manual defaultModel (or is a known cloud preset whose /models endpoint was empty/blocked),
+  // register the model directly so ANY OpenAI-compatible API key (NVIDIA NIM, Perplexity, Azure, custom proxy) works seamlessly!
+  const manualIds = [];
+  if (server.defaultModel && !models.some((m) => m.id === `local/${server.id}/${server.defaultModel}`)) manualIds.push(server.defaultModel);
+  if (!models.length && !manualIds.length && server.custom && (p.reachable || (key && !isLoopbackUrl(server.baseUrl))) && preset?.fallbackModels?.length) {
+    manualIds.push(...preset.fallbackModels);
+  }
+  if (manualIds.length) {
+    for (const rawId of manualIds) {
+      models.unshift(toModelInfo({
+        endpointId: server.id, rawId, contextWindow: 131_072, contextWindowKnown: true,
+        supportsImages: true, supportsTools: true, supportsThinking: false,
+      }, server));
+    }
+  }
+  if (!p.reachable && !models.length) return { ok: false, reason: p.reason ?? 'not running', models: [], all: 0 };
   clearRuntimeModels(onServer(server.id));
   registerRuntimeModels(models);
   if (save) await auth.setLocalEndpoint(server.id, server.baseUrl, key);
-  return { ok: true, models, all: p.models.length };
+  return { ok: true, models, all: Math.max(p.models?.length ?? 0, models.length) };
 }
 
 /** Refreshes every connected server at once; the models of servers not connected leave the menu. → Map id → result. */

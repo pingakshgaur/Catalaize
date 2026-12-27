@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { LOCAL_API_KEY_PLACEHOLDER, getAuthStorageKeys, getModel, getModelsForProvider } from '@kenkaiiii/gg-core';
 import {
-  LMSTUDIO, MAX_SERVERS, MIN_CONTEXT, OLLAMA, OLLAMA_KEY, connectLocal, contextNote, downNote, forgetLocal, localModels, newServer, noModelsNote,
-  serverFor, serverList, serverUrl, syncLocal,
+  CLOUD_PRESETS, LMSTUDIO, MAX_SERVERS, MIN_CONTEXT, OLLAMA, OLLAMA_KEY, connectLocal, contextNote, detectKeyProvider, downNote, forgetLocal, isLoopbackUrl, localModels, newServer, noModelsNote,
+  serverFor, serverList, serverUrl, syncLocal, upsertServer,
 } from '../local.mjs';
 
 const model = (rawId, o = {}) => ({ rawId, endpointId: 'ollama', contextWindow: 4096, contextWindowKnown: false, supportsTools: true, supportsImages: true, supportsThinking: true, ...o });
@@ -139,5 +139,49 @@ assert.match(downNote(gpu, 'http://10.0.0.5:8000/v1 rejected the API key (HTTP 4
 assert.match(contextNote(4096, LMSTUDIO), /LM Studio gives this model only 4k.*Context Length/);
 assert.match(contextNote(8192, gpu), /GPU box says this model has only 8k/);
 assert.equal(contextNote(MIN_CONTEXT, gpu), '');
+
+// Universal & NVIDIA NIM brain API key tests: key detection, 12s cloud timeout, upsert existing server key, and fallback model registration.
+assert.equal(detectKeyProvider('nvapi-abc123XYZ')?.id, 'nvidia', 'nvapi-* auto-detects NVIDIA NIM');
+assert.equal(detectKeyProvider('nvapi-abc123XYZ')?.baseUrl, 'https://integrate.api.nvidia.com/v1');
+assert.equal(detectKeyProvider('gsk_1234567890')?.id, 'groq', 'gsk_* auto-detects Groq');
+assert.equal(detectKeyProvider('AIzaSyA12345678901234')?.provider, 'gemini');
+assert.equal(detectKeyProvider('sk-ant-api03-123456')?.provider, 'anthropic');
+assert.equal(detectKeyProvider('sk-or-v1-123456')?.provider, 'openrouter');
+assert.equal(isLoopbackUrl('http://127.0.0.1:11434/v1'), true);
+assert.equal(isLoopbackUrl('https://integrate.api.nvidia.com/v1'), false);
+
+// Upsert allows updating an existing NVIDIA server's API key cleanly instead of rejecting as duplicate.
+const nvList = [{ id: 'nvidia', label: 'NVIDIA', baseUrl: 'https://integrate.api.nvidia.com/v1', images: true }];
+const upNv = upsertServer(nvList, { label: 'NVIDIA NIM', baseUrl: 'https://integrate.api.nvidia.com/v1', images: true, defaultModel: 'meta/llama-3.3-70b-instruct' });
+assert.equal(upNv.updated, true, 'existing NVIDIA server is updated cleanly');
+assert.equal(upNv.list.length, 1);
+assert.equal(upNv.server.defaultModel, 'meta/llama-3.3-70b-instruct');
+
+// Cloud API probe uses 12s timeout and registers models even when /models omits supportsTools/supportsImages flags.
+let nvTimeout = 0;
+const nvServer = serverList(upNv.list).find((s) => s.id === 'nvidia');
+const nvRes = await connectLocal(auth2, nvServer, {
+  save: true,
+  apiKey: 'nvapi-test-key-0001',
+  probe: async (ep, opts) => {
+    nvTimeout = opts.timeoutMs;
+    return {
+      endpoint: ep, reachable: true,
+      models: [{ rawId: 'nvidia/llama-3.1-nemotron-70b-instruct', endpointId: 'nvidia', contextWindow: 8192, contextWindowKnown: false, supportsTools: false, supportsImages: true, supportsThinking: false }],
+    };
+  },
+});
+assert.equal(nvTimeout, 12000, 'NVIDIA cloud endpoint gets 12s probe timeout instead of 1.5s');
+assert.equal(nvRes.ok, true);
+assert.ok(nvRes.models.some((m) => m.id === 'local/nvidia/nvidia/llama-3.1-nemotron-70b-instruct'), 'NVIDIA models register even without supportsTools metadata');
+assert.ok(nvRes.models.some((m) => m.id === 'local/nvidia/meta/llama-3.3-70b-instruct'), 'manual defaultModel also registers cleanly');
+forgetLocal('nvidia');
+
+// Invalid API key (HTTP 401/403) is still properly rejected.
+const badKeyRes = await connectLocal(auth2, nvServer, {
+  save: true, apiKey: 'nvapi-invalid',
+  probe: async (ep) => ({ endpoint: ep, reachable: false, reason: 'HTTP 401 rejected the API key', models: [] }),
+});
+assert.equal(badKeyRes.ok, false, '401 invalid key is rejected');
 
 console.log('local: ok');

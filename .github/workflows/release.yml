@@ -23,6 +23,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      update_only:
+        description: 'Build & publish ONLY the lightweight Windows Update EXE (Catalaize-windows-x64-update.exe)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -53,6 +58,7 @@ jobs:
             bundles: appimage,deb,rpm
             beta: true
     runs-on: ${{ matrix.os }}
+    if: github.event_name != 'workflow_dispatch' || inputs.update_only != true || matrix.target == 'x86_64-pc-windows-msvc'
     continue-on-error: ${{ matrix.beta == true }}
     timeout-minutes: 60
     env:
@@ -183,8 +189,9 @@ jobs:
       # try to use, so those are unset.
       - name: Build (signed and notarized when the secrets are there)
         env:
-          TAURI_BUNDLES: ${{ matrix.bundles }}
-          JARVIS_BUNDLE_LOCAL_SPEECH: '1'
+          TAURI_BUNDLES: ${{ inputs.update_only == true && '' || matrix.bundles }}
+          JARVIS_BUNDLE_LOCAL_SPEECH: ${{ inputs.update_only == true && '0' || '1' }}
+          UPDATE_ONLY: ${{ inputs.update_only == true && '1' || '0' }}
           # Tauri skips the Finder layout step (background, icon spots) when CI=true; Actions runners can run it.
           TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
           # Signs the update bundles (minisign); the public half is plugins.updater.pubkey in tauri.conf.json.
@@ -196,12 +203,68 @@ jobs:
         run: |
           [ "$HAS_NOTARY" = true ] || unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
           [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-          ./build.sh release --target ${{ matrix.target }}
+          if [ "$UPDATE_ONLY" = "1" ]; then
+            ./build.sh release --target ${{ matrix.target }} --no-bundle
+          else
+            ./build.sh release --target ${{ matrix.target }}
+          fi
+
+      - name: Build lightweight Windows Update EXE
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ver = (Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          $makensis = @(
+            (Join-Path $env:LOCALAPPDATA 'tauri\NSIS\makensis.exe'),
+            'C:\Program Files (x86)\NSIS\makensis.exe',
+            'C:\Program Files\NSIS\makensis.exe'
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $makensis) { throw 'makensis.exe not found for building Catalaize-windows-x64-update.exe' }
+          New-Item -ItemType Directory -Force "src-tauri/target/${{ matrix.target }}/release/bundle/update" | Out-Null
+          $out = (Resolve-Path "src-tauri/target/${{ matrix.target }}/release/bundle/update").Path + '\Catalaize-windows-x64-update.exe'
+          & $makensis "/DAPP_VERSION=$ver" "/DOUT_FILE=$out" "update-win.nsi"
+          if ($LASTEXITCODE) { throw "makensis failed with exit code $LASTEXITCODE" }
+          $mb = [math]::Round((Get-Item $out).Length / 1MB, 2)
+          Write-Host "Built lightweight Windows Update EXE: $out ($mb MB)"
+
+      - name: Smoke test the Windows Update EXE
+        if: runner.os == 'Windows' && inputs.update_only == true
+        shell: pwsh
+        run: |
+          $upd = "src-tauri/target/${{ matrix.target }}/release/bundle/update/Catalaize-windows-x64-update.exe"
+          if (-not (Test-Path $upd)) { throw 'Update EXE was not built' }
+          $mockDir = Join-Path $env:RUNNER_TEMP 'catalaize-existing-install'
+          New-Item -ItemType Directory -Force (Join-Path $mockDir 'local-speech') | Out-Null
+          Set-Content (Join-Path $mockDir 'local-speech\keep-models.txt') 'preserved'
+          Copy-Item "src-tauri/binaries/jarvis-node-${{ matrix.target }}.exe" (Join-Path $mockDir 'jarvis-node.exe') -Force
+          Copy-Item "src-tauri/vcruntime/*.dll" $mockDir -Force
+          $p = Start-Process -FilePath $upd -ArgumentList "/S", "/D=$mockDir" -Wait -PassThru
+          if ($p.ExitCode) { throw "Update EXE failed (exit code $($p.ExitCode))" }
+          $missing = @('jarvis.exe', 'jarvis-hands.exe', 'jarvis-voice.exe', 'sidecar/sidekick.mjs', 'local-speech/keep-models.txt') | Where-Object { -not (Test-Path (Join-Path $mockDir $_)) }
+          if ($missing) { throw "Update EXE check failed; missing: $($missing -join ', ')" }
+          & (Join-Path $mockDir 'jarvis-hands.exe') --self-test
+          if ($LASTEXITCODE) { throw "Updated hands helper failed self-test ($LASTEXITCODE)" }
+          $data = Join-Path $env:RUNNER_TEMP 'catalaize-updated-data'
+          New-Item -ItemType Directory -Force $data | Out-Null
+          Set-Content (Join-Path $data 'sidekick.json') '{"onboarded":true,"setupVersion":3,"voice":false,"tts":"kokoro"}'
+          $env:JARVIS_DATA_DIR = $data
+          $run = Start-Process -FilePath (Join-Path $mockDir 'jarvis.exe') -PassThru
+          $logs = Join-Path $data 'Jarvis/Data/logs'
+          $started = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 1
+            if ($run.HasExited) { break }
+            if (Get-ChildItem $logs -Filter *.log -ErrorAction SilentlyContinue | Select-String -Pattern ' start ' -Quiet) { $started = $true; break }
+          }
+          $alive = -not $run.HasExited
+          if ($alive) { taskkill /PID $run.Id /T /F | Out-Null }
+          if (-not ($started -and $alive)) { throw "Updated Catalaize didn't start its sidecar (started: $started, alive: $alive)" }
+          Write-Host "Update EXE verified cleanly: preserved local-speech models and booted updated sidecar!"
 
       # CI only runs the debug build; this installs the real installer the way users do (silently, per user) and checks
       # every part landed, the helpers start from where they were installed, and the app starts its sidecar.
       - name: Smoke test the Windows installer
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && inputs.update_only != true
         shell: pwsh
         run: |
           $setup = Get-ChildItem "src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
@@ -332,6 +395,7 @@ jobs:
           stage "Catalaize-$P.dmg" $B/dmg/*.dmg
           stage "Catalaize-$P.app.tar.gz" $B/macos/*.app.tar.gz
           stage "Catalaize-$P-setup.exe" $B/nsis/*-setup.exe
+          stage "Catalaize-$P-update.exe" $B/update/*-update.exe
           stage "Catalaize-$P.AppImage" $B/appimage/*.AppImage
           stage "Catalaize-$P.deb" $B/deb/*.deb
           stage "Catalaize-$P.rpm" $B/rpm/*.rpm

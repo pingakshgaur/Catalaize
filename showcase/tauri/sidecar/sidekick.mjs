@@ -66,7 +66,7 @@ import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, highlightChord, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
-import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, withWindow } from './local.mjs';
+import { CLOUD_PRESETS, OLLAMA, connectLocal, contextNote, detectKeyProvider, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, upsertServer, withWindow } from './local.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
 import { detailsText, explain } from './errors.mjs';
 import { aboutJarvis } from './about.mjs';
@@ -574,18 +574,63 @@ async function connectServer(id) {
   await refreshAuth(); ensureModel(); menu();
   panelNote(connectedNote(s, r), !r.models.length);
 }
-// The Add a server form: saved only once the server answers, with its key (if any) in auth.json.
-async function addServer({ label, baseUrl, key, images }) {
-  const made = newServer(config.localServers, { label, baseUrl, images });
+// The Add / Update a custom Brain API form: supports NVIDIA NIM (nvapi-*), Groq, Together, Mistral, Fireworks,
+// Cerebras, Perplexity, Ollama, LM Studio, or ANY OpenAI-compatible API key & Base URL (even updating an existing server's key!).
+async function addServer({ label, baseUrl, key, images = true, defaultModel = '' }) {
+  const cleanKey = String(key ?? '').trim().slice(0, 1000);
+  const detected = !baseUrl && cleanKey ? detectKeyProvider(cleanKey) : null;
+  const finalLabel = String(label ?? '').trim() || detected?.label || '';
+  const finalUrl = String(baseUrl ?? '').trim() || detected?.baseUrl || '';
+  const finalModel = String(defaultModel ?? '').trim() || detected?.defaultModel || '';
+  const made = upsertServer(config.localServers, { label: finalLabel, baseUrl: finalUrl, images: images !== false, defaultModel: finalModel });
   if (made.error) return panelNote(made.error, true);
   const s = serverList([made.server]).at(-1);
-  const r = await connectLocal(auth, s, { save: true, apiKey: key || undefined, windows: local.windows }).catch(() => ({ ok: false, models: [], all: 0 }));
-  if (!r.ok) return panelNote(/rejected/.test(r.reason ?? '') ? `${s.label} rejected that key. Check it and try again.` : `I couldn't reach ${s.baseUrl}. Check the address and that the server is running, then try again.`, true);
-  config.localServers = [...(Array.isArray(config.localServers) ? config.localServers : []), made.server]; saveConfig();
+  const r = await connectLocal(auth, s, { save: true, apiKey: cleanKey || undefined, windows: local.windows }).catch((e) => ({ ok: false, reason: e?.message || 'unreachable', models: [], all: 0 }));
+  if (!r.ok) return panelNote(/rejected|401|403|unauthorized/i.test(r.reason ?? '') ? `${s.label} rejected that key. Check it and try again.` : `Couldn't reach ${s.baseUrl}. Check the URL, internet/server status, or enter a Model ID and try again.`, true);
+  config.localServers = made.list; saveConfig();
   local.status.set(s.id, r);
-  logLine('local_server', { kind: 'add', models: r.models.length, all: r.all });
-  await refreshAuth(); ensureModel(); menu();
-  panelNote(connectedNote(s, r), !r.models.length);
+  logLine('local_server', { kind: made.updated ? 'update' : 'add', id: s.id, models: r.models.length, all: r.all });
+  await refreshAuth();
+  if (r.models.length && (!config.model || !ensureModel())) {
+    config.provider = 'local'; config.model = r.models[0].id; saveConfig();
+  } else {
+    ensureModel();
+  }
+  agent = null; menu();
+  panelNote(`${s.label} connected! ${r.models.length} model${r.models.length === 1 ? '' : 's'} ready.`, !r.models.length);
+}
+// Universal Brain API key handler: accepts ANY API key (auto-detects nvapi-* NVIDIA NIM, gsk_* Groq, AIza* Gemini,
+// sk-ant-* Claude, sk-or-* OpenRouter, xai-* Grok, hf_* HuggingFace, sk-* OpenAI, or ANY custom Base URL + key + model!).
+async function connectUniversalBrainKey({ key, provider = 'auto', label = '', baseUrl = '', modelId = '', images = true }) {
+  const cleanKey = String(key ?? '').trim().slice(0, 1000);
+  if (!cleanKey && !baseUrl) return panelNote('Paste an API key or enter a custom API Base URL.', true);
+  const preset = CLOUD_PRESETS.find((p) => p.id === provider);
+  if (preset) {
+    return addServer({ label: label || preset.label, baseUrl: baseUrl || preset.baseUrl, key: cleanKey, images: true, defaultModel: modelId || preset.defaultModel });
+  }
+  if (provider === 'custom' || baseUrl) {
+    return addServer({ label: label || 'Custom API', baseUrl, key: cleanKey, images: images !== false, defaultModel: modelId });
+  }
+  if (provider === 'auto') {
+    const hit = detectKeyProvider(cleanKey);
+    if (hit?.kind === 'local') {
+      return addServer({ label: hit.label, baseUrl: hit.baseUrl, key: cleanKey, images: true, defaultModel: modelId || hit.defaultModel });
+    }
+    if (hit?.kind === 'provider') {
+      provider = hit.provider;
+    } else {
+      return panelNote('Unknown key prefix — pick a provider preset (e.g. NVIDIA NIM) or select "Custom / Any API" and enter its Base URL.', true);
+    }
+  }
+  const plabel = PROVIDER_LABELS[provider] ?? provider;
+  try {
+    await apiKeyLogin(provider, cleanKey);
+    const ok = !!signedIn.get(provider);
+    panelNote(ok ? `${plabel} is connected!` : `That ${plabel} key didn't work.`, !ok);
+  } catch (e) {
+    const p = problem('key', e, { store: KEY_STORE });
+    panelNote(p.text, true, p);
+  }
 }
 async function removeServer(id) {
   const s = servers().find((x) => x.id === id);
@@ -2594,9 +2639,10 @@ function panelState() {
     // The Model page's local rows: each server, connected or not, and why its models aren't in the menu.
     localServers: servers().map((x) => {
       const on = storedKeys.has(`local:${x.id}`), r = local.status.get(x.id);
-      return { id: x.id, label: x.label, custom: !!x.custom, baseUrl: x.custom ? x.baseUrl : null, images: !!x.supportsImages, on,
+      return { id: x.id, label: x.label, custom: !!x.custom, baseUrl: x.custom ? x.baseUrl : null, defaultModel: x.defaultModel || '', images: !!x.supportsImages, on,
         note: !on || !r ? '' : !r.ok ? downNote(x, r.reason) : r.models.length ? '' : noModelsNote(x, r.all, true) };
     }),
+    cloudPresets: CLOUD_PRESETS.map(({ id, label, baseUrl, keyHint, defaultModel }) => ({ id, label, baseUrl, keyHint, defaultModel })),
     loggingIn,
     recent: activity.recent,
     usage: usageToday.requests ? { requests: usageToday.requests, tokens: usageToday.tokens } : null,
@@ -3443,7 +3489,16 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     apiKeyLogin(id, m.key.slice(0, 1000)).then(() => panelNote(signedIn.get(m.provider) ? `${label} is connected.` : `That ${label} key didn't work.`, !signedIn.get(m.provider)))
       .catch((e) => { const p = problem('key', e, { store: KEY_STORE }); panelNote(p.text, true, p); });
   } else if (m.type === 'panel_local_add' && typeof m.label === 'string' && typeof m.baseUrl === 'string') {
-    addServer({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', images: m.images === true }).catch((e) => console.error('add server', e));
+    addServer({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', images: m.images !== false, defaultModel: typeof m.defaultModel === 'string' ? m.defaultModel.trim().slice(0, 140) : '' }).catch((e) => console.error('add server', e));
+  } else if (m.type === 'panel_universal_key') {
+    connectUniversalBrainKey({
+      key: typeof m.key === 'string' ? m.key : '',
+      provider: typeof m.provider === 'string' ? m.provider : 'auto',
+      label: typeof m.label === 'string' ? m.label.slice(0, 100) : '',
+      baseUrl: typeof m.baseUrl === 'string' ? m.baseUrl.slice(0, 500) : '',
+      modelId: typeof m.modelId === 'string' ? m.modelId.slice(0, 140) : '',
+      images: m.images !== false,
+    }).catch((e) => console.error('universal key', e));
   } else if (m.type === 'panel_custom_voice_add' && typeof m.label === 'string' && typeof m.baseUrl === 'string') {
     addCustomVoiceApi({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', model: typeof m.model === 'string' ? m.model.slice(0, 120) : '', voice: typeof m.voice === 'string' ? m.voice.slice(0, 120) : '', voices: typeof m.voices === 'string' ? m.voices.slice(0, 600) : '', sttUrl: typeof m.sttUrl === 'string' ? m.sttUrl.slice(0, 500) : '' }).catch((e) => console.error('add custom voice', e));
   } else if (m.type === 'panel_persona' && m.patch && typeof m.patch === 'object') {

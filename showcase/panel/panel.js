@@ -16,7 +16,7 @@
   let state = null, tab = 'home', deferred = false;
   // What's open in the panel itself: a key field (provider id, 'fish' or 'gemini'), the row action waiting for its
   // Confirm, each long list's page (pg) and how many rows fit on one (per, measured), Memory's tab and its search.
-  const ui = { key: null, kind: {}, arm: null, add: { label: '', url: '', key: '', images: false }, addSent: null, vadd: { label: '', url: '', key: '', model: 'tts-1', voice: 'alloy', voices: '', sttUrl: '' }, vaddOpen: false, privDraft: {}, obStep: 0, obKeyProv: 'gemini', obKeyVal: '', profDraft: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set() };
+  const ui = { key: null, kind: {}, arm: null, add: { label: '', url: '', key: '', modelId: '', images: true }, addSent: null, vadd: { label: '', url: '', key: '', model: 'tts-1', voice: 'alloy', voices: '', sttUrl: '' }, vaddOpen: false, privDraft: {}, obStep: 0, obKeyProv: 'auto', obKeyVal: '', obCustomUrl: '', obCustomModel: '', profDraft: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set() };
   let armTimer = 0;
   const disarm = () => { clearTimeout(armTimer); if (ui.arm) { ui.arm = null; return true; } return false; };
 
@@ -645,7 +645,7 @@
         modelOptgroups(model))) : null;
     // The accounts, then each local server (Ollama, LM Studio, the ones added) and the Add a server row.
     const servers = state.localServers ?? [];
-    if (ui.addSent != null && servers.length > ui.addSent) { ui.addSent = null; ui.add = { label: '', url: '', key: '', images: false }; if (ui.key === ADD) ui.key = null; }
+    if (ui.addSent != null && servers.length > ui.addSent) { ui.addSent = null; ui.add = { label: '', url: '', key: '', modelId: '', images: true }; if (ui.key === ADD) ui.key = null; }
     const accounts = [...state.providers.filter((p) => p.id !== 'local' && (p.on || p.method)), ...servers.map((x) => ({ ...x, server: true })), { id: ADD, add: true }];
     const { box, nav } = paged('accounts', accounts, (p) => (p.add ? addServerRow() : p.server ? serverRow(p) : el('li', { className: `acct${ui.key === p.id ? ' open' : ''}` },
       el('div', { className: 'setting' },
@@ -671,29 +671,76 @@
       effortRow('default', model, true),
       toggle('Lite mode', 'For small or local models. Fewer features.', state.lite, () => act('lite'), 'lite'))]))];
   }
-  // Dedicated Add / Remove Custom API section inside the Models tab (OpenAI-compatible cloud or local endpoints).
+  // Dedicated Universal & Custom Brain API section inside the AI Models tab (NVIDIA NIM nvapi-*, Groq, Together,
+  // Mistral, Fireworks, Cerebras, Perplexity, OpenRouter, vLLM, llama.cpp, or ANY OpenAI-compatible API key!).
+  const DEFAULT_CLOUD_PRESETS = [
+    { id: 'nvidia', label: 'NVIDIA NIM', baseUrl: 'https://integrate.api.nvidia.com/v1', keyHint: 'nvapi-...', defaultModel: 'meta/llama-3.3-70b-instruct' },
+    { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', keyHint: 'gsk_...', defaultModel: 'llama-3.3-70b-versatile' },
+    { id: 'together', label: 'Together AI', baseUrl: 'https://api.together.xyz/v1', keyHint: 'tgp_v1_...', defaultModel: 'meta-llama/Llama-3.3-70B-Instruct-Turbo' },
+    { id: 'mistral', label: 'Mistral AI', baseUrl: 'https://api.mistral.ai/v1', keyHint: 'Mistral key...', defaultModel: 'mistral-large-latest' },
+    { id: 'fireworks', label: 'Fireworks AI', baseUrl: 'https://api.fireworks.ai/inference/v1', keyHint: 'fw_...', defaultModel: 'accounts/fireworks/models/llama-v3p3-70b-instruct' },
+    { id: 'cerebras', label: 'Cerebras', baseUrl: 'https://api.cerebras.ai/v1', keyHint: 'csk-...', defaultModel: 'llama-3.3-70b' },
+    { id: 'perplexity', label: 'Perplexity', baseUrl: 'https://api.perplexity.ai', keyHint: 'pplx-...', defaultModel: 'sonar-pro' },
+  ];
+  function autoFillFromKey(val, target) {
+    const k = String(val || '').trim();
+    if (/^nvapi-/i.test(k) && !target.url) { target.label = target.label || 'NVIDIA NIM'; target.url = 'https://integrate.api.nvidia.com/v1'; target.modelId = target.modelId || 'meta/llama-3.3-70b-instruct'; target.images = true; return true; }
+    if (/^gsk_/i.test(k) && !target.url) { target.label = target.label || 'Groq'; target.url = 'https://api.groq.com/openai/v1'; target.modelId = target.modelId || 'llama-3.3-70b-versatile'; target.images = true; return true; }
+    if (/^pplx-/i.test(k) && !target.url) { target.label = target.label || 'Perplexity'; target.url = 'https://api.perplexity.ai'; target.modelId = target.modelId || 'sonar-pro'; target.images = true; return true; }
+    if (/^fw_/i.test(k) && !target.url) { target.label = target.label || 'Fireworks AI'; target.url = 'https://api.fireworks.ai/inference/v1'; target.images = true; return true; }
+    if (/^csk-/i.test(k) && !target.url) { target.label = target.label || 'Cerebras'; target.url = 'https://api.cerebras.ai/v1'; target.modelId = target.modelId || 'llama-3.3-70b'; target.images = true; return true; }
+    return false;
+  }
   function customApiSection(servers) {
     const custom = servers.filter((s) => s.custom);
+    const presets = state.cloudPresets?.length ? state.cloudPresets : DEFAULT_CLOUD_PRESETS;
     const a = ui.add;
+    const pickPreset = (p) => {
+      playSfx('menu_pick');
+      a.label = p.label; a.url = p.baseUrl; a.modelId = p.defaultModel || ''; a.images = true;
+      render('capi-key');
+    };
     const field = (id, prop, label, o = {}) => el('span', { className: 'px field' }, el('input', {
-      id, value: a[prop], 'aria-label': label, placeholder: o.placeholder ?? label, type: o.type ?? 'text', autocomplete: 'off', spellcheck: false, maxLength: o.max ?? 200,
-      on: { input: (e) => { a[prop] = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') save(); } },
+      id, value: a[prop] ?? '', 'aria-label': label, placeholder: o.placeholder ?? label, type: o.type ?? 'text', autocomplete: 'off', spellcheck: false, maxLength: o.max ?? 200,
+      on: {
+        input: (e) => {
+          a[prop] = e.target.value;
+          if (prop === 'key' && autoFillFromKey(e.target.value, a)) {
+            const nEl = $('capi-name'), uEl = $('capi-url'), mEl = $('capi-model');
+            if (nEl) nEl.value = a.label;
+            if (uEl) uEl.value = a.url;
+            if (mEl) mEl.value = a.modelId;
+          }
+        },
+        keydown: (e) => { if (e.key === 'Enter') save(); },
+      },
     }));
     const save = () => {
-      const label = a.label.trim(), url = a.url.trim();
+      const k = (a.key || '').trim();
+      autoFillFromKey(k, a);
+      const label = (a.label || '').trim(), url = (a.url || '').trim();
+      if (!url && k) {
+        if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
+        send({ type: 'panel_universal_key', provider: 'auto', key: k, modelId: (a.modelId || '').trim() });
+        a.key = '';
+        return;
+      }
       if (!label) return $('capi-name')?.focus();
       if (!url) return $('capi-url')?.focus();
       ui.addSent = servers.length;
       if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
-      send({ type: 'panel_local_add', label, baseUrl: url, key: a.key.trim(), images: a.images });
+      send({ type: 'panel_local_add', label, baseUrl: url, key: k, defaultModel: (a.modelId || '').trim(), images: a.images !== false });
+      a.key = '';
     };
     return [
-      group('Add custom API', 'Add any OpenAI-compatible API (OpenRouter, Groq, Together, DeepSeek, vLLM, llama.cpp…).', null,
+      group('Add or Update Any Brain API Key', 'Supports NVIDIA NIM (nvapi-…), Groq, Together, Mistral, Fireworks, Cerebras, Perplexity, or ANY OpenAI-compatible API. Click a preset or paste your key directly.', null,
+        el('div', { className: 'quick-row' }, presets.map((p) => btn(p.label, () => pickPreset(p), { kind: a.url === p.baseUrl ? 'primary mini' : 'ghost mini', k: `preset:${p.id}` }))),
         el('div', { className: 'addserver' },
-          el('div', { className: 'keyform' }, field('capi-name', 'label', 'API name', { placeholder: 'Name (e.g. Groq / OpenRouter)', max: 40 }), field('capi-url', 'url', 'Base URL', { placeholder: 'https://api.example.com/v1', max: 500 })),
-          el('div', { className: 'keyform' }, field('capi-key', 'key', 'API key', { placeholder: 'API key (optional for local)', type: 'password', max: 1000 }), btn('Add API', save, { kind: 'primary', k: 'capi-save' })),
-          toggle('Models support images (vision)', 'Enable so Catalaize can send screenshots to this API.', a.images, () => { a.images = !a.images; render('capi-img'); }, 'capi-img'))),
-      group('Saved custom APIs', 'Connect or remove your custom model endpoints.', custom.length || null,
+          el('div', { className: 'keyform' }, field('capi-name', 'label', 'API name', { placeholder: 'Name (e.g. NVIDIA NIM / Groq)', max: 40 }), field('capi-url', 'url', 'Base URL', { placeholder: 'https://integrate.api.nvidia.com/v1', max: 500 })),
+          el('div', { className: 'keyform' }, field('capi-key', 'key', 'API key', { placeholder: 'Paste ANY API key (nvapi-…, gsk_…, sk-…)', type: 'password', max: 1000 }), field('capi-model', 'modelId', 'Default Model ID (optional)', { placeholder: 'Model ID (optional, auto-detected)', max: 140 })),
+          el('div', { className: 'quick-row' }, btn('Connect & Save API', save, { kind: 'primary', k: 'capi-save' })),
+          toggle('Enable screen vision & tools', 'Keep ON so NVIDIA NIM and custom cloud APIs work with screenshots & PC control.', a.images !== false, () => { a.images = a.images === false; render('capi-img'); }, 'capi-img'))),
+      group('Saved custom APIs', 'Update a key, reconnect, or remove your custom model endpoints.', custom.length || null,
         custom.length ? el('ul', { className: 'list', 'aria-label': 'Saved custom APIs' }, custom.map((x) => serverRow(x)))
           : el('p', { className: 'empty', textContent: 'No custom APIs added yet.' })),
     ];
@@ -777,12 +824,17 @@
   // Model menu (not running, or none can see images). Ollama and LM Studio disconnect; added ones are removed.
   function serverRow(x) {
     const remove = armed(x.custom ? 'Remove' : 'Disconnect', 'Confirm', `local:remove:${x.id}`, `local:remove:${x.id}`, `${x.custom ? 'Remove' : 'Disconnect'} ${x.label}`);
+    const editKey = x.custom ? link('Update key', () => {
+      ui.add = { label: x.label, url: x.baseUrl || '', key: '', modelId: x.defaultModel || '', images: true };
+      ui.tabs.model = 'custom';
+      render('capi-key');
+    }, { k: `local:edit:${x.id}`, aria: `Update API key for ${x.label}` }) : null;
     return el('li', { className: 'acct' },
       el('div', { className: 'setting' },
         // An added server's address is in its name's tooltip, so every row stays one line.
         el('span', { className: 'acct-name' }, el('span', { className: 'acct-label', 'data-tip': x.baseUrl ?? null, tabIndex: x.baseUrl ? 0 : null, 'aria-describedby': x.baseUrl ? `addr-${x.id}` : null }, x.label, x.baseUrl ? el('span', { className: 'sr-only', id: `addr-${x.id}`, textContent: x.baseUrl }) : null),
           x.on ? el('span', { className: 'led on', role: 'img', 'aria-label': 'Connected', 'data-tip': 'Connected' }) : null),
-        el('span', { className: 'row-btns' }, x.on ? remove : x.custom ? el('span', { className: 'links' }, connect(x), remove) : connect(x))),
+        el('span', { className: 'row-btns' }, x.on ? el('span', { className: 'links' }, editKey, remove) : x.custom ? el('span', { className: 'links' }, editKey, connect(x), remove) : connect(x))),
       x.note ? el('p', { className: 'empty note', textContent: x.note }) : null);
   }
   // Any other OpenAI-compatible server (llama.cpp, vLLM, oMLX…): a name, its address, a key if it needs one, and
@@ -1415,22 +1467,36 @@
         picks('LED Style', [['squares', 'Pixel Squares'], ['dots', 'Pixel Dots']], state.pixelStyle ?? 'squares', (x) => act(`pixelstyle:${x}`), 'ob-px'),
       ];
     } else if (step === 3) {
-      const provs = [['gemini', 'Google Gemini'], ['openai', 'OpenAI / ChatGPT'], ['anthropic', 'Anthropic Claude'], ['openrouter', 'OpenRouter']];
+      const provs = [
+        ['auto', 'Auto-Detect Any Key'],
+        ['nvidia', 'NVIDIA NIM'],
+        ['gemini', 'Google Gemini'],
+        ['openai', 'OpenAI'],
+        ['anthropic', 'Anthropic'],
+        ['openrouter', 'OpenRouter'],
+        ['groq', 'Groq'],
+        ['xai', 'xAI Grok'],
+        ['custom', 'Custom / Any API'],
+      ];
       const saveKey = () => {
         const k = (ui.obKeyVal || '').trim();
-        if (!k) return;
-        send({ type: 'panel_key', provider: ui.obKeyProv, key: k });
+        const u = (ui.obCustomUrl || '').trim();
+        if (!k && !u) return;
+        send({ type: 'panel_universal_key', provider: ui.obKeyProv, key: k, baseUrl: ui.obKeyProv === 'custom' ? u : '', modelId: (ui.obCustomModel || '').trim(), images: true });
         ui.obKeyVal = '';
-        note(`Saved API key for ${ui.obKeyProv}.`);
+        note(`Connecting ${provs.find(([id]) => id === ui.obKeyProv)?.[1] ?? ui.obKeyProv}…`);
         renderOnboarding();
       };
       content = [
-        el('h2', { className: 'ob-h2', textContent: 'Connect Your AI Brain (API Keys)' }),
-        el('p', { className: 'ob-lead', textContent: `Current model: ${state.model ? state.model.name : 'Not connected yet'}. Paste any provider API key below (saved encrypted in Windows DPAPI), or skip and add Custom APIs anytime in AI Models.` }),
+        el('h2', { className: 'ob-h2', textContent: 'Connect Any AI Brain (NVIDIA, Gemini, OpenAI, Custom…)' }),
+        el('p', { className: 'ob-lead', textContent: `Current model: ${state.model ? state.model.name : 'Not connected yet'}. Paste ANY brain API key (including NVIDIA NIM nvapi-…, Groq, Gemini, OpenAI, Claude, OpenRouter, xAI, or any OpenAI-compatible URL) — encrypted locally via Windows DPAPI.` }),
         picks('Provider', provs, ui.obKeyProv, (x) => { ui.obKeyProv = x; renderOnboarding(); }, 'ob-prov'),
-        el('div', { className: 'ask-inline', style: 'max-width:560px' },
-          el('span', { className: 'px field' }, el('input', { type: 'password', value: ui.obKeyVal, placeholder: `Paste your ${ui.obKeyProv} API key…`, on: { input: (e) => { ui.obKeyVal = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') saveKey(); } } })),
-          btn('Save Key', saveKey, { kind: 'primary', k: 'ob-key-save' })),
+        ui.obKeyProv === 'custom' ? el('div', { className: 'ob-row', style: 'max-width:600px' },
+          el('span', { className: 'px field' }, el('input', { value: ui.obCustomUrl, placeholder: 'Base URL (e.g. https://integrate.api.nvidia.com/v1)', on: { input: (e) => { ui.obCustomUrl = e.target.value; } } })),
+          el('span', { className: 'px field' }, el('input', { value: ui.obCustomModel, placeholder: 'Default Model ID (optional)', on: { input: (e) => { ui.obCustomModel = e.target.value; } } }))) : null,
+        el('div', { className: 'ask-inline', style: 'max-width:600px' },
+          el('span', { className: 'px field' }, el('input', { type: 'password', value: ui.obKeyVal, placeholder: ui.obKeyProv === 'nvidia' ? 'Paste your NVIDIA API key (nvapi-…)…' : 'Paste ANY brain API key (nvapi-…, AIza…, sk-…, gsk_…)…', on: { input: (e) => { ui.obKeyVal = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') saveKey(); } } })),
+          btn('Connect Key', saveKey, { kind: 'primary', k: 'ob-key-save' })),
       ];
     } else if (step === 4) {
       content = [
@@ -1487,7 +1553,7 @@
         link('Skip setup', finish, { k: 'ob-skip' })),
       el('div', { className: 'ob-body' }, ...content),
       el('div', { className: 'ob-foot' },
-        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.1 · 100% Local & Private' }),
+        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.2 · 100% Local & Private' }),
         step < OB_TITLES.length - 1
           ? btn('Continue →', () => go(step + 1), { kind: 'primary', k: 'ob-next' })
           : btn('Launch Catalaize 3.1 →', finish, { kind: 'primary', k: 'ob-finish' })));
@@ -1859,7 +1925,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.1.1', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.1.2', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [
