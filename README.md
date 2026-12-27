@@ -12,7 +12,7 @@
   </a>
   <img alt="Platforms" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-desktop-1f883d?style=for-the-badge">
   <img alt="Offline Speech" src="https://img.shields.io/badge/Offline%20Speech-Kokoro%20%2B%20Whisper-58b8ff?style=for-the-badge">
-  <img alt="License" src="https://img.shields.io/badge/License-AGPL--3.0-9a9aa8?style=for-the-badge">
+  <img alt="License" src="https://img.shields.io/badge/License-MIT-9a9aa8?style=for-the-badge">
 </p>
 
 <p>
@@ -91,6 +91,12 @@ cd Catalaize/showcase/tauri
 JARVIS_BUNDLE_LOCAL_SPEECH=1 ./build.sh
 ```
 
+## Credits & Shoutout
+
+Big shoutout and heartfelt credit to **[@EricTechPro](https://github.com/EricTechPro)** and the original **[EricTechPro/jarvis](https://github.com/EricTechPro/jarvis)** repository for building the original base architecture and desktop shell that **Catalaize** was forked and evolved from.
+
+---
+
 ## License & Docs
 
-Licensed under [AGPL-3.0](LICENSE). See [PRIVACY.md](PRIVACY.md), [SECURITY.md](SECURITY.md), and starter configs ([classic](docs/settings.classic.example.json) · [live](docs/settings.live.example.json)).
+Licensed under the [MIT License](LICENSE) — free and open for everyone to use, learn from, and build upon. See [PRIVACY.md](PRIVACY.md), [SECURITY.md](SECURITY.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and starter configs ([classic](docs/settings.classic.example.json) · [live](docs/settings.live.example.json)).

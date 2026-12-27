@@ -2,10 +2,10 @@
   "name": "catalaize-sidecar",
   "description": "The Catalaize agent: a Node sidecar for the Catalaize desktop app",
   "private": true,
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/EricTechPro/jarvis.git",
+    "url": "https://github.com/pingakshgaur/Catalaize.git",
     "directory": "showcase/tauri/sidecar"
   },
   "type": "module",

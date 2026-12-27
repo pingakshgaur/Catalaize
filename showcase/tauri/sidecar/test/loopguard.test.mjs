@@ -251,8 +251,8 @@ assert.equal(LOOP_LIMIT, 3);
     { name: 'take_screenshot', execute: async () => 'Screenshot.' },
   ], { request: () => 1, goals: true });
   const go = (steps) => act.execute({ target: 'browser', steps }, {}).then(() => 'ok', (e) => e.message);
-  const ct = (text) => [{ do: 'click_text', text }, { do: 'key', key: 'down' }, { do: 'type', text: 'Eric Tech' }];
-  const at = (x, y) => [{ do: 'click_at', x, y }, { do: 'key', key: 'down' }, { do: 'type', text: 'Eric Tech' }];
+  const ct = (text) => [{ do: 'click_text', text }, { do: 'key', key: 'down' }, { do: 'type', text: 'Pingaksh Gaur' }];
+  const at = (x, y) => [{ do: 'click_at', x, y }, { do: 'key', key: 'down' }, { do: 'type', text: 'Pingaksh Gaur' }];
   await go(ct('What is my name?')); await shot.execute({}, {}); await go(ct('What is my name?')); await go(ct('1. What is my name?'));
   await shot.execute({}, {});
   assert.notEqual(await go(at(405, 170)), STUCK_MESSAGE, 'the click_at after the text tries runs');

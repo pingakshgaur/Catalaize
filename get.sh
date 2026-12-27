@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Catalaize one-line installer for macOS and Linux.
 #
-#   curl -fsSL https://raw.githubusercontent.com/EricTechPro/jarvis/main/get.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/pingakshgaur/Catalaize/main/get.sh | bash
 #
 # macOS: downloads the latest release's DMG for this Mac's chip, puts Jarvis.app in /Applications (or
 # ~/Applications when /Applications isn't writable) and opens it. Files curl downloads carry no Gatekeeper
@@ -15,7 +15,7 @@
 #
 # Environment:
 #   JARVIS_VERSION    same as --version
-#   JARVIS_REPO       GitHub owner/repo to download from (default EricTechPro/jarvis)
+#   JARVIS_REPO       GitHub owner/repo to download from (default pingakshgaur/Catalaize)
 #   JARVIS_URL        exact file URL to install instead (file:// works; used for testing)
 #   JARVIS_APP_DIR    folder to install into (default /Applications on macOS, ~/Applications on Linux)
 #
@@ -79,7 +79,6 @@ install_macos() {
 
   # Quit a running copy first so the new one replaces it cleanly.
   osascript -e 'tell application id "com.catalaize.app" to quit' >/dev/null 2>&1 || true
-  osascript -e 'tell application id "com.erictech.jarvis" to quit' >/dev/null 2>&1 || true
   pkill -f '/Catalaize\.app/Contents/MacOS/' >/dev/null 2>&1 || true
   pkill -f '/Jarvis\.app/Contents/MacOS/' >/dev/null 2>&1 || true
   for _ in 1 2 3 4 5; do pgrep -f '/(Catalaize|Jarvis)\.app/Contents/MacOS/' >/dev/null 2>&1 || break; sleep 1; done

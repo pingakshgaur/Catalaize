@@ -66,7 +66,7 @@ fs.mkdirSync(path.join(brainDir, '_context'), { recursive: true });
 fs.writeFileSync(path.join(brainDir, '_context', 'goals.md'), '# Goals\nShip Jarvis v0.2.6 by Friday.\n');
 fs.writeFileSync(path.join(brainDir, '_raw', 'call.txt'), 'raw evidence');
 fs.writeFileSync(path.join(brainDir, '_context', 'index.md'), '# Index\n- [[youtube]]: _context/youtube.md, the channel\n');
-fs.writeFileSync(path.join(brainDir, '_context', 'youtube.md'), '# YouTube\nOwner: Eric Tech\nChannel: https://www.youtube.com/@EricTech\n');
+fs.writeFileSync(path.join(brainDir, '_context', 'youtube.md'), '# YouTube\nOwner: Pingaksh Gaur\nChannel: https://github.com/pingakshgaur\n');
 
 const overlay = [], callUi = [], sends = [], outcomes = [], events = [], lists = [];
 const noop = async () => {};
@@ -314,7 +314,7 @@ if (HANDS) {
       assert.match(r.output, /Name:/, 'the window after the step comes back to check');
     }
     const typed = acts().map((x) => x.steps.find((st) => st.do === 'type')?.text);
-    assert.deepEqual(typed, [' Eric Tech', ' https://www.youtube.com/@EricTech'], 'each value typed into its line');
+    assert.deepEqual(typed, [' Pingaksh Gaur', ' https://github.com/pingakshgaur'], 'each value typed into its line');
     assert.deepEqual(acts().map((x) => x.steps[0].text), ['Name:', 'Channel URL:']);
     fs.rmSync(textsFile);
   });
@@ -325,7 +325,7 @@ if (HANDS) {
     fs.writeFileSync(callLog, '');
     fs.writeFileSync(canvasFile, JSON.stringify(['1. What is my name?', '-', '2. What is my YouTube Channel Name?', '-']));
     await call('read_window', { target: 'front' });
-    const r = await call('act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'What is my name?' }, { do: 'key', key: 'down' }, { do: 'key', key: 'end' }, { do: 'type', text: 'Eric Tech' }] });
+    const r = await call('act_in_app', { target: 'browser', steps: [{ do: 'click_text', text: 'What is my name?' }, { do: 'key', key: 'down' }, { do: 'key', key: 'end' }, { do: 'type', text: 'Pingaksh Gaur' }] });
     assert.equal(r.error, undefined, r.error);
     assert.ok(handsCalls().some((c) => c[0] === 'ocr-find' && c[2] === 'What is my name?'), 'the window is read for the words');
     const last = acts().at(-1);
@@ -361,7 +361,7 @@ if (HANDS) {
   const DOC = ['1. What is my name?', '-', '2. What is my YouTube Channel Name?', '-', "3. What's today's date?", '-'];
   await cp('CP-11c permissions: with Allow File Edits off the brain is still read, act_in_app is refused with the Allow message; on, it types', async () => {
     fs.writeFileSync(callLog, ''); fs.writeFileSync(textsFile, JSON.stringify(DOC));
-    const fill = { target: 'front', steps: [{ do: 'click_text', text: 'What is my name?' }, { do: 'key', key: 'down' }, { do: 'type', text: ' Eric Tech' }] };
+    const fill = { target: 'front', steps: [{ do: 'click_text', text: 'What is my name?' }, { do: 'key', key: 'down' }, { do: 'type', text: ' Pingaksh Gaur' }] };
     actionsOn = false;
     try {
       const idx = await call('read_file', { path: '_context/index.md' });
@@ -370,8 +370,8 @@ if (HANDS) {
       const rw = await call('read_window', { target: 'front' });
       for (const r of [idx, note, found, rw]) assert.equal(r.error, undefined, r.error);
       assert.match(idx.output, /_context\/youtube\.md/);
-      assert.match(note.output, /Owner: Eric Tech/, 'the brain is read with actions off');
-      assert.match(found.output, /youtube\.md:2:Owner: Eric Tech/, 'and searched');
+      assert.match(note.output, /Owner: Pingaksh Gaur/, 'the brain is read with actions off');
+      assert.match(found.output, /youtube\.md:2:Owner: Pingaksh Gaur/, 'and searched');
       assert.match(rw.output, /What is my name\?/);
       const off = await call('act_in_app', fill);
       assert.match(off.error ?? '', /turn on "Allow File Edits & Commands"/, 'typing is what the switch stops, and the model is told which switch');
@@ -379,7 +379,7 @@ if (HANDS) {
     } finally { actionsOn = true; }
     const on = await call('act_in_app', fill);
     assert.equal(on.error, undefined, on.error);
-    assert.deepEqual(acts().map((x) => x.steps.at(-1).text), [' Eric Tech'], 'with it on, it types');
+    assert.deepEqual(acts().map((x) => x.steps.at(-1).text), [' Pingaksh Gaur'], 'with it on, it types');
     fs.rmSync(textsFile);
   });
 
@@ -396,8 +396,8 @@ if (HANDS) {
       await until(() => sessions.length === before + 1);
       return { lc, sess: sessions.pop() }; // off the list, so s() stays the main call
     };
-    const tries = ['What is my name?', '1. What is my name?', 'What is my name'].map((t) => ({ target: 'browser', steps: [{ do: 'click_text', text: t }, { do: 'key', key: 'down' }, { do: 'type', text: ' Eric Tech' }] }));
-    const pixels = { target: 'browser', steps: [{ do: 'click_at', x: 200, y: 179 }, { do: 'key', key: 'end' }, { do: 'type', text: ' Eric Tech' }] };
+    const tries = ['What is my name?', '1. What is my name?', 'What is my name'].map((t) => ({ target: 'browser', steps: [{ do: 'click_text', text: t }, { do: 'key', key: 'down' }, { do: 'type', text: ' Pingaksh Gaur' }] }));
+    const pixels = { target: 'browser', steps: [{ do: 'click_at', x: 200, y: 179 }, { do: 'key', key: 'end' }, { do: 'type', text: ' Pingaksh Gaur' }] };
     const run = async (sess, plans) => {
       const out = [];
       for (const [name, args] of plans) out.push(await call(name, args, undefined, sess));
@@ -410,7 +410,7 @@ if (HANDS) {
     const now = await run(a.sess, [...tries.map((p) => ['act_in_app', p]), ['take_screenshot', { target: 'browser' }], ['act_in_app', pixels]]);
     assert.deepEqual(now.map((r) => r.error), [undefined, undefined, undefined, undefined, undefined], JSON.stringify(now));
     for (const r of now.slice(0, 3)) assert.match(r.output, /\(read off the screen\)/);
-    assert.deepEqual(acts().filter((x) => x.steps[0].do === 'click_at').map((x) => x.steps.at(-1).text), [' Eric Tech', ' Eric Tech', ' Eric Tech', ' Eric Tech'], 'every plan typed its answer');
+    assert.deepEqual(acts().filter((x) => x.steps[0].do === 'click_at').map((x) => x.steps.at(-1).text), [' Pingaksh Gaur', ' Pingaksh Gaur', ' Pingaksh Gaur', ' Pingaksh Gaur'], 'every plan typed its answer');
     a.lc.hangUp('esc');
     // Even when the screen can't be read either (no OCR, as in v0.2.8): the 3 failures stop click_text, not click_at.
     fs.writeFileSync(canvasFile + '.noocr', ''); fs.writeFileSync(callLog, '');
