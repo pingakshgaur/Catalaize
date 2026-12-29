@@ -165,7 +165,7 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
   // VoiceStudio: on while picked (it needs no key); local is its last check ({ ok, reason, message, engine, voices, … }).
   let localOn = false, localVoice = null, local = null, studioMode = 'short';
   // Built-in Kokoro offline TTS (free, unlimited, no Ollama), Windows Native SAPI/Web Speech, and Custom TTS APIs.
-  let kokoroOn = false, kokoroVoice = KOKORO_DEFAULT_VOICE, kokoro = null;
+  let kokoroOn = false, kokoroVoice = KOKORO_DEFAULT_VOICE, kokoroSpeed = 1.0, kokoro = null;
   let sapiOn = false, sapiVoice = '';
   let customOn = false, customApi = null, customKey = '';
   let lastReq = -Infinity, lastReply = -Infinity; // VoiceStudio: when its last request went out, and its last real reply
@@ -195,6 +195,7 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     };
     v = new KokoroVoiceImpl({
       voice: kokoroVoice,
+      speed: kokoroSpeed,
       onAudio: (pcm, rate) => {
         if (done) return;
         if (!heard) { heard = true; log('speech_first_audio', { id, provider: 'kokoro', ms: Date.now() - t0 }); }
@@ -558,6 +559,8 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     get sapiVoice() { return sapiVoice; },
     setKokoroVoice(v) { kokoroVoice = typeof v === 'string' && v ? v : KOKORO_DEFAULT_VOICE; },
     get kokoroVoice() { return kokoroVoice; },
+    setKokoroSpeed(s) { kokoroSpeed = Math.max(0.6, Math.min(1.8, Number(s) || 1.0)); },
+    get kokoroSpeed() { return kokoroSpeed; },
     get kokoro() { return kokoro ?? checkKokoro(); },
     checkKokoro,
     setCustomApi(api, k = '') { customApi = api || null; customKey = k || ''; },

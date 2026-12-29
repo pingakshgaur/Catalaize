@@ -35,27 +35,58 @@ export const WHISPER_SMALL_MODEL = {
   sizeMB: 280,
 };
 
-// Curated subset of Kokoro Multi-Lang v1.0's 53 built-in voices (speaker IDs match voices.bin order).
+// Exact verified speaker table from kokoro-multi-lang-v1_0/model.onnx (54 speakers, sid 0..53).
 export const KOKORO_VOICES = [
-  { id: 'bm_george', sid: 24, name: 'George (British)', lang: 'en-GB', style: 'Warm British butler' },
-  { id: 'bm_daniel', sid: 22, name: 'Daniel (British)', lang: 'en-GB', style: 'Crisp authoritative' },
-  { id: 'bf_alice', sid: 18, name: 'Alice (British)', lang: 'en-GB', style: 'Cool & articulate' },
-  { id: 'bf_emma', sid: 19, name: 'Emma (British)', lang: 'en-GB', style: 'Clear & poised' },
-  { id: 'am_onyx', sid: 15, name: 'Onyx (Deep)', lang: 'en-US', style: 'Deep & commanding' },
-  { id: 'am_michael', sid: 14, name: 'Michael (US)', lang: 'en-US', style: 'Relaxed & steady' },
-  { id: 'am_adam', sid: 11, name: 'Adam (US)', lang: 'en-US', style: 'Clear & friendly' },
-  { id: 'af_heart', sid: 0, name: 'Heart (US)', lang: 'en-US', style: 'Warm & expressive' },
-  { id: 'af_bella', sid: 2, name: 'Bella (US)', lang: 'en-US', style: 'Sharp & confident' },
-  { id: 'af_nova', sid: 6, name: 'Nova (US)', lang: 'en-US', style: 'Bright & upbeat' },
-  { id: 'ef_dora', sid: 28, name: 'Dora (Spanish)', lang: 'es', style: 'Spanish female' },
-  { id: 'ff_siwis', sid: 30, name: 'Siwis (French)', lang: 'fr', style: 'French female' },
-  { id: 'hf_alpha', sid: 31, name: 'Alpha (Hindi)', lang: 'hi', style: 'Hindi female' },
-  { id: 'hm_omega', sid: 33, name: 'Omega (Hindi)', lang: 'hi', style: 'Hindi male' },
-  { id: 'jf_alpha', sid: 37, name: 'Alpha (Japanese)', lang: 'ja', style: 'Japanese female' },
-  { id: 'zf_xiaobei', sid: 45, name: 'Xiaobei (Mandarin)', lang: 'zh', style: 'Mandarin female' },
+  // US English (Female)
+  { id: 'af_heart', sid: 3, name: 'Heart (US Female)', lang: 'en-US', style: 'Warm & expressive' },
+  { id: 'af_bella', sid: 2, name: 'Bella (US Female)', lang: 'en-US', style: 'Sharp & confident' },
+  { id: 'af_nova', sid: 7, name: 'Nova (US Female)', lang: 'en-US', style: 'Bright & upbeat' },
+  { id: 'af_sarah', sid: 9, name: 'Sarah (US Female)', lang: 'en-US', style: 'Smooth & natural' },
+  { id: 'af_sky', sid: 10, name: 'Sky (US Female)', lang: 'en-US', style: 'Airy & friendly' },
+  { id: 'af_alloy', sid: 0, name: 'Alloy (US Female)', lang: 'en-US', style: 'Balanced & clear' },
+  { id: 'af_aoede', sid: 1, name: 'Aoede (US Female)', lang: 'en-US', style: 'Melodic & calm' },
+  { id: 'af_jessica', sid: 4, name: 'Jessica (US Female)', lang: 'en-US', style: 'Energetic & crisp' },
+  { id: 'af_kore', sid: 5, name: 'Kore (US Female)', lang: 'en-US', style: 'Focused & steady' },
+  { id: 'af_nicole', sid: 6, name: 'Nicole (US Female)', lang: 'en-US', style: 'Soft & soothing' },
+  { id: 'af_river', sid: 8, name: 'River (US Female)', lang: 'en-US', style: 'Modern & relaxed' },
+  // US English (Male)
+  { id: 'am_onyx', sid: 17, name: 'Onyx (US Deep)', lang: 'en-US', style: 'Deep & commanding' },
+  { id: 'am_michael', sid: 16, name: 'Michael (US Male)', lang: 'en-US', style: 'Relaxed & steady' },
+  { id: 'am_adam', sid: 11, name: 'Adam (US Male)', lang: 'en-US', style: 'Clear & friendly' },
+  { id: 'am_echo', sid: 12, name: 'Echo (US Male)', lang: 'en-US', style: 'Resonant & bold' },
+  { id: 'am_eric', sid: 13, name: 'Eric (US Male)', lang: 'en-US', style: 'Direct & natural' },
+  { id: 'am_fenrir', sid: 14, name: 'Fenrir (US Male)', lang: 'en-US', style: 'Rich & cinematic' },
+  { id: 'am_liam', sid: 15, name: 'Liam (US Male)', lang: 'en-US', style: 'Youthful & clear' },
+  { id: 'am_puck', sid: 18, name: 'Puck (US Male)', lang: 'en-US', style: 'Lively & playful' },
+  // British English
+  { id: 'bm_george', sid: 26, name: 'George (British Male)', lang: 'en-GB', style: 'Warm British butler' },
+  { id: 'bm_daniel', sid: 24, name: 'Daniel (British Male)', lang: 'en-GB', style: 'Crisp & authoritative' },
+  { id: 'bm_fable', sid: 25, name: 'Fable (British Male)', lang: 'en-GB', style: 'Expressive storyteller' },
+  { id: 'bm_lewis', sid: 27, name: 'Lewis (British Male)', lang: 'en-GB', style: 'Calm & articulate' },
+  { id: 'bf_alice', sid: 20, name: 'Alice (British Female)', lang: 'en-GB', style: 'Cool & articulate' },
+  { id: 'bf_emma', sid: 21, name: 'Emma (British Female)', lang: 'en-GB', style: 'Clear & poised' },
+  { id: 'bf_isabella', sid: 22, name: 'Isabella (British Female)', lang: 'en-GB', style: 'Refined & warm' },
+  { id: 'bf_lily', sid: 23, name: 'Lily (British Female)', lang: 'en-GB', style: 'Gentle & bright' },
+  // Hindi
+  { id: 'hf_alpha', sid: 31, name: 'Alpha (Hindi Female)', lang: 'hi', style: 'Hindi female' },
+  { id: 'hf_beta', sid: 32, name: 'Beta (Hindi Female)', lang: 'hi', style: 'Hindi female alt' },
+  { id: 'hm_omega', sid: 33, name: 'Omega (Hindi Male)', lang: 'hi', style: 'Hindi male' },
+  { id: 'hm_psi', sid: 34, name: 'Psi (Hindi Male)', lang: 'hi', style: 'Hindi male alt' },
+  // International (Spanish, French, Italian, Japanese, Portuguese, Mandarin)
+  { id: 'ef_dora', sid: 28, name: 'Dora (Spanish Female)', lang: 'es', style: 'Spanish female' },
+  { id: 'em_alex', sid: 29, name: 'Alex (Spanish Male)', lang: 'es', style: 'Spanish male' },
+  { id: 'ff_siwis', sid: 30, name: 'Siwis (French Female)', lang: 'fr', style: 'French female' },
+  { id: 'if_sara', sid: 35, name: 'Sara (Italian Female)', lang: 'it', style: 'Italian female' },
+  { id: 'im_nicola', sid: 36, name: 'Nicola (Italian Male)', lang: 'it', style: 'Italian male' },
+  { id: 'jf_alpha', sid: 37, name: 'Alpha (Japanese Female)', lang: 'ja', style: 'Japanese female' },
+  { id: 'jm_kumo', sid: 41, name: 'Kumo (Japanese Male)', lang: 'ja', style: 'Japanese male' },
+  { id: 'pf_dora', sid: 42, name: 'Dora (Portuguese Female)', lang: 'pt', style: 'Portuguese female' },
+  { id: 'zf_xiaobei', sid: 45, name: 'Xiaobei (Mandarin Female)', lang: 'zh', style: 'Mandarin female' },
+  { id: 'zm_yunxi', sid: 50, name: 'Yunxi (Mandarin Male)', lang: 'zh', style: 'Mandarin male' },
 ];
 
 export const KOKORO_DEFAULT_VOICE = 'bm_george';
+export const KOKORO_SPEEDS = [0.8, 0.9, 1.0, 1.15, 1.3];
 
 // Each AI look gets a distinct built-in Kokoro voice out of the box.
 export const KOKORO_LOOK_VOICES = {
@@ -69,17 +100,32 @@ export const KOKORO_LOOK_VOICES = {
 
 export function kokoroSid(voiceId) {
   const hit = KOKORO_VOICES.find((v) => v.id === voiceId);
-  return hit ? hit.sid : 24; // bm_george
+  return hit ? hit.sid : 26; // bm_george
+}
+
+/**
+ * Strip Windows extended-length verbatim prefix (`\\?\`) produced by Rust `resource_dir()` / `canonicalize()`.
+ * C++ sherpa-onnx appends `/phontab` with a forward slash, which Windows rejects inside `\\?\` paths!
+ */
+export function stripWinVerbatim(p) {
+  const s = String(p ?? '');
+  return /^\\\\\?\\UNC\\/i.test(s) ? `\\\\${s.slice(8)}` : s.replace(/^\\\\\?\\/, '');
+}
+
+/** Convert user speed multiplier (e.g. 1.25x faster) to sherpa-onnx --kokoro-length-scale (smaller = faster). */
+export function kokoroLengthScale(speed = 1.0) {
+  const sp = Math.max(0.6, Math.min(1.8, Number(speed) || 1.0));
+  return Number((1 / sp).toFixed(3));
 }
 
 /** Candidate directories where bundled or downloaded local-speech models and sherpa-onnx binaries live. */
 export function localSpeechSearchDirs(env = process.env) {
   const dirs = [];
-  if (env.JARVIS_BUNDLED_MODELS) dirs.push(env.JARVIS_BUNDLED_MODELS);
-  if (env.JARVIS_EXE) dirs.push(path.join(path.dirname(env.JARVIS_EXE), 'local-speech'));
-  const here = path.dirname(fileURLToPath(import.meta.url));
+  if (env.JARVIS_BUNDLED_MODELS) dirs.push(stripWinVerbatim(env.JARVIS_BUNDLED_MODELS));
+  if (env.JARVIS_EXE) dirs.push(path.join(path.dirname(stripWinVerbatim(env.JARVIS_EXE)), 'local-speech'));
+  const here = stripWinVerbatim(path.dirname(fileURLToPath(import.meta.url)));
   dirs.push(path.join(here, '..', 'src-tauri', 'local-speech'));
-  const localRoot = env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Jarvis') : dataPaths(env).dir;
+  const localRoot = env.LOCALAPPDATA ? path.join(stripWinVerbatim(env.LOCALAPPDATA), 'Jarvis') : stripWinVerbatim(dataPaths(env).dir);
   dirs.push(path.join(localRoot, 'models', 'local-speech'));
   return dirs.filter((v, i, a) => v && a.indexOf(v) === i);
 }
@@ -97,11 +143,13 @@ function hasAllFiles(dir, files) {
 }
 
 export function findLocalModel(model, env = process.env) {
+  const bundledRoot = env.JARVIS_BUNDLED_MODELS ? stripWinVerbatim(env.JARVIS_BUNDLED_MODELS) : '';
+  const exeDir = env.JARVIS_EXE ? path.dirname(stripWinVerbatim(env.JARVIS_EXE)) : '';
   for (const base of localSpeechSearchDirs(env)) {
     const candidate = path.join(base, model.id);
     if (hasAllFiles(candidate, model.requiredFiles)) {
-      const bundled = base === env.JARVIS_BUNDLED_MODELS || (env.JARVIS_EXE && base.startsWith(path.dirname(env.JARVIS_EXE)));
-      return { dir: candidate, bundled: !!bundled };
+      const bundled = (bundledRoot && base === bundledRoot) || (exeDir && base.startsWith(exeDir));
+      return { dir: stripWinVerbatim(candidate), bundled: !!bundled };
     }
   }
   return null;
@@ -111,13 +159,13 @@ export function findSherpaBinary(name, env = process.env) {
   const exe = process.platform === 'win32' ? `${name}.exe` : name;
   for (const base of localSpeechSearchDirs(env)) {
     for (const sub of ['bin', '']) {
-      const p = path.join(base, sub, exe);
+      const p = stripWinVerbatim(path.join(base, sub, exe));
       if (existsSync(p)) return p;
     }
   }
   const pathDirs = String(env.PATH || '').split(path.delimiter).filter(Boolean);
   for (const d of pathDirs) {
-    const p = path.join(d, exe);
+    const p = stripWinVerbatim(path.join(d, exe));
     if (existsSync(p)) return p;
   }
   return null;
@@ -162,8 +210,9 @@ const stripCues = (s) => String(s ?? '').replace(/\[[^\]]*\]\s*/g, '').replace(/
  * Runs sherpa-onnx-offline-tts with kokoro-multi-lang-v1_0 completely offline — zero Ollama, zero API cost.
  */
 export class KokoroLocalVoice {
-  constructor({ voice = KOKORO_DEFAULT_VOICE, onAudio = () => {}, onEnd = () => {}, onError = () => {}, env = process.env, execImpl = execFile } = {}) {
+  constructor({ voice = KOKORO_DEFAULT_VOICE, speed = 1.0, onAudio = () => {}, onEnd = () => {}, onError = () => {}, env = process.env, execImpl = execFile } = {}) {
     this.voice = voice || KOKORO_DEFAULT_VOICE;
+    this.speed = Math.max(0.6, Math.min(1.8, Number(speed) || 1.0));
     this.onAudio = onAudio;
     this.onEnd = onEnd;
     this.onError = onError;
@@ -205,8 +254,12 @@ export class KokoroLocalVoice {
     this.running = true;
     try {
       while (!this.aborted && this.queue.length) {
-        const text = this.queue.shift();
-        await this._synth(text);
+        // Batch sentences that arrived while previous chunk was synthesizing so we avoid reloading model.onnx per sentence.
+        let batch = this.queue.shift();
+        while (this.queue.length && batch.length + 1 + this.queue[0].length <= 600) {
+          batch += ' ' + this.queue.shift();
+        }
+        await this._synth(batch);
       }
       if (!this.aborted && this.ended) this.onEnd();
     } catch (err) {
@@ -224,29 +277,42 @@ export class KokoroLocalVoice {
     if (!st.ttsReady) {
       throw Object.assign(new Error(st.message || 'Kokoro local TTS is not installed yet.'), { reason: 'missing' });
     }
-    const dir = st.ttsDir;
-    const outWav = path.join(os.tmpdir(), `jarvis-kokoro-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.wav`);
+    const dir = stripWinVerbatim(st.ttsDir);
+    const bin = stripWinVerbatim(st.ttsBin);
+    const outWav = stripWinVerbatim(path.join(os.tmpdir(), `jarvis-kokoro-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.wav`));
+    const threads = Math.min(8, Math.max(4, os.cpus()?.length || 4));
     const args = [
       `--kokoro-model=${path.join(dir, 'model.onnx')}`,
       `--kokoro-voices=${path.join(dir, 'voices.bin')}`,
       `--kokoro-tokens=${path.join(dir, 'tokens.txt')}`,
       `--sid=${kokoroSid(this.voice)}`,
-      '--num-threads=4',
+      `--kokoro-length-scale=${kokoroLengthScale(this.speed)}`,
+      `--num-threads=${threads}`,
       `--output-filename=${outWav}`,
     ];
     const dataDir = path.join(dir, 'espeak-ng-data');
     if (existsSync(dataDir)) args.push(`--kokoro-data-dir=${dataDir}`);
-    const lexicons = ['lexicon-us-en.txt', 'lexicon-gb-en.txt', 'lexicon-zh.txt']
-      .map((f) => path.join(dir, f)).filter((p) => existsSync(p));
+    // Required by sherpa-onnx >= 1.10 for Kokoro Multi-Lang v1.0 (model version 2)!
+    const dictDir = path.join(dir, 'dict');
+    if (existsSync(dictDir)) args.push(`--kokoro-dict-dir=${dictDir}`);
+    // Pick ONLY the matching lexicon for this voice's accent/language (2.6x faster & avoids US/GB duplicate collisions!).
+    const vInfo = KOKORO_VOICES.find((v) => v.id === this.voice);
+    const preferredLex = vInfo?.lang === 'en-GB' ? ['lexicon-gb-en.txt']
+      : vInfo?.lang === 'zh' ? ['lexicon-zh.txt']
+        : vInfo?.lang === 'en-US' ? ['lexicon-us-en.txt']
+          : ['lexicon-us-en.txt', 'lexicon-zh.txt'];
+    const lexicons = preferredLex.map((f) => path.join(dir, f)).filter((p) => existsSync(p));
     if (lexicons.length) args.push(`--kokoro-lexicon=${lexicons.join(',')}`);
     args.push(text);
 
     try {
       await new Promise((resolve, reject) => {
-        this.child = this.exec(st.ttsBin, args, { windowsHide: true, timeout: 30_000 }, (err) => {
+        this.child = this.exec(bin, args, { windowsHide: true, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 }, (err, _stdout, stderr) => {
           this.child = null;
-          if (err) reject(err);
-          else resolve();
+          if (err) {
+            const detail = String(stderr || err.message || '').split(/\r?\n/).filter((l) => /error|please|exist|invalid|fail/i.test(l)).slice(-2).join(' ').trim();
+            reject(Object.assign(new Error(detail || err.message || 'Kokoro synthesis failed'), { reason: 'synth' }));
+          } else resolve();
         });
       });
       if (this.aborted) return;

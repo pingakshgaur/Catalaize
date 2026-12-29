@@ -74,17 +74,27 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
     let stderr = log_stdio("sidekick.log");
     let mut cmd = Command::new(node);
     hide_console(&mut cmd);
+    let clean_path = |p: PathBuf| -> String {
+        let s = p.to_string_lossy().into_owned();
+        #[cfg(windows)]
+        {
+            if let Some(stripped) = s.strip_prefix(r"\\?\") {
+                return stripped.to_string();
+            }
+        }
+        s
+    };
     cmd.arg(&script)
         .env("JARVIS_VERSION", app.package_info().version.to_string())
-        .env("JARVIS_HANDS", helper_binary("jarvis-hands").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())
-        .env("JARVIS_BUNDLED_MODELS", app.path().resource_dir().map(|d| d.join("local-speech").to_string_lossy().into_owned()).unwrap_or_default())
+        .env("JARVIS_HANDS", helper_binary("jarvis-hands").map(&clean_path).unwrap_or_default())
+        .env("JARVIS_BUNDLED_MODELS", app.path().resource_dir().map(|d| clean_path(d.join("local-speech"))).unwrap_or_default())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(stderr);
     // Linux: "x11" or "wayland", for what the sidecar offers and how it words things (platform.mjs).
     // Windows: which program owns the tray icon, so the sidecar can show it next to the clock (wintray.mjs).
     #[cfg(windows)]
-    cmd.env("JARVIS_EXE", std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
+    cmd.env("JARVIS_EXE", std::env::current_exe().map(&clean_path).unwrap_or_default());
     #[cfg(target_os = "linux")]
     cmd.env("JARVIS_SESSION", crate::linux::session().name()).env("JARVIS_LAUNCH", crate::linux::launch_command());
     if let Some(dir) = script.parent() {

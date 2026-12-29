@@ -18,8 +18,16 @@ const { APP_CATALOG, IMPORT_LABELS, SECRET_MARK, createMcp, importPaths, isSecre
 const { BLOCK, checkMcpServer } = await import('../safety.mjs');
 const { DIR, flushWrites } = await import('../store.mjs');
 
-// 1. Every entry in APP_CATALOG is safe, unique, and passes checkMcpServer.
-assert.ok(APP_CATALOG.length >= 18, `expected >= 18 curated apps, got ${APP_CATALOG.length}`);
+// 1. Every entry in APP_CATALOG is safe, unique, passes checkMcpServer, leads with Everyday & Social,
+// and excludes flaky/hassleful uvx or bot-token connectors.
+assert.ok(APP_CATALOG.length >= 15, `expected >= 15 curated high-reliability apps, got ${APP_CATALOG.length}`);
+assert.equal(APP_CATALOG[0].category, 'Everyday & Social', 'Everyday & Social consumer apps appear first');
+for (const expectedId of ['zapier', 'youtube', 'reddit', 'canva', 'playwright', 'notion']) {
+  assert.ok(APP_CATALOG.some((a) => a.id === expectedId), `missing reliable everyday app ${expectedId} in APP_CATALOG`);
+}
+for (const a of APP_CATALOG) {
+  assert.notEqual(a.command, 'uvx', `uvx app ${a.id} removed so Windows users never hit ENOENT`);
+}
 const seenIds = new Set();
 for (const app of APP_CATALOG) {
   assert.ok(!seenIds.has(app.id), `duplicate catalog id: ${app.id}`);

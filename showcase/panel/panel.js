@@ -24,7 +24,7 @@
     profDraft: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set(),
     appsTab: 'connected', appCat: 'All', appQ: '', appSetup: null, appInspect: null, appKeys: null,
     appCustom: { mode: 'remote', name: '', url: '', transport: 'auto', auth: 'oauth', token: '', headerName: 'X-API-Key', command: 'npx', args: '', kv: '' },
-    appJson: '', compatQ: '', compatView: 'all',
+    appJson: '', compatQ: '', compatView: 'all', kokoroLang: 'all',
   };
   let armTimer = 0;
   const disarm = () => { clearTimeout(armTimer); if (ui.arm) { ui.arm = null; return true; } return false; };
@@ -1072,21 +1072,36 @@
   }
   const TTS_NAMES = { kokoro: 'Offline Kokoro (Free)', sapi: 'Windows Speech (SAPI)', custom: 'Custom API', fish: 'Fish Audio', gemini: 'Gemini', voicestudio: 'VoiceStudio' };
   function kokoroRows() {
-    const k = state.kokoro ?? { ok: false, voices: [], voice: 'bm_george', message: 'Built-in offline speech (Kokoro v1.0 + Whisper Small).' };
+    const k = state.kokoro ?? { ok: false, voices: [], voice: 'bm_george', speed: 1.0, speeds: [0.8, 0.9, 1.0, 1.15, 1.3], message: 'Built-in offline speech (Kokoro v1.0 + Whisper Small).' };
     const dl = k.download?.status === 'downloading';
     const status = dl ? `Downloading ${k.download.model || 'offline models'}…` : k.message || (k.ok ? 'Ready offline · Unlimited (no Ollama)' : 'Models not bundled yet');
+    const allVoices = k.voices ?? [];
+    const langMatch = (v) => ui.kokoroLang === 'all' ? true
+      : ui.kokoroLang === 'en-US' ? v.lang === 'en-US'
+      : ui.kokoroLang === 'en-GB' ? v.lang === 'en-GB'
+      : ui.kokoroLang === 'hi' ? v.lang === 'hi'
+      : !['en-US', 'en-GB', 'hi'].includes(v.lang);
+    const filteredVoices = allVoices.filter(langMatch);
+    const shownVoices = filteredVoices.length ? filteredVoices : allVoices;
+    const curSpeed = String(Number(k.speed) || 1.0);
+    const speedPicks = [['0.8', '0.8x Slow'], ['0.9', '0.9x Calm'], ['1', '1.0x Normal'], ['1.15', '1.15x Brisk'], ['1.3', '1.3x Fast']];
     return [
       el('div', { className: 'setting' },
-        el('span', {}, 'Built-in Local Speech (No Ollama)', el('small', { className: k.ok ? 'ok' : '', textContent: status }),
-          el('small', { className: 'wrap', textContent: 'TTS: kokoro-multi-lang-v1_0 · STT: sherpa-onnx-whisper-small (<100ms local CPU)' })),
+        el('span', {}, 'Built-in Local Speech (No Ollama)', el('small', { className: k.ok ? 'ok' : 'late', textContent: status }),
+          el('small', { className: 'wrap', textContent: `TTS: kokoro-multi-lang-v1_0 (${allVoices.length} voices) · STT: sherpa-onnx-whisper-small` })),
         el('span', { className: 'row-btns' },
+          k.ok ? btn('Test Voice', () => act('kokoro_test'), { kind: 'primary mini', k: 'kokoro_test' }) : null,
           !k.ok && !dl ? link('Download models', () => act('kokoro_download'), { k: 'kokoro_download' }) : null,
           link('Check', () => act('kokoro_check'), { k: 'kokoro_check' }))),
-      k.voices?.length ? el('div', { className: 'reveal', 'data-anim': 'kokoro-voice' },
-        el('p', { className: 'sub', textContent: `Local voice for ${state.name} (free & unlimited)` }),
+      allVoices.length ? el('div', { className: 'reveal', 'data-anim': 'kokoro-voice' },
+        el('p', { className: 'sub', textContent: 'Voice Accent / Language' }),
+        picks('Voice language', [['all', `All (${allVoices.length})`], ['en-US', 'US English'], ['en-GB', 'British'], ['hi', 'Hindi'], ['other', 'Other']], ui.kokoroLang, (x) => { ui.kokoroLang = x; render(); }, 'kokoro-lang'),
+        el('p', { className: 'sub', textContent: `Kokoro voice for ${state.name} (picking a voice plays a live sample)` }),
         el('span', { className: 'px field select' },
           el('select', { 'aria-label': 'Local Kokoro voice', 'data-k': 'kokorovoice', on: { change: (e) => act(`kokorovoice:${e.target.value}`) } },
-            k.voices.map((v) => el('option', { value: v.id, textContent: `${v.name} · ${v.style}`, selected: v.id === k.voice }))))) : null,
+            shownVoices.map((v) => el('option', { value: v.id, textContent: `${v.name} · ${v.style}`, selected: v.id === k.voice })))),
+        el('p', { className: 'sub', textContent: 'Speech speed' }),
+        picks('Kokoro speech speed', speedPicks, curSpeed, (x) => act(`kokorospeed:${x}`), 'kokorospeed')) : null,
     ];
   }
   function customVoiceRows() {
@@ -1575,6 +1590,7 @@
                 render(`cat-btn:${app.id}`);
               }, { kind: isOpen ? 'ghost mini' : 'primary mini', k: `cat-btn:${app.id}` })),
           isOpen ? el('div', { className: 'app-setup' },
+            app.hint ? el('p', { className: 'why wrap', textContent: app.hint }) : null,
             app.auth === 'bearer' && app.headerKey ? el('span', { className: 'px field' }, el('input', {
               type: 'password', autocomplete: 'off', spellcheck: false, placeholder: app.keyLabel || 'Paste API token',
               value: ui.appSetup.vals[app.headerKey] || '',
@@ -1603,11 +1619,11 @@
 
     const pr = state.mcpProbe;
     return [
-      group('Popular Official Apps (1-Click Connect)', 'Remote OAuth apps sign in directly in your browser. Tokens & API keys are encrypted in your OS key store.', null,
+      group('Everyday & Popular Apps (1-Click Connect)', 'Only verified, high-reliability apps appear here — 1-click browser login (Zapier, Canva, Notion, Figma) or zero-login instant (YouTube, Reddit, Web Apps). Need anything else? Use Custom App.', null,
         picks('App category', cats.map((c) => [c, c]), ui.appCat, (c) => { ui.appCat = c; render(); }, 'app-cat'),
         el('div', { className: 'keyform' },
           el('span', { className: 'px field' }, el('input', {
-            type: 'search', id: 'find-apps', placeholder: 'Search apps (Notion, GitHub, Linear, Figma, Playwright, Postgres…)', value: ui.appQ, autocomplete: 'off', spellcheck: false,
+            type: 'search', id: 'find-apps', placeholder: 'Search apps (Zapier, YouTube, Reddit, Canva, Notion, Web Apps, GitHub…)', value: ui.appQ, autocomplete: 'off', spellcheck: false,
             on: {
               input: (e) => { ui.appQ = e.target.value; const g = $('app-catalog-grid'); if (g) g.replaceChildren(...renderAppCards()); },
               keydown: (e) => { if (e.key === 'Escape' && ui.appQ) { e.preventDefault(); e.stopPropagation(); e.target.value = ui.appQ = ''; const g = $('app-catalog-grid'); if (g) g.replaceChildren(...renderAppCards()); } },
@@ -2009,7 +2025,7 @@
         link('Skip setup', finish, { k: 'ob-skip' })),
       el('div', { className: 'ob-body' }, ...content),
       el('div', { className: 'ob-foot' },
-        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.5 · 100% Local & Private' }),
+        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.6 · 100% Local & Private' }),
         step < OB_TITLES.length - 1
           ? btn('Continue →', () => go(step + 1), { kind: 'primary', k: 'ob-next' })
           : btn('Launch Catalaize 3.1 →', finish, { kind: 'primary', k: 'ob-finish' })));
@@ -2140,7 +2156,7 @@
   const KIND = { new: 'New', improved: 'Improved', fixed: 'Fixed', removed: 'Removed' };
   function updatesPage() {
     const u = state.update ?? {};
-    const curVer = state.version || '3.1.5';
+    const curVer = state.version || '3.1.6';
     const liveRels = Array.isArray(u.releases) ? u.releases : [];
     const localRels = Array.isArray(news) ? news : [];
     // Merge live GitHub releases with bundled changelog so every version's features are visible online & offline!
@@ -2410,7 +2426,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.1.5', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.1.6', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [

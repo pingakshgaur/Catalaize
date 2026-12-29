@@ -17,7 +17,7 @@ function bootWith(name, settingsRaw) {
     fs.mkdirSync(dataDir, { recursive: true });
     if (settingsRaw !== null) fs.writeFileSync(path.join(dataDir, 'settings.json'), settingsRaw, 'utf8');
     const child = spawn(process.execPath, [SIDECAR], {
-      env: { ...process.env, HOME: dir, USERPROFILE: dir, JARVIS_DATA_DIR: dataDir, JARVIS_VERSION: '3.1.5' },
+      env: { ...process.env, HOME: dir, USERPROFILE: dir, JARVIS_DATA_DIR: dataDir, JARVIS_VERSION: '3.1.6' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let err = '', buf = '', gotState = false;
@@ -72,7 +72,7 @@ const scenarios = [
 
 for (const [name, raw] of scenarios) {
   const st = await bootWith(name, raw);
-  assert.equal(st.version, '3.1.5', `${name}: version matches`);
+  assert.equal(st.version, '3.1.6', `${name}: version matches`);
   assert.ok(st.profile && typeof st.profile.name === 'string', `${name}: profile object present`);
   assert.ok(st.roamMode === 'autonomous' || st.roamMode === 'cursor', `${name}: roamMode present`);
   assert.ok(st.orbActions && st.orbActions.rightClick, `${name}: orbActions present`);

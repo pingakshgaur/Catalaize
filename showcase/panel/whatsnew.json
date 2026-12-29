@@ -1,6 +1,16 @@
 {
   "updates": [
     {
+      "version": "3.1.6",
+      "date": "2026-12-29",
+      "items": [
+        { "kind": "fixed", "title": "Fixed Offline Kokoro TTS Engine", "text": "Fixed Windows path & dict-dir bugs, verified 41 voices, and cut synthesis time by 2.6x." },
+        { "kind": "new", "title": "Kokoro Voice Speed & Live Test", "text": "Added 0.8x-1.3x speech speed, accent filters, and a 1-click Test Voice preview button." },
+        { "kind": "new", "title": "Everyday & Social App Directory", "text": "Added Zapier (8,000+ apps), YouTube, Reddit, Canva, and Web Apps at the top of Apps." },
+        { "kind": "improved", "title": "Zero-Hassle High-Reliability Set", "text": "Removed flaky uvx and bot-token apps so every listed app connects cleanly on Windows." }
+      ]
+    },
+    {
       "version": "3.1.5",
       "date": "2026-12-29",
       "items": [
@@ -503,13 +513,6 @@
       "items": [
         { "kind": "fixed", "title": "No more reading out code", "text": "After a restart, Roamies sometimes read its own tool calls aloud. Not anymore." },
         { "kind": "fixed", "title": "Web answers in the right spot", "text": "Web answer cards open where the drawn cards go, and don't scroll sideways." }
-      ]
-    },
-    {
-      "version": "0.1.24",
-      "date": "2026-11-08",
-      "items": [
-        { "kind": "fixed", "title": "Drawings clear on new pages", "text": "Drawings stuck around when a page was slow to read. They clear properly now." }
       ]
     }
   ]

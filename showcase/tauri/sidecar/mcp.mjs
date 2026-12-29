@@ -40,32 +40,28 @@ export const IMPORT_LABELS = {
   vscode: 'VS Code',
 };
 
-/** Curated directory of official remote (OAuth / API key) and local (stdio) MCP apps for 1-click connection. */
+/** Curated directory of high-reliability, low-friction MCP apps (1-click OAuth & zero-key instant). */
 export const APP_CATALOG = [
-  // Productivity & Workspace
-  { id: 'notion', name: 'Notion', category: 'Productivity', desc: 'Search, read, create, and update Notion pages & databases.', mode: 'remote', url: 'https://mcp.notion.com/mcp', transport: 'http', auth: 'oauth' },
-  { id: 'linear', name: 'Linear', category: 'Productivity', desc: 'Manage Linear issues, projects, cycles, and team updates.', mode: 'remote', url: 'https://mcp.linear.app/mcp', transport: 'http', auth: 'oauth' },
-  { id: 'slack', name: 'Slack', category: 'Productivity', desc: 'Read channels, search messages, and post updates in Slack.', mode: 'local', command: 'npx', args: ['-y', '@modelcontextprotocol/server-slack'], auth: 'env', envKeys: [{ key: 'SLACK_BOT_TOKEN', label: 'Slack Bot Token (xoxb-…)', secret: true }, { key: 'SLACK_TEAM_ID', label: 'Slack Team ID (T…)', secret: false }] },
-  { id: 'atlassian', name: 'Jira & Confluence', category: 'Productivity', desc: 'Search and update Jira issues and Confluence pages.', mode: 'remote', url: 'https://mcp.atlassian.com/v1/sse', transport: 'sse', auth: 'oauth' },
-  { id: 'asana', name: 'Asana', category: 'Productivity', desc: 'Track and create Asana tasks, projects, and goals.', mode: 'remote', url: 'https://mcp.asana.com/sse', transport: 'sse', auth: 'oauth' },
-  // Dev & Cloud
+  // Everyday & Social (shown FIRST — zero dev-portal hassle!)
+  { id: 'zapier', name: 'Zapier (Gmail, Social & 8,000+ Apps)', category: 'Everyday & Social', desc: '1-click browser sign-in to link Gmail, Google Calendar, Spotify, YouTube, Discord, X, Instagram & WhatsApp.', mode: 'remote', url: 'https://mcp.zapier.com/api/mcp/mcp', transport: 'http', auth: 'oauth' },
+  { id: 'youtube', name: 'YouTube', category: 'Everyday & Social', desc: 'Read transcripts, summarize videos, and explore YouTube content instantly with zero login.', mode: 'local', command: 'npx', args: ['-y', '@sinco-lab/mcp-youtube-transcript'], auth: 'none' },
+  { id: 'reddit', name: 'Reddit', category: 'Everyday & Social', desc: 'Browse subreddits, search posts, and read comment threads instantly with zero login.', mode: 'local', command: 'npx', args: ['-y', '@mcp_factory/reddit-mcp-server'], auth: 'none' },
+  { id: 'canva', name: 'Canva', category: 'Everyday & Social', desc: 'Create, search, resize, and export Canva designs with 1-click browser sign-in.', mode: 'remote', url: 'https://mcp.canva.com/mcp', transport: 'http', auth: 'oauth' },
+  { id: 'playwright', name: 'Web Apps (WhatsApp, IG, X, Gmail)', category: 'Everyday & Social', desc: 'Automate live browser sessions so Catalaize can use WhatsApp Web, Instagram, X, YouTube & Gmail you sign into.', mode: 'local', command: 'npx', args: ['-y', '@playwright/mcp@latest'], auth: 'none' },
+  // Productivity & Local
+  { id: 'notion', name: 'Notion', category: 'Productivity', desc: 'Search, read, create, and update Notion pages & databases with 1-click browser sign-in.', mode: 'remote', url: 'https://mcp.notion.com/mcp', transport: 'http', auth: 'oauth' },
+  { id: 'linear', name: 'Linear', category: 'Productivity', desc: 'Manage Linear issues, projects, cycles, and team updates with 1-click browser sign-in.', mode: 'remote', url: 'https://mcp.linear.app/mcp', transport: 'http', auth: 'oauth' },
+  { id: 'filesystem', name: 'Local Folder', category: 'Productivity', desc: 'Give Catalaize structured access to any folder on your PC (zero keys needed).', mode: 'local', command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem'], auth: 'arg', argPrompt: { label: 'Folder path to allow', placeholder: 'C:\\Users\\You\\Documents', secret: false, folder: true } },
+  { id: 'memory', name: 'Knowledge Graph', category: 'Productivity', desc: 'Persistent local entity & relation knowledge graph (zero keys needed).', mode: 'local', command: 'npx', args: ['-y', '@modelcontextprotocol/server-memory'], auth: 'none' },
+  // Dev & Cloud (1-Click OAuth / Instant)
   { id: 'github', name: 'GitHub', category: 'Dev & Cloud', desc: 'Browse repos, PRs, issues, code, and GitHub Actions.', mode: 'remote', url: 'https://api.githubcopilot.com/mcp/', transport: 'http', auth: 'bearer', headerKey: 'Authorization', keyLabel: 'GitHub Personal Access Token (ghp_… or github_pat_…)' },
-  { id: 'figma', name: 'Figma', category: 'Dev & Cloud', desc: 'Inspect Figma designs, components, tokens, and frames.', mode: 'remote', url: 'https://mcp.figma.com/mcp', transport: 'http', auth: 'oauth' },
-  { id: 'vercel', name: 'Vercel', category: 'Dev & Cloud', desc: 'Inspect deployments, logs, domains, and projects on Vercel.', mode: 'remote', url: 'https://mcp.vercel.com', transport: 'http', auth: 'oauth' },
-  { id: 'supabase', name: 'Supabase', category: 'Dev & Cloud', desc: 'Query databases, manage tables, auth, and edge functions.', mode: 'remote', url: 'https://mcp.supabase.com/mcp', transport: 'http', auth: 'oauth' },
-  { id: 'cloudflare', name: 'Cloudflare Docs', category: 'Dev & Cloud', desc: 'Search up-to-date Cloudflare Workers, Pages & API docs.', mode: 'remote', url: 'https://docs.mcp.cloudflare.com/mcp', transport: 'http', auth: 'none' },
-  { id: 'sentry', name: 'Sentry', category: 'Dev & Cloud', desc: 'Inspect Sentry errors, stack traces, and releases.', mode: 'remote', url: 'https://mcp.sentry.dev/mcp', transport: 'http', auth: 'oauth' },
-  { id: 'context7', name: 'Context7 Docs', category: 'Dev & Cloud', desc: 'Live, version-accurate docs for any npm/Python library.', mode: 'remote', url: 'https://mcp.context7.com/mcp', transport: 'http', auth: 'none' },
-  // Payments & Data
-  { id: 'stripe', name: 'Stripe', category: 'Data & Payments', desc: 'View Stripe customers, invoices, payments, and subscriptions.', mode: 'remote', url: 'https://mcp.stripe.com', transport: 'http', auth: 'oauth' },
-  { id: 'postgres', name: 'PostgreSQL', category: 'Data & Payments', desc: 'Inspect schemas and run read queries on a PostgreSQL DB.', mode: 'local', command: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres'], auth: 'arg', argPrompt: { label: 'PostgreSQL Connection URL', placeholder: 'postgresql://user:pass@localhost:5432/mydb', secret: false } },
-  { id: 'sqlite', name: 'SQLite', category: 'Data & Payments', desc: 'Query and inspect any local SQLite database file.', mode: 'local', command: 'uvx', args: ['mcp-server-sqlite', '--db-path'], auth: 'arg', argPrompt: { label: 'Path to .db / .sqlite file', placeholder: 'C:\\path\\to\\database.db', secret: false } },
-  // Local Tools & Web
-  { id: 'filesystem', name: 'Local Folder', category: 'Local & Web', desc: 'Give Catalaize structured access to a specific folder.', mode: 'local', command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem'], auth: 'arg', argPrompt: { label: 'Folder path to allow', placeholder: 'C:\\Users\\You\\Documents', secret: false, folder: true } },
-  { id: 'playwright', name: 'Playwright Browser', category: 'Local & Web', desc: 'Automate live browser pages, forms, clicks, and screenshots.', mode: 'local', command: 'npx', args: ['-y', '@playwright/mcp@latest'], auth: 'none' },
-  { id: 'brave-search', name: 'Brave Search', category: 'Local & Web', desc: 'Fast web & local search using a Brave Search API key.', mode: 'local', command: 'npx', args: ['-y', '@modelcontextprotocol/server-brave-search'], auth: 'env', envKeys: [{ key: 'BRAVE_API_KEY', label: 'Brave Search API Key', secret: true }] },
-  { id: 'memory', name: 'Knowledge Graph', category: 'Local & Web', desc: 'Persistent local entity/relation knowledge graph server.', mode: 'local', command: 'npx', args: ['-y', '@modelcontextprotocol/server-memory'], auth: 'none' },
-  { id: 'fetch', name: 'Web Fetch', category: 'Local & Web', desc: 'Fetch and convert web pages to clean markdown locally.', mode: 'local', command: 'uvx', args: ['mcp-server-fetch'], auth: 'none' },
+  { id: 'figma', name: 'Figma', category: 'Dev & Cloud', desc: 'Inspect Figma designs, components, tokens, and frames with 1-click browser sign-in.', mode: 'remote', url: 'https://mcp.figma.com/mcp', transport: 'http', auth: 'oauth' },
+  { id: 'vercel', name: 'Vercel', category: 'Dev & Cloud', desc: 'Inspect deployments, logs, domains, and projects with 1-click browser sign-in.', mode: 'remote', url: 'https://mcp.vercel.com', transport: 'http', auth: 'oauth' },
+  { id: 'supabase', name: 'Supabase', category: 'Dev & Cloud', desc: 'Query databases, manage tables, and edge functions with 1-click browser sign-in.', mode: 'remote', url: 'https://mcp.supabase.com/mcp', transport: 'http', auth: 'oauth' },
+  { id: 'sentry', name: 'Sentry', category: 'Dev & Cloud', desc: 'Inspect Sentry errors, stack traces, and releases with 1-click browser sign-in.', mode: 'remote', url: 'https://mcp.sentry.dev/mcp', transport: 'http', auth: 'oauth' },
+  { id: 'stripe', name: 'Stripe', category: 'Dev & Cloud', desc: 'View Stripe customers, invoices, and subscriptions with 1-click browser sign-in.', mode: 'remote', url: 'https://mcp.stripe.com', transport: 'http', auth: 'oauth' },
+  { id: 'cloudflare', name: 'Cloudflare Docs', category: 'Dev & Cloud', desc: 'Search up-to-date Cloudflare Workers, Pages & API docs instantly.', mode: 'remote', url: 'https://docs.mcp.cloudflare.com/mcp', transport: 'http', auth: 'none' },
+  { id: 'context7', name: 'Context7 Docs', category: 'Dev & Cloud', desc: 'Live, version-accurate docs for any npm or Python library instantly.', mode: 'remote', url: 'https://mcp.context7.com/mcp', transport: 'http', auth: 'none' },
 ];
 
 const SECRET_KEY_RE = /^(?:authorization|x-api-key|api[-_]?key)$|(?:token|secret|password|passwd|auth|cookie|credential|private[-_]?key|api[-_]?key)/i;

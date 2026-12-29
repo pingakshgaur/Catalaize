@@ -55,7 +55,7 @@ import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES } from './fish.mjs';
 import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_VOICES } from './gemini.mjs';
-import { KOKORO_DEFAULT_VOICE, KOKORO_LOOK_VOICES, KOKORO_VOICES, ensureLocalSpeechModels, localSpeechStatus, transcribeWhisperSmall } from './localvoice.mjs';
+import { KOKORO_DEFAULT_VOICE, KOKORO_LOOK_VOICES, KOKORO_SPEEDS, KOKORO_VOICES, ensureLocalSpeechModels, localSpeechStatus, transcribeWhisperSmall } from './localvoice.mjs';
 import { customVoiceList, customVoiceSecretKey, newCustomVoiceApi } from './customvoice.mjs';
 import { DEFAULT_PRIVACY_COMMANDS, PRIVACY_ACTIONS, PRIVACY_LABELS, matchPrivacyCommand, parseCommandList, privacyCommandsOf, screenHiddenError } from './privacy.mjs';
 import { DEFAULT_PERSONAS, EMOTION_PRESETS, TONE_PRESETS, VERBOSITY_LEVELS, VOCAB_LEVELS, VOICE_SPEEDS, personaOf, personaPromptBlock, sanitizePersonaPatch } from './personas.mjs';
@@ -184,6 +184,7 @@ const DEFAULTS = {
   studioSpeak: 'short', // how much VoiceStudio says out loud: 'short', 'medium' or 'full' (it renders slower than real time)
   studioVoices: {}, // look → its VoiceStudio voice (a saved profile id; none: the selected engine's default voice)
   kokoroVoices: {}, // look → its built-in Kokoro Multi-Lang v1.0 voice id
+  kokoroSpeed: 1.0, // built-in Kokoro speech speed multiplier (0.8..1.3)
   customVoiceApis: [], // user-added OpenAI-compatible custom TTS/Live Speech APIs ({ id, label, baseUrl, model, voice, voices, sttUrl })
   customVoiceId: '', // active custom voice API id when tts === 'custom'
   micMuted: false, // user asked AI to switch off its mic (no voice input read until unmuted)
@@ -224,6 +225,7 @@ const lookVoice = () => (LOOKS.find(([id]) => id === config.look) ?? LOOKS[0])[2
 const geminiVoice = () => config.geminiVoices?.[config.look] ?? GEMINI_LOOK_VOICES[config.look] ?? GEMINI_DEFAULT_VOICE;
 const studioVoice = () => config.studioVoices?.[config.look] ?? null;
 const kokoroVoice = () => config.kokoroVoices?.[config.look] ?? KOKORO_LOOK_VOICES[config.look] ?? KOKORO_DEFAULT_VOICE;
+const kokoroSpeed = () => { const n = Number(config.kokoroSpeed); return Number.isFinite(n) && n >= 0.6 && n <= 1.8 ? n : 1.0; };
 const pixelStyleNow = () => (config.pixelStyle === 'dots' ? 'dots' : 'squares');
 const customVoices = () => customVoiceList(config.customVoiceApis);
 const activeCustomVoice = () => customVoices().find((x) => x.id === config.customVoiceId) ?? customVoices()[0] ?? null;
@@ -335,6 +337,13 @@ const speech = createSpeaker({
       if (panelOpen) panel();
       return say(`${what.message} Replies are text until then; I won't switch to a paid voice on my own.`, 'concerned');
     }
+    if (what?.provider === 'kokoro') {
+      if (panelOpen) panel();
+      panelNote(`Kokoro voice error: ${what.message || 'synthesis failed'}`, true);
+      if (Date.now() - voiceProblemAt < 30_000) return;
+      voiceProblemAt = Date.now();
+      return say(`Offline Kokoro hit a snag: ${what.message || 'could not synthesize audio'}.`, 'concerned');
+    }
     if (Date.now() - voiceProblemAt < 10 * 60_000) return;
     voiceProblemAt = Date.now();
     say(voiceProblemText(what, tts().name), 'concerned');
@@ -352,7 +361,7 @@ function aimSpeaker(id) {
   speech.setProvider(id);
   speech.setStudioSpeak?.(config.studioSpeak); // how much VoiceStudio says out loud
   if (TTS[id]?.local) speech.setLocalVoice(studioVoice());
-  else if (TTS[id]?.kokoro) speech.setKokoroVoice(kokoroVoice());
+  else if (TTS[id]?.kokoro) { speech.setKokoroVoice(kokoroVoice()); speech.setKokoroSpeed?.(kokoroSpeed()); }
   else if (TTS[id]?.sapi) speech.setSapiVoice?.(config.sapiVoice || '');
   else if (TTS[id]?.custom) speech.setCustomApi(activeCustomVoice(), '');
   else if (id === 'gemini') { speech.setVoice(geminiVoice()); speech.setModel(config.geminiModel); }
@@ -2190,12 +2199,32 @@ async function setTts(id) {
   if (VOICE_ON()) speakLine('This is how I sound.');
 }
 
+function testKokoroVoice(sample = `Hello! I'm ${lookName()}, speaking offline with Kokoro.`) {
+  const st = speech.checkKokoro();
+  if (!st.ok) { panelNote(st.message || 'Offline Kokoro is not ready yet.', true); return; }
+  const prevProv = speech.provider;
+  if (prevProv !== 'kokoro') aimSpeaker('kokoro');
+  else { speech.setKokoroVoice(kokoroVoice()); speech.setKokoroSpeed?.(kokoroSpeed()); }
+  panelNote(`Playing Kokoro voice (${KOKORO_VOICES.find((x) => x.id === kokoroVoice())?.name ?? kokoroVoice()} · ${kokoroSpeed()}x)…`);
+  const sp = speech.start();
+  if (sp) { sp.say(sample); sp.end(); }
+}
+
 function setKokoroVoice(v) {
   if (!KOKORO_VOICES.some((x) => x.id === v) || v === kokoroVoice()) return;
   config.kokoroVoices = { ...config.kokoroVoices, [config.look]: v }; saveConfig();
   if (tts().kokoro) speech.setKokoroVoice(v);
   menu();
-  if (tts().kokoro && VOICE_ON()) speakLine('This is how I sound.');
+  if (tts().kokoro) testKokoroVoice(`This is how ${lookName()} sounds now.`);
+}
+
+function setKokoroSpeed(raw) {
+  const s = Number(raw);
+  if (!Number.isFinite(s) || s < 0.6 || s > 1.8) return;
+  config.kokoroSpeed = s; saveConfig();
+  if (tts().kokoro) speech.setKokoroSpeed?.(s);
+  menu();
+  if (tts().kokoro) testKokoroVoice(`Speaking speed set to ${s}x.`);
 }
 
 let kokoroDl = { status: 'idle', model: '', done: 0, error: null };
@@ -2898,7 +2927,7 @@ function panelState() {
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
     geminiModel: config.geminiModel, geminiModels: GEMINI_CHOICES,
-    kokoro: { ...localSpeechStatus(), voice: kokoroVoice(), download: kokoroDl },
+    kokoro: { ...localSpeechStatus(), voice: kokoroVoice(), speed: kokoroSpeed(), speeds: KOKORO_SPEEDS, download: kokoroDl },
     customVoiceApis: customVoices(), customVoiceId: activeCustomVoice()?.id ?? '',
     privacy: {
       micMuted: !!config.micMuted,
@@ -3233,7 +3262,9 @@ async function onMenu(id, via) {
   else if (id.startsWith('tts:')) setTts(id.slice(4));
   else if (id.startsWith('geminivoice:')) setGeminiVoice(id.slice(12));
   else if (id.startsWith('kokorovoice:')) setKokoroVoice(id.slice(12));
-  else if (id === 'kokoro_check') { speech.checkKokoro(); menu(); }
+  else if (id.startsWith('kokorospeed:')) setKokoroSpeed(id.slice(12));
+  else if (id === 'kokoro_test') testKokoroVoice();
+  else if (id === 'kokoro_check') { const st = speech.checkKokoro(); menu(); panelNote(st.ok ? 'Offline Kokoro & Whisper Small are ready.' : st.message, !st.ok); }
   else if (id === 'kokoro_download') downloadKokoroStack();
   else if (id.startsWith('customvoice:pick:')) {
     const pick = id.slice(17);
