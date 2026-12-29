@@ -64,6 +64,12 @@ import { createEvolution, evolutionPromptBlock } from './evolution.mjs';
 import { createVisualPrecompiler, wantsVisualExplanation, visualDirectorPrompt } from './visualengine.mjs';
 import { createConversationTracker, decideConversationFlow, isConversationEnd } from './conversation.mjs';
 import { copyToClipboardWin, formatGridForSheetPaste, readAnyDocument, updateCsvDataset } from './docscanner.mjs';
+import { createTimeMachine, listBackgroundWindows, xrayPeek } from './xray.mjs';
+import { classifyClipboard, createSpeculativeEngine } from './speculative.mjs';
+import { buildCouncilPrompt, extractCouncilTopic, isCouncilRequest, isWhiteboardRequest, parseCouncilResponse, whiteboardSystemNote } from './council.mjs';
+import { createGhostHands, createMacroStore } from './macros.mjs';
+import { AI_MEMORY_EXPORT_PROMPT, createProfileVault, discoverLocalEnvironment } from './profilevault.mjs';
+import { createPermissionManager } from './permissions.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
@@ -176,7 +182,7 @@ const DEFAULTS = {
   efforts: {}, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   modelParams: {}, // per-model runtime tuning (`provider:model` → { thinking, contextWindow, balance, temperature, topP, maxTokens, repeatPenalty })
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
-  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, convoFlow: true, lite: false, lowVram: true, wakeWord: true, setupVersion: 0, size: 'default', look: DEFAULT_LOOK, introDone: false,
+  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, convoFlow: true, xrayPeek: true, timeMachine: true, clipboardAlchemist: true, speculativeOn: true, lite: false, lowVram: true, wakeWord: true, setupVersion: 0, size: 'default', look: DEFAULT_LOOK, introDone: false,
   pixelStyle: 'squares', // 'squares' (pixelated squares) or 'dots' (pixelated LED dots)
   restSpot: 'bottom-left', // calm resting perch: 'bottom-left' (hovering over taskbar) or 'top-center' (upper-center edge)
   restTimeoutMin: 5, // minutes of inactivity before gliding down to hover over bottom-left taskbar (default 5 min; 0 = Never)
@@ -1171,7 +1177,78 @@ tools.push(
       throw new Error('Provide either filePath with cells/rows, or rows to paste into Google Sheets / Excel.');
     },
   },
+  // Catalaize v3.3.0 — Reflex-Cortex Tools (X-Ray Peek, Time-Machine Recall, Ghost Hands Stage)
+  {
+    name: 'xray_peek',
+    description: 'Silently inspect open background windows and read matching open PDFs, Word docs, or text files WITHOUT Alt-Tabbing or stealing focus. Returns only the top relevant paragraphs.',
+    parameters: z.object({
+      query: z.string().min(1).max(300).describe('What information or topic to find in background documents/windows'),
+      appHint: z.string().max(60).optional().describe('Optional app name such as Edge, Chrome, Brave, Acrobat, Code'),
+      fileHint: z.string().max(120).optional().describe('Optional filename hint like python_syntax.pdf'),
+    }),
+    execute: async ({ query, appHint = '', fileHint = '' }) => {
+      if (config.screenHidden) throw new Error(screenHiddenError(config.privacyCommands));
+      const res = await xrayPeek({ query, appHint, fileHint, home: HOME });
+      const lines = [];
+      if (res.document) {
+        lines.push(`Background document read silently (zero focus switch): ${res.document.file} (${res.document.totalChars} chars)`);
+        for (const s of res.document.slices) lines.push(`--- Excerpt #${s.idx} ---\n${s.text}`);
+      } else {
+        lines.push(`Inspected ${res.windowCount} open background windows (no local file matched directly).`);
+      }
+      if (res.windows.length) lines.push('Open windows:\n' + res.windows.slice(0, 10).map((w) => `- [${w.app}] ${w.title}`).join('\n'));
+      return lines.join('\n\n');
+    },
+  },
+  {
+    name: 'time_machine_recall',
+    description: 'Search local 0-VRAM Time-Machine text-diff activity history to recall what website, GitHub repo, YouTube video, or app window the user was looking at earlier.',
+    parameters: z.object({
+      query: z.string().max(200).describe('Keywords to search, e.g. "GitHub repo", "YouTube video", "Edge"'),
+      sinceHours: z.number().int().min(1).max(168).optional(),
+    }),
+    execute: async ({ query, sinceHours = 24 }) => {
+      const hits = timeMachine.recall(query, { sinceHours, limit: 10 });
+      if (!hits.length) return `No matching Time-Machine entries found in the last ${sinceHours} hours.`;
+      return hits.map((h) => `- ${new Date(h.at).toLocaleString()} [${h.app}] ${h.title}${h.url ? ` — ${h.url}` : ''}`).join('\n');
+    },
+  },
+  {
+    name: 'ghost_stage',
+    description: 'Prepare a non-intrusive background action (like opening a composed draft link or running a follow-up prompt) and show a floating Approve/Dismiss pill beside the orb instead of hijacking the cursor.',
+    parameters: z.object({
+      title: z.string().min(1).max(60),
+      summary: z.string().min(1).max(180),
+      url: z.string().max(1000).optional(),
+      prompt: z.string().max(500).optional(),
+    }),
+    execute: async ({ title, summary, url, prompt: p }) => {
+      const item = ghostHands.stage({ title, summary, kind: url ? 'url' : 'prompt', payload: url ? { url } : { prompt: p || '' } });
+      return `Staged Ghost Hands pill "${item.title}" beside the orb for user approval.`;
+    },
+  },
 );
+// Deterministic PreToolUse Granular Permission Gate (Claude Code harness — enforced OUTSIDE the LLM!)
+const PERM_READ_TOOLS = new Set(['read_window', 'take_screenshot', 'web_fetch', 'read_file', 'read_any_document', 'scan_document', 'xray_peek']);
+const PERM_ACT_TOOLS = new Set(['act_in_app', 'write_file', 'fill_sheet_cells', 'open']);
+for (const tool of tools) {
+  if (!PERM_READ_TOOLS.has(tool.name) && !PERM_ACT_TOOLS.has(tool.name)) continue;
+  const origExec = tool.execute;
+  tool.execute = async (args, ctx) => {
+    const actionKind = PERM_ACT_TOOLS.has(tool.name) ? 'act' : 'read';
+    const rawTarget = String(args?.target || args?.url || args?.path || args?.filePath || args?.appHint || '');
+    const kind = /^https?:\/\//i.test(rawTarget) ? 'site' : (args?.path || args?.filePath) ? 'folder' : 'app';
+    if (rawTarget && rawTarget !== 'front' && rawTarget !== 'screen') {
+      const ev = permissions.evaluate({ kind, target: rawTarget, actionKind });
+      if (!ev.allowed) throw new Error(ev.reason);
+      if (ev.needAsk) {
+        const ans = await ask({ prompt: ev.reason, choices: ['Allow', "Don't allow"] });
+        if (!isYes(ans)) throw new Error(`User declined action on ${rawTarget}.`);
+      }
+    }
+    return origExec(args, ctx);
+  };
+}
 let requestNo = 0; // the request being answered (nextTurn), for holdAfterLaunch
 holdAfterLaunch(tools, () => requestNo);
 // Every call's outcome in the log and a stop for loops (loopguard.mjs), for Classic and Live alike.
@@ -1253,6 +1330,9 @@ function anim(name, args = {}) {
     case 'read_any_document': return { tool: 'read', variant: 'file', label: 'reading', detail: base(args.path).slice(0, 28) };
     case 'scan_document': return { tool: 'look', variant: 'window', label: 'scanning', detail: String(args.target ?? 'document').slice(0, 24) };
     case 'fill_sheet_cells': return { tool: 'write', variant: 'edit', label: 'filling', detail: args.filePath ? base(args.filePath).slice(0, 24) : 'spreadsheet cells' };
+    case 'xray_peek': return { tool: 'read', variant: 'search', label: 'x-ray reading', detail: String(args.fileHint || args.appHint || 'background').slice(0, 24) };
+    case 'time_machine_recall': return { tool: 'read', variant: 'search', label: 'recalling', detail: String(args.query ?? 'history').slice(0, 24) };
+    case 'ghost_stage': return { tool: 'write', variant: 'create', label: 'staging', detail: String(args.title ?? 'draft').slice(0, 24) };
     case 'open': {
       const t = String(args.target ?? '');
       if (/^https?:\/\//i.test(t)) return { tool: 'web', variant: 'fetch', label: 'opening', detail: host(t) };
@@ -1288,7 +1368,7 @@ On screen or in an app: when asked to do something there, use the screen tools (
 Filling something in from what you know about ${userName} ("fill this in", "based on what you know about me", a form or a doc with blank lines): read_window that app once to list the blank fields by their labels (a screenshot only if it shows no words). Answer each from the memory section first, else from their second brain with read_file and search_files (its index first, then the note it points to; not run_command), never a guess. Type the exact value as you found it, never shortened or made up; when notes give different names, use the one on their business context card. Then fill them yourself, without asking about each field: a form field with fill; a line in a document like "Name:" with click_text on the label, key end, then type a space and the value; an answer that goes on the line below its question (a question, then a "-" or empty line) with click_text on the question, key down, key end, then type the value; never click_text a single character like "-" (every dash on the page matches it): click the question, then key down; if click_text can't find the words, take_screenshot once and click_at that spot instead; one field per act_in_app call, and check its result shows the value before the next (no screenshot needed, except on a page drawn without readable text like Google Docs, where one take_screenshot at the end checks them all). Never select all or delete what's already there to fill it in. At the end, ask only for the fields you couldn't find, in one short question.` : ''}
 Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done.
 A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.
-Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} ${personaPromptBlock(config.look, config.personas)} In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments). All AI avatars inside Catalaize share the exact same unified brain, memory, skills, and context — switching avatars only changes the outer appearance, color, voice, and persona style.
+Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} ${personaPromptBlock(config.look, config.personas)} ${profileVault.identityCard({ name: userName, role: config.profile?.role || '' }) ? `User Identity Card (prefix-cached): ${profileVault.identityCard({ name: userName, role: config.profile?.role || '' })}. ` : ''}In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments). All AI avatars inside Catalaize share the exact same unified brain, memory, skills, and context — switching avatars only changes the outer appearance, color, voice, and persona style.
 Language rule: ${config.speakLang === 'hi' ? `ALWAYS reply and speak strictly in Hindi (Devanagari or Hinglish), even if ${userName} speaks another language.` : config.speakLang === 'en-hi' ? `ALWAYS reply strictly in English (or Hindi if ${userName} speaks or writes in Hindi). NEVER reply in Spanish, Italian, French, Chinese, or any other language.` : `ALWAYS reply and speak strictly in English, even if ${userName} speaks another language. NEVER reply in Spanish, Italian, French, Chinese, or any other language.`}
 Name apps and things the way ${userName} knows them (Gmail, the Downloads folder, "that button"), never your tools or steps (no "read_window", "act_in_app", "I'll take a screenshot").
 When you write as ${userName} (an email, a message, a post, a form answer), sound like them, plain and in their words, never like you: no cheekiness, emoji or tags in it.
@@ -1932,6 +2012,78 @@ evolution.setEnabled(config.evolutionOn !== false);
 // Catalaize v3.2.1 — Parallel Speculative Visual Pre-Compiler + Natural "Stay-With-Me" Conversational Flow.
 const visualPrecompiler = createVisualPrecompiler();
 const convo = createConversationTracker();
+// Catalaize v3.3.0 — Reflex-Cortex & Claude Code Harness Engines (100% CPU, 0 VRAM, 100% local).
+const timeMachine = createTimeMachine({ filePath: path.join(DATA_DIR, 'timemachine.json') });
+const macroStore = createMacroStore({ filePath: path.join(DATA_DIR, 'macros.json') });
+const profileVault = createProfileVault({ filePath: path.join(DATA_DIR, 'profile-vault.json') });
+const permissions = createPermissionManager({ filePath: path.join(DATA_DIR, 'permissions.json') });
+const speculative = createSpeculativeEngine({
+  timeMachine,
+  home: HOME,
+  onPreheat: (info) => logLine('speculative_hot', info),
+});
+const ghostHands = createGhostHands({
+  emit: (msg) => ui(msg),
+  onExecute: async (item) => {
+    if (item.kind === 'url' && item.payload?.url) {
+      openUrl(item.payload.url);
+      say(`Approved: ${item.title}.`, 'happy');
+      return { ok: true };
+    }
+    if (item.kind === 'prompt' && item.payload?.prompt) {
+      enqueue(item.payload.prompt, { interrupt: true });
+      return { ok: true };
+    }
+    return { ok: true };
+  },
+});
+
+// Gentle 0-VRAM Time-Machine diff watcher (logs window title diffs every 25s, skips sensitive apps).
+const tmInterval = setInterval(async () => {
+  if (config.timeMachine === false || config.screenHidden) return;
+  try {
+    const wins = await listBackgroundWindows();
+    if (wins[0]) timeMachine.record({ app: wins[0].app, title: wins[0].title, kind: 'window' });
+  } catch {}
+}, 25_000);
+tmInterval.unref?.();
+
+// Gentle 0-VRAM Clipboard Alchemist watcher (Windows CPU-only, auto-scrubs secrets/keys/cards, pauses when sleeping).
+let lastClipText = '';
+const clipInterval = setInterval(() => {
+  if (process.platform !== 'win32' || config.clipboardAlchemist === false || orbParked || busy || onboarding) return;
+  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard -Format Text -ErrorAction SilentlyContinue'], { timeout: 1500, windowsHide: true, maxBuffer: 64 * 1024 }, (err, stdout) => {
+    if (err || !stdout) return;
+    const txt = String(stdout).trim();
+    if (!txt || txt === lastClipText) return;
+    lastClipText = txt;
+    const card = classifyClipboard(txt);
+    if (card) ui({ kind: 'clipboard_alchemist', ...card });
+  });
+}, 2800);
+clipInterval.unref?.();
+
+// Run a crisp 3-way Multi-Avatar Council Debate (JARVIS · Ultren · Sarah + Verdict) in 1 fast structured LLM call.
+async function runCouncilDebate(topic) {
+  const cleanTopic = String(topic || '').trim() || 'what I should focus on next';
+  const t0 = Date.now();
+  const cId = activity.asked(`Council: ${cleanTopic}`, { model: 'Multi-Avatar Council', look: 'Council' });
+  ui({ kind: 'council_event', phase: 'start', topic: cleanTopic });
+  try {
+    const { system: cSys, text: cTxt } = buildCouncilPrompt(cleanTopic, userName);
+    const { text: raw } = await oneShot({ ...(await sideRoute()), system: cSys, text: cTxt });
+    const parsed = parseCouncilResponse(raw, cleanTopic);
+    ui({ kind: 'council_event', phase: 'result', topic: cleanTopic, turns: parsed.turns, verdict: parsed.verdict });
+    const spokenSummary = parsed.verdict || parsed.turns.map((t) => `${t.name}: ${t.text}`).join(' ');
+    if (VOICE_ON() && spokenSummary) speakLine(spokenSummary, 'happy');
+    activity.answered(cId, spokenSummary, { ms: Date.now() - t0 });
+    logLine('council_debate', { topic: cleanTopic.slice(0, 80), turns: parsed.turns.length, ms: Date.now() - t0 });
+  } catch (e) {
+    ui({ kind: 'council_event', phase: 'error', error: String(e?.message || e) });
+    say(`Council couldn't convene: ${String(e?.message || 'check your active AI model')}`, 'concerned');
+  }
+  panel();
+}
 
 // 1 FPS continuous screen vision buffer ("Skydive / Freefall" mode): fast RAM ring buffer with automatic privacy & sensitive-window guards.
 const vision = createVisionBuffer({
@@ -1959,6 +2111,46 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // Instant (<20ms) 100% free local Voice-to-Action fast-path for clear English/Hindi commands
   // (Open Gmail/Drive/Photos/Calendar, Open/Play Spotify/JioSaavn/YouTube Music, Pause/Next/Volume) — zero LLM wait!
   if (turnWords && !image && !retry) {
+    // Voice approval / dismissal for pending Ghost Hands floating pill
+    if (ghostHands.pending().length && /^(?:approve|yes\s+approve|confirm|go\s+ahead)$/i.test(turnWords)) {
+      await ghostHands.decide(ghostHands.latestId(), true);
+      return;
+    }
+    if (ghostHands.pending().length && /^(?:dismiss|cancel\s+action|reject)$/i.test(turnWords)) {
+      await ghostHands.decide(ghostHands.latestId(), false);
+      speakLine('Dismissed.', 'happy');
+      return;
+    }
+    // Zero-Token Visual Macro Alchemy ("Watch me do this once" / "Stop recording" / "Run my morning workspace macro")
+    const mac = macroStore.matchCommand(turnWords);
+    if (mac) {
+      if (mac.kind === 'record_start') {
+        const rec = macroStore.startRecording(mac.name);
+        speakLine(`Watching and recording macro "${rec.name}". Say stop recording when you are done.`, 'happy');
+        panel();
+        return;
+      }
+      if (mac.kind === 'record_stop') {
+        const saved = macroStore.stopRecording(mac.name);
+        speakLine(saved?.saved ? `Saved macro "${saved.macro.name}" with ${saved.macro.steps.length} step${saved.macro.steps.length === 1 ? '' : 's'}. Replay anytime with zero tokens.` : 'Recording stopped — no steps captured yet.', 'happy');
+        panel();
+        return;
+      }
+      if (mac.kind === 'run_macro') {
+        const mRes = await macroStore.executeMacro(mac.macro, {
+          openUrl: (u) => openUrl(u),
+          runPrompt: (p) => enqueue(p),
+        });
+        speakLine(mRes.reply || 'Macro complete.', mRes.ok ? 'happy' : 'concerned');
+        panel();
+        return;
+      }
+    }
+    // Multi-Avatar Council Live 3-Way Debate ("Call a council on...", "Ask the council...")
+    if (isCouncilRequest(turnWords)) {
+      await runCouncilDebate(extractCouncilTopic(turnWords));
+      return;
+    }
     // Natural graceful exit from an active "Stay-With-Me" conversational thread ("Thanks", "That's all", "Done")
     if (byVoice && convo.isActive() && isConversationEnd(turnWords)) {
       convo.end();
@@ -1972,6 +2164,18 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       const t0 = Date.now();
       const fpId = activity.asked(turnWords, { model: 'Instant Local', look: lookName() });
       const res = await executeFastPath(fp, { openUrl: (u) => openUrl(u) }).catch((e) => ({ ok: false, reply: e?.message || 'Could not complete that action.' }));
+      // If Macro Recording is active, record executed URL/media actions automatically!
+      if (macroStore.isRecording()) {
+        const items = fp.kind === 'multi' ? fp.steps : [fp];
+        for (const st of items) {
+          if (st.kind === 'url' && st.url) macroStore.recordStep({ kind: 'url', target: st.url, label: st.tool || st.url });
+          else if (st.kind === 'media' && st.action) macroStore.recordStep({ kind: 'media', target: st.action, label: st.tool || st.action });
+        }
+      }
+      // Also log opened URLs to local Time-Machine Recall!
+      if (config.timeMachine !== false && fp.url) {
+        timeMachine.record({ app: 'Catalaize', title: fp.tool || turnWords, url: fp.url, kind: 'action' });
+      }
       const ms = Date.now() - t0;
       if (res.tool) activity.noteTool(fpId, res.tool, !res.ok);
       const flow = config.convoFlow !== false
@@ -2134,8 +2338,13 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const toAgent = agentish ? `${stamped}\n(They asked for an agent: call send_agent.)` : nudge ? `${stamped}\n${nudge}` : stamped;
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because })}` : toAgent;
     const visualDir = turnWords && wantsVisualExplanation(turnWords) ? `\n${visualDirectorPrompt(lookName())}` : '';
+    const wbNote = turnWords && isWhiteboardRequest(turnWords) ? `\n(${whiteboardSystemNote(lookName(), '#ffd644')})` : '';
+    const hotCtx = turnWords && config.speculativeOn !== false ? await speculative.consumeHotContext(turnWords).catch(() => null) : null;
+    const hotBlock = hotCtx?.summary ? `\n${hotCtx.summary}` : '';
+    const deepVault = turnWords ? profileVault.queryDeepSlice(turnWords) : '';
+    const vaultBlock = deepVault ? `\n${deepVault}` : '';
     const convoHint = convo.contextHint() ? `\n(${convo.contextHint()})` : '';
-    const sent = `${brief ? `${asked}\n(${brief.note})` : asked}${visualDir}${convoHint}`;
+    const sent = `${brief ? `${asked}\n(${brief.note})` : asked}${visualDir}${wbNote}${hotBlock}${vaultBlock}${convoHint}`;
     // An area snap rides along as an image in the same message.
     const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
     lastReply = ''; lastFailed = false; lastInput = null;
@@ -3347,6 +3556,18 @@ function panelState() {
       color: config.profile?.color || '#ffd644',
       createdAt: config.profile?.createdAt || null,
     },
+    vault: profileVault.snapshot({ name: config.profile?.name || userName, role: config.profile?.role || '' }),
+    permissions: permissions.snapshot(),
+    reflex: {
+      xrayPeek: config.xrayPeek !== false,
+      timeMachine: config.timeMachine !== false,
+      clipboardAlchemist: config.clipboardAlchemist !== false,
+      speculativeOn: config.speculativeOn !== false,
+      timeMachineCount: timeMachine.count(),
+      timeMachineRecent: timeMachine.recent(10),
+      macros: macroStore.list(),
+      recording: macroStore.recordingState(),
+    },
     persona: {
       current: personaOf(config.look ?? DEFAULT_LOOK, config.personas),
       defaults: DEFAULT_PERSONAS[config.look ?? DEFAULT_LOOK] ?? DEFAULT_PERSONAS.jarvis,
@@ -3898,6 +4119,36 @@ async function onMenu(id, via) {
   else if (id === 'mutetalk') { config.muteWhileTalking = config.muteWhileTalking === false; saveConfig(); voiceConfig(); menu(); }
   else if (id === 'autolisten') { config.autoListen = !config.autoListen; saveConfig(); menu(); }
   else if (id === 'convoflow') { config.convoFlow = !(config.convoFlow !== false); saveConfig(); menu(); }
+  else if (id === 'reflex:xray') { config.xrayPeek = !(config.xrayPeek !== false); saveConfig(); menu(); }
+  else if (id === 'reflex:timemachine') { config.timeMachine = !(config.timeMachine !== false); saveConfig(); menu(); }
+  else if (id === 'reflex:alchemist') { config.clipboardAlchemist = !(config.clipboardAlchemist !== false); saveConfig(); menu(); }
+  else if (id === 'reflex:speculative') { config.speculativeOn = !(config.speculativeOn !== false); saveConfig(); menu(); }
+  else if (id === 'timemachine:clear') { timeMachine.clear(); panelNote('Time-Machine Recall cleared.'); panel(); }
+  else if (id === 'macro:record') { const r = macroStore.startRecording(''); panelNote(`Recording macro "${r.name}" — perform actions or say Stop recording.`); panel(); }
+  else if (id === 'macro:stop') { const s = macroStore.stopRecording(''); panelNote(s?.saved ? `Saved macro "${s.macro.name}" (${s.macro.steps.length} steps).` : 'Recording stopped (no steps captured).'); panel(); }
+  else if (id.startsWith('macro:run:')) {
+    const res = await macroStore.executeMacro(id.slice(10), { openUrl: (u) => openUrl(u), runPrompt: (p) => enqueue(p) });
+    panelNote(res.reply || 'Macro complete.', !res.ok); panel();
+  }
+  else if (id.startsWith('macro:del:')) { macroStore.remove(id.slice(10)); panelNote('Macro removed.'); panel(); }
+  else if (id === 'vault:clear') { profileVault.clear(); agentStale = true; panelNote('Profile Vault cleared.'); panel(); }
+  else if (id.startsWith('vault:toggle:')) { profileVault.toggleSection(id.slice(13)); agentStale = true; panel(); }
+  else if (id === 'vault:copy_prompt') {
+    const ok = process.platform === 'win32' ? await copyToClipboardWin(AI_MEMORY_EXPORT_PROMPT) : await copyText(AI_MEMORY_EXPORT_PROMPT, shellCall).catch(() => false);
+    panelNote(ok ? 'Copied AI Memory Export Prompt! Paste it into ChatGPT, Claude, or Gemini.' : 'Could not copy prompt.', !ok);
+  }
+  else if (id === 'vault:detect') {
+    panelNote('Scanning local GPU, RAM, and installed apps…');
+    discoverLocalEnvironment().then((env) => {
+      profileVault.setDetected(env, true);
+      agentStale = true;
+      panelNote(`Detected ${env.gpu || `${env.ramGb}GB RAM`} · ${env.apps.length} app${env.apps.length === 1 ? '' : 's'} ready.`);
+      panel();
+    }).catch(() => panelNote('Could not scan local environment.', true));
+  }
+  else if (id === 'perm:mode:blacklist' || id === 'perm:mode:whitelist') { permissions.setMode(id.slice(10)); panel(); }
+  else if (id === 'perm:reset') { permissions.reset(); panelNote('Permissions reset to defaults.'); panel(); }
+  else if (id.startsWith('perm:del:')) { permissions.removeRule(id.slice(9)); panel(); }
   else if (id === 'listenevery') { config.listenEvery = !config.listenEvery; saveConfig(); agentStale = true; menu(); }
   else if (id.startsWith('listensecs:') && LISTEN_SECS.includes(Number(id.slice(11)))) { config.listenSecs = Number(id.slice(11)); saveConfig(); menu(); }
   else if (id === 'snoozelisten') { config.snoozeListen = !config.snoozeListen; saveConfig(); menu(); }
@@ -4488,10 +4739,29 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       }
     }
   } else if (m.type === 'local_stt_interim' && typeof m.text === 'string' && m.text.trim()) {
-    // Parallel Speculative Visual Pre-Compiler: compiles visual diagrams in RAM WHILE the user is still speaking!
+    // Parallel Speculative Pre-Compilers: compile visual diagrams + X-Ray background docs WHILE the user is still speaking!
     visualPrecompiler.feedInterim(m.text.trim());
+    if (config.speculativeOn !== false) speculative.feedInterim(m.text.trim());
   } else if (m.type === 'doc_scan_stop') {
     docScanAbort?.abort();
+  } else if (m.type === 'ghost_decision' && m.id) {
+    ghostHands.decide(String(m.id), m.approved === true).catch(() => {});
+  } else if (m.type === 'alchemist_action' && typeof m.prompt === 'string' && m.prompt.trim()) {
+    enqueue(m.prompt.trim().slice(0, 4500), { interrupt: true });
+  } else if (m.type === 'panel_vault_import' && typeof m.text === 'string') {
+    const res = profileVault.importMemory(m.text, String(m.source || 'ai-export'));
+    agentStale = true;
+    panelNote(res.ok ? `Imported ${res.added} memory item${res.added === 1 ? '' : 's'} into your local Profile Vault!` : 'No usable memory bullets found — paste the AI summary and try again.', !res.ok);
+    panel();
+  } else if (m.type === 'panel_council' && typeof m.topic === 'string' && m.topic.trim()) {
+    runCouncilDebate(m.topic.trim()).catch(() => {});
+  } else if (m.type === 'panel_perm_rule') {
+    const res = permissions.upsertRule({ kind: m.kind, pattern: m.pattern, label: m.label, level: m.level });
+    panelNote(res.ok ? `Saved permission rule for ${res.rule.label}.` : res.error, !res.ok);
+    panel();
+  } else if (m.type === 'panel_perm_level' && m.id && m.level) {
+    permissions.setRuleLevel(String(m.id), String(m.level));
+    panel();
   } else if (m.type === 'local_stt_text' && typeof m.text === 'string' && m.text.trim()) {
     const spoken = m.text.trim();
     if (!maybePrivacyCommand(spoken, { spoken: true })) enqueue(spoken, { byVoice: true, interrupt: true });
@@ -4593,6 +4863,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (busy) syncSession();
   controller?.abort();
   vision.stop();
+  clearInterval(tmInterval);
+  clearInterval(clipInterval);
+  timeMachine.flush();
   liveCall.hangUp('quit');
   agents.stopAll();
   mcp.dispose();

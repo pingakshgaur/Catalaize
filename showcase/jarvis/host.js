@@ -681,6 +681,10 @@
     else if (m.kind === 'doc_scan') handleDocScan(m);
     else if (m.kind === 'convo_listen') scheduleConvoListen(m);
     else if (m.kind === 'convo_state' && !m.active) cancelConvoListen();
+    else if (m.kind === 'clipboard_alchemist') showAlchemistPill(m);
+    else if (m.kind === 'ghost_pill') showGhostPill(m);
+    else if (m.kind === 'ghost_pill_close') hideGhostPill(m.id);
+    else if (m.kind === 'council_event') handleCouncilEvent(m);
   };
 
   // ---------- Esc ----------
@@ -691,10 +695,12 @@
   // reminders card does while it shows (it goes by itself in a few seconds).
   // A voice turn counts too: on macOS the sidekick steps away while the mic is on and until the answer shows.
   // So does a Live call, open or being made: Esc hangs it up, the same hang-up as a tap of the talk chord.
-  const up = () => !!(liveOn || docScanEl || getAgent()?.visible || Jarvis.notch?.active || ask || Jarvis.panel?.isOpen || Jarvis.ink?.playing || Jarvis.ink?.loose || Jarvis.ink?.reminding || hearing || waveTurn || Jarvis.voiceOut?.playing());
+  const up = () => !!(liveOn || docScanEl || councilEl || getAgent()?.visible || Jarvis.notch?.active || ask || Jarvis.panel?.isOpen || Jarvis.ink?.playing || Jarvis.ink?.loose || Jarvis.ink?.reminding || hearing || waveTurn || Jarvis.voiceOut?.playing());
   function onEsc() {
     dropAutoListen();
     cancelConvoListen();
+    hideAlchemistPill();
+    if (councilEl) { hideCouncil(); return; }
     if (docScanEl) { hideDocScan(); send({ type: 'doc_scan_stop' }); return; }
     const a = getAgent();
     if (!a || !up()) return;
@@ -1062,6 +1068,125 @@
       txt.textContent = `${pg}${m.finding || 'Scanning document…'}`;
     }
   }
+
+  // ---------- Catalaize v3.3.0: Clipboard Alchemist, Ghost Hands Pill & Multi-Avatar Council Overlay ----------
+  let alchEl = null, alchRect = null, alchTimer = 0;
+  function hideAlchemistPill() {
+    clearTimeout(alchTimer); alchTimer = 0;
+    if (alchEl) { alchEl.remove(); alchEl = null; }
+    alchRect = null;
+  }
+  function showAlchemistPill(m) {
+    if (getAgent()?.parked) return;
+    hideAlchemistPill();
+    const wrap = document.createElement('div');
+    wrap.className = 'reflex-pill alch-pill';
+    const head = document.createElement('div');
+    head.className = 'reflex-head';
+    head.innerHTML = `<span class="reflex-ico">${m.icon || '✨'}</span><strong>${String(m.title || 'Smart Action').replace(/</g, '&lt;')}</strong>`;
+    const closeB = document.createElement('button');
+    closeB.type = 'button'; closeB.className = 'orb-restart-x'; closeB.textContent = '×';
+    closeB.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hideAlchemistPill(); });
+    head.appendChild(closeB);
+    const prev = document.createElement('div');
+    prev.className = 'reflex-prev';
+    prev.textContent = String(m.preview || '');
+    const btns = document.createElement('div');
+    btns.className = 'reflex-btns';
+    for (const a of (m.actions || []).slice(0, 3)) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'reflex-btn'; b.textContent = a.label;
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        Jarvis.sfx?.play('menu_pick');
+        hideAlchemistPill();
+        send({ type: 'alchemist_action', prompt: a.prompt });
+      });
+      btns.appendChild(b);
+    }
+    wrap.append(head, prev, btns);
+    document.body.appendChild(wrap);
+    alchEl = wrap;
+    const a = getAgent();
+    const pos = a?.pos ?? { x: innerWidth - 180, y: innerHeight - 160, r: 34 };
+    const pw = wrap.offsetWidth || 256, ph = wrap.offsetHeight || 86;
+    const rx = Math.max(12, Math.min(pos.x - pw / 2, innerWidth - pw - 12));
+    const ry = Math.max(12, pos.y - (pos.r || 34) - ph - 16);
+    wrap.style.transform = `translate(${Math.round(rx)}px, ${Math.round(ry)}px)`;
+    alchRect = [rx, ry, pw, ph];
+    alchTimer = setTimeout(hideAlchemistPill, 9000);
+  }
+  function inAlch(x, y) { return !!(alchRect && x >= alchRect[0] && x <= alchRect[0] + alchRect[2] && y >= alchRect[1] && y <= alchRect[1] + alchRect[3]); }
+
+  let ghostEl = null, ghostRect = null, ghostCurId = '';
+  function hideGhostPill(id) {
+    if (id && ghostCurId && id !== ghostCurId) return;
+    if (ghostEl) { ghostEl.remove(); ghostEl = null; }
+    ghostRect = null; ghostCurId = '';
+  }
+  function showGhostPill(m) {
+    hideGhostPill();
+    ghostCurId = m.id;
+    const wrap = document.createElement('div');
+    wrap.className = 'reflex-pill ghost-pill';
+    const head = document.createElement('div');
+    head.className = 'reflex-head';
+    head.innerHTML = `<span class="reflex-ico">👻</span><strong>${String(m.title || 'Ghost Hands').replace(/</g, '&lt;')}</strong>`;
+    const sum = document.createElement('div');
+    sum.className = 'reflex-prev';
+    sum.textContent = String(m.summary || '');
+    const btns = document.createElement('div');
+    btns.className = 'reflex-btns';
+    const ok = document.createElement('button');
+    ok.type = 'button'; ok.className = 'reflex-btn primary'; ok.textContent = m.approveLabel || 'Approve';
+    ok.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); Jarvis.sfx?.play('menu_pick'); hideGhostPill(m.id); send({ type: 'ghost_decision', id: m.id, approved: true }); });
+    const no = document.createElement('button');
+    no.type = 'button'; no.className = 'reflex-btn'; no.textContent = m.cancelLabel || 'Dismiss';
+    no.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); Jarvis.sfx?.play('menu_close'); hideGhostPill(m.id); send({ type: 'ghost_decision', id: m.id, approved: false }); });
+    btns.append(ok, no);
+    wrap.append(head, sum, btns);
+    document.body.appendChild(wrap);
+    ghostEl = wrap;
+    const pw = wrap.offsetWidth || 276, ph = wrap.offsetHeight || 96;
+    const rx = Math.max(12, Math.round((innerWidth - pw) / 2));
+    const ry = Math.max(12, innerHeight - ph - 110);
+    wrap.style.transform = `translate(${rx}px, ${ry}px)`;
+    ghostRect = [rx, ry, pw, ph];
+    Jarvis.sfx?.play('menu_open');
+  }
+  function inGhost(x, y) { return !!(ghostRect && x >= ghostRect[0] && x <= ghostRect[0] + ghostRect[2] && y >= ghostRect[1] && y <= ghostRect[1] + ghostRect[3]); }
+
+  let councilEl = null, councilRect = null;
+  function hideCouncil() {
+    if (councilEl) { councilEl.remove(); councilEl = null; }
+    councilRect = null;
+  }
+  function handleCouncilEvent(m) {
+    if (m.phase === 'error') { hideCouncil(); return; }
+    if (!councilEl) {
+      const box = document.createElement('div');
+      box.className = 'council-card';
+      document.body.appendChild(box);
+      councilEl = box;
+    }
+    const escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const head = `<div class="council-head"><strong>⚡ MULTI-AVATAR COUNCIL</strong><span class="council-topic">${escHtml(m.topic || '')}</span><button type="button" class="orb-restart-x" id="council-x">×</button></div>`;
+    if (m.phase === 'start') {
+      councilEl.innerHTML = `${head}<div class="council-loading">JARVIS · Ultren · Sarah are debating…</div>`;
+    } else {
+      const rows = (m.turns || []).map((t) => `<div class="council-turn" style="border-left-color:${t.color || '#ffd644'}"><div class="council-who" style="color:${t.color || '#ffd644'}">${escHtml(t.name)} <span>· ${escHtml(t.role)}</span></div><p>${escHtml(t.text)}</p></div>`).join('');
+      const verd = m.verdict ? `<div class="council-verdict"><strong>VERDICT:</strong> ${escHtml(m.verdict)}</div>` : '';
+      councilEl.innerHTML = `${head}<div class="council-turns">${rows}</div>${verd}`;
+      Jarvis.sfx?.play('menu_open');
+    }
+    councilEl.querySelector('#council-x')?.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hideCouncil(); });
+    const cw = councilEl.offsetWidth || 420, ch = councilEl.offsetHeight || 260;
+    const cx = Math.max(16, Math.round((innerWidth - cw) / 2));
+    const cy = Math.max(20, Math.round((innerHeight - ch) * 0.24));
+    councilEl.style.transform = `translate(${cx}px, ${cy}px)`;
+    councilRect = [cx, cy, cw, ch];
+  }
+  function inCouncil(x, y) { return !!(councilRect && x >= councilRect[0] && x <= councilRect[0] + councilRect[2] && y >= councilRect[1] && y <= councilRect[1] + councilRect[3]); }
   function speakBrowserSapi(text, rate = 1, pitch = 1, voiceName = '') {
     try {
       if (!window.speechSynthesis || !text) return;
@@ -1227,7 +1352,7 @@
   }, true);
   const origIsHot = Jarvis.isHot;
   function inOrbMenu(x, y) { return !!(orbMenuRect && x >= orbMenuRect[0] && x <= orbMenuRect[0] + orbMenuRect[2] && y >= orbMenuRect[1] && y <= orbMenuRect[1] + orbMenuRect[3]); }
-  Jarvis.isHot = (x, y) => inOrbMenu(x, y) || inOrbRestart(x, y) || !!(origIsHot ? origIsHot(x, y) : Jarvis.ptr?.(x, y));
+  Jarvis.isHot = (x, y) => inOrbMenu(x, y) || inOrbRestart(x, y) || inAlch(x, y) || inGhost(x, y) || inCouncil(x, y) || !!(origIsHot ? origIsHot(x, y) : Jarvis.ptr?.(x, y));
   Jarvis.onOrbMouse = (btn, x, y) => {
     if (btn === 'middle') {
       if (getAgent()?.parked) return;

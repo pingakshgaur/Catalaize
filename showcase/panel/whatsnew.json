@@ -1,6 +1,17 @@
 {
   "updates": [
     {
+      "version": "3.3.0",
+      "date": "2026-12-29",
+      "items": [
+        { "kind": "new", "title": "X-Ray Peek & Time-Machine", "text": "Silently reads background PDFs/windows without focus switch + 0-VRAM activity recall." },
+        { "kind": "new", "title": "1-Click AI Memory Import", "text": "Copy prompt to ChatGPT/Claude/Gemini and import into a ~100-token prefix-cached vault." },
+        { "kind": "new", "title": "Multi-Avatar Council & Alchemist", "text": "Live JARVIS/Ultren/Sarah 3-way debates + 1-click smart Clipboard Alchemist pills." },
+        { "kind": "new", "title": "Visual Macros & Ghost Hands", "text": "Record once and replay with 0 tokens + non-intrusive floating Approve/Dismiss pills." },
+        { "kind": "new", "title": "Granular App & Site Permissions", "text": "Whitelist or blacklist apps, sites, and folders with 4 deterministic trust tiers." }
+      ]
+    },
+    {
       "version": "3.2.1",
       "date": "2026-12-29",
       "items": [
@@ -524,13 +535,6 @@
       "date": "2026-11-09",
       "items": [
         { "kind": "new", "title": "Windows catches up", "text": "On Windows, Roamies can now click and type for you, snap an area and circle things." }
-      ]
-    },
-    {
-      "version": "0.1.29",
-      "date": "2026-11-09",
-      "items": [
-        { "kind": "fixed", "title": "Saving temp files on Windows", "text": "A safety check wrongly blocked saving temp files on Windows. Fixed." }
       ]
     }
   ]

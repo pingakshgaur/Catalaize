@@ -261,6 +261,63 @@
   50% { top: 92%; opacity: 1; }
   100% { top: 4%; opacity: 0.85; }
 }
+/* Catalaize v3.3.0 — Clipboard Alchemist, Ghost Hands Pill & Multi-Avatar Council Overlay */
+.reflex-pill {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 23;
+  width: 274px;
+  padding: 8px 10px;
+  background: rgba(16, 16, 22, 0.96);
+  border: 1.5px solid var(--accent, #ffd644);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72), 0 0 14px rgba(var(--accent-rgb, 255, 214, 68), 0.28);
+  color: #f4f4f6;
+  font: 500 11px/1.35 "Martian Mono", ui-monospace, monospace;
+  pointer-events: auto;
+}
+.reflex-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.reflex-head strong { flex: 1; font-size: 11px; color: var(--accent, #ffd644); }
+.reflex-ico { font-size: 13px; }
+.reflex-prev { color: #b7b7c6; font-size: 10px; margin-bottom: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reflex-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.reflex-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f4f6;
+  padding: 4px 9px;
+  font: 700 10px/1.2 "Martian Mono", ui-monospace, monospace;
+  cursor: pointer;
+}
+.reflex-btn:hover { border-color: var(--accent, #ffd644); color: var(--accent, #ffd644); }
+.reflex-btn.primary { background: var(--accent, #ffd644); color: #101016; border-color: var(--accent, #ffd644); }
+.council-card {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 24;
+  width: 440px;
+  max-width: calc(100vw - 32px);
+  padding: 12px 14px;
+  background: rgba(14, 14, 20, 0.97);
+  border: 2px solid var(--accent, #ffd644);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.8), 0 0 22px rgba(var(--accent-rgb, 255, 214, 68), 0.26);
+  color: #f4f4f6;
+  font: 400 11.5px/1.45 "Martian Mono", ui-monospace, monospace;
+  pointer-events: auto;
+}
+.council-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.12); padding-bottom: 6px; }
+.council-head strong { color: var(--accent, #ffd644); font-size: 11px; white-space: nowrap; }
+.council-topic { flex: 1; color: #b8b8c8; font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.council-loading { padding: 14px 4px; color: #c4c4d4; text-align: center; }
+.council-turns { display: grid; gap: 8px; }
+.council-turn { padding: 6px 10px; background: rgba(255,255,255,0.035); border-left: 3px solid #ffd644; }
+.council-turn p { margin: 3px 0 0; color: #ececf4; }
+.council-who { font-weight: 700; font-size: 11px; }
+.council-who span { font-weight: 400; color: #9a9aac; font-size: 10px; }
+.council-verdict { margin-top: 10px; padding: 8px 10px; background: rgba(var(--accent-rgb, 255, 214, 68), 0.12); border: 1px solid rgba(var(--accent-rgb, 255, 214, 68), 0.45); color: #fff; }
+.council-verdict strong { color: var(--accent, #ffd644); }
 @media (prefers-reduced-motion: reduce) { .ab, .ab.on { transition: none; } }
 @media (forced-colors: active) {
   .ab { clip-path: none; padding: 0; border: 2px solid CanvasText; }

@@ -25,13 +25,13 @@ const TOOL_GROUPS = [
   },
   {
     name: 'files_cmd',
-    re: /\b(file|folder|directory|desktop|downloads|documents|read|write|edit|save|create|delete|rename|code|script|run|command|terminal|powershell|cmd|bash|npm|git|python|node|pdf|docx|word|ppt|pptx|powerpoint|slide|excel|xlsx|sheet|google\s+sheets?|spreadsheet|cell|csv|tsv|json|md|markdown|note|second\s+brain|scan)\b/i,
-    tools: ['read_file', 'read_any_document', 'scan_document', 'fill_sheet_cells', 'list_files', 'search_files', 'write_file', 'run_command', 'take_screenshot', 'read_window', 'act_in_app', 'open'],
+    re: /\b(file|folder|directory|desktop|downloads|documents|read|write|edit|save|create|delete|rename|code|script|run|command|terminal|powershell|cmd|bash|npm|git|python|node|pdf|docx|word|ppt|pptx|powerpoint|slide|excel|xlsx|sheet|google\s+sheets?|spreadsheet|cell|csv|tsv|json|md|markdown|note|second\s+brain|scan|background|edge|chrome|brave|without\s+switching|xray|x-ray|peek)\b/i,
+    tools: ['read_file', 'read_any_document', 'xray_peek', 'scan_document', 'fill_sheet_cells', 'list_files', 'search_files', 'write_file', 'run_command', 'take_screenshot', 'read_window', 'act_in_app', 'open'],
   },
   {
     name: 'memory_jobs',
-    re: /\b(remind|reminder|todo|to-do|task|list|schedule|commit|snooze|done|forget|remember|focus|distract|routine|every\s+day|every\s+morning|alarm|timer)\b/i,
-    tools: ['remember_commitment', 'update_commitment', 'snooze_reminder', 'forget_fact', 'start_focus', 'stop_focus', 'schedule_job', 'update_job'],
+    re: /\b(remind|reminder|todo|to-do|task|list|schedule|commit|snooze|done|forget|remember|focus|distract|routine|every\s+day|every\s+morning|alarm|timer|earlier|around\s+\d|yesterday|this\s+morning|what\s+was\s+(?:that|i)|time\s*machine|recall|history|ghost|draft|approve)\b/i,
+    tools: ['time_machine_recall', 'ghost_stage', 'remember_commitment', 'update_commitment', 'snooze_reminder', 'forget_fact', 'start_focus', 'stop_focus', 'schedule_job', 'update_job'],
   },
   {
     name: 'agents_mcp_skills',

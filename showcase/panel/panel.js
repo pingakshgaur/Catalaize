@@ -583,13 +583,14 @@
     return changed;
   }
 
-  // ---------------------------------------------------------------- Memory & Abilities (Skills, Routines & Connected Apps)
-  // Clean 5-tab view: Remembered, Commitments, Evolution, Skills, Routines & Apps (no legacy "Get to know me" button).
+  // ---------------------------------------------------------------- Memory & Abilities (Skills, Routines & Reflex-Cortex)
+  // Clean 6-tab view: Remembered, Commitments, Evolution, Reflex-Cortex, Skills, Routines & Apps.
   function memory() {
-    const valid = ['facts', 'commits', 'evolution', 'skills', 'routines'];
+    const valid = ['facts', 'commits', 'evolution', 'reflex', 'skills', 'routines'];
     const on = valid.includes(ui.mtab) ? ui.mtab : 'facts';
     const content = on === 'commits' ? commitList()
       : on === 'evolution' ? evolutionList()
+      : on === 'reflex' ? reflexTab()
       : on === 'skills' ? (() => {
         const r = skillList();
         const learnRow = state.learnSkills != null
@@ -609,8 +610,54 @@
       : factList();
     return [
       el('div', { className: 'mhead' },
-        tabRow('Memory & Abilities', 'mem-panel', [['facts', 'Remembered'], ['commits', 'Commitments'], ['evolution', 'Evolution'], ['skills', 'Skills'], ['routines', 'Routines & Apps']], on, (id) => { ui.mtab = id; })),
+        tabRow('Memory & Abilities', 'mem-panel', [['facts', 'Remembered'], ['commits', 'Commitments'], ['evolution', 'Evolution'], ['reflex', 'Reflex-Cortex'], ['skills', 'Skills'], ['routines', 'Routines & Apps']], on, (id) => { ui.mtab = id; })),
       ...content,
+    ];
+  }
+  function reflexTab() {
+    const rx = state.reflex ?? { xrayPeek: true, timeMachine: true, clipboardAlchemist: true, speculativeOn: true, timeMachineCount: 0, timeMachineRecent: [], macros: [], recording: null };
+    const councilDraft = ui.privDraft.councilTopic ?? '';
+    const startCouncil = () => {
+      const t = String(ui.privDraft.councilTopic || '').trim();
+      if (!t) { note('Enter a decision or topic for the Council to debate.', true); return; }
+      ui.privDraft.councilTopic = '';
+      send({ type: 'panel_council', topic: t });
+      note('Convening JARVIS, Ultren & Sarah…');
+      render();
+    };
+    return [
+      el('div', { className: 'group', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-reflex' },
+        group('Reflex-Cortex Engines (0 VRAM · 100% CPU)', null, null,
+          toggle('X-Ray Peek (Silent Background Docs)', '', rx.xrayPeek !== false, () => act('reflex:xray'), 'rx-xray', 'Reads open background PDFs & windows without switching tabs.'),
+          toggle('Speculative Thought-Ahead', '', rx.speculativeOn !== false, () => act('reflex:speculative'), 'rx-spec', 'Pre-fetches matching docs and visuals while you are still mid-sentence.'),
+          toggle('Clipboard Alchemist', '', rx.clipboardAlchemist !== false, () => act('reflex:alchemist'), 'rx-alch', 'Shows a 1-click morph pill when you copy code errors, tables, URLs, or foreign text (never reads keys/passwords).'),
+          toggle('Time-Machine Recall (0-VRAM)', '', rx.timeMachine !== false, () => act('reflex:timemachine'), 'rx-tm', 'Logs local window-title text diffs so you can ask what repo or video you saw earlier.')),
+        group('Multi-Avatar Council (Live 3-Way Debate)', 'JARVIS (Pragmatist), Ultren (Skeptic) & Sarah (Creative) debate any decision in 20s.', null,
+          el('div', { className: 'ask-inline' },
+            el('span', { className: 'px field' }, el('input', { value: councilDraft, placeholder: 'e.g. Should I learn Rust or Go next?', 'aria-label': 'Council debate topic', on: { input: (e) => { ui.privDraft.councilTopic = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') startCouncil(); } } })),
+            btn('Call Council', startCouncil, { kind: 'primary mini', k: 'rx-council-go' }))),
+        group('Zero-Token Visual Macros', rx.recording ? `Recording "${rx.recording.name}" (${rx.recording.steps} step${rx.recording.steps === 1 ? '' : 's'})…` : 'Replay multi-step routines with 0 LLM tokens. Say "Watch me do this once" or click Record.', rx.macros?.length || null,
+          el('div', { className: 'quick-row' },
+            rx.recording
+              ? btn('Stop & Save Macro', () => act('macro:stop'), { kind: 'primary mini', k: 'rx-mac-stop' })
+              : btn('Record New Macro', () => act('macro:record'), { kind: 'ghost mini', k: 'rx-mac-rec' })),
+          rx.macros?.length ? el('ul', { className: 'list', 'aria-label': 'Visual macros' }, rx.macros.map((m) =>
+            el('li', { className: 'item mem' },
+              el('span', { className: 'text' },
+                el('strong', { textContent: m.name }),
+                el('small', { textContent: `${m.steps?.length || 0} step${m.steps?.length === 1 ? '' : 's'} · Say "Run ${m.trigger}" · ${m.runs || 0} runs` })),
+              el('span', { className: 'row-btns' },
+                link('Run', () => act(`macro:run:${m.id}`), { k: `mac-run:${m.id}` }),
+                armed('Delete', 'Confirm', `mac-del:${m.id}`, `macro:del:${m.id}`, `Delete macro ${m.name}`)))))
+            : el('p', { className: 'empty', textContent: 'No macros saved yet.' })),
+        group(`Private Time-Machine Recall (${rx.timeMachineCount || 0} local entries)`, null, null,
+          rx.timeMachineRecent?.length ? el('ul', { className: 'list', 'aria-label': 'Time-Machine recent activity' }, rx.timeMachineRecent.slice(0, 6).map((e) =>
+            el('li', { className: 'item mem' },
+              el('span', { className: 'text' },
+                el('strong', { textContent: `${e.app}: ${e.title}` }),
+                el('small', { textContent: new Date(e.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })))))
+            : el('p', { className: 'empty', textContent: 'No local window diffs captured yet.' }),
+          el('div', { className: 'links' }, armed('Clear Time-Machine', 'Confirm clear', 'tm-clr', 'timemachine:clear', 'Clear local Time-Machine log')))),
     ];
   }
   function evolutionList() {
@@ -2040,11 +2087,51 @@
     const content = on === 'catalog' ? appDirectoryTab() : on === 'custom' ? customAppTab() : importJsonTab();
     return [head, tabPanel('apps-panel', on, ...content)];
   }
-  // System: Companion & Auto-Rest Timer, Orb Roaming & Mouse Actions, 1 FPS Vision, Human-in-the-Loop Safety, Shortcuts, and Diagnostics.
+  // System: Companion & Safety, Granular App/Website/Folder Permissions, and Shortcuts & Help.
   function generalPage() {
-    const stabs = [['system', 'Companion & Safety'], ['shortcuts', 'Shortcuts & Help']];
+    const stabs = [['system', 'Companion & Safety'], ['permissions', 'Permissions'], ['shortcuts', 'Shortcuts & Help']];
     const st = pageTab('general', stabs);
     const head = el('div', { className: 'mhead' }, tabRow('System', 'sys-panel', stabs, st, (id) => { ui.tabs.general = id; }));
+    if (st === 'permissions') {
+      const pm = state.permissions ?? { mode: 'blacklist', rules: [] };
+      const pKind = ui.privDraft.permKind || 'app';
+      const pPat = ui.privDraft.permPat || '';
+      const pLvl = ui.privDraft.permLvl || 'full';
+      const addRule = () => {
+        const pat = String(ui.privDraft.permPat || '').trim();
+        if (!pat) { note('Enter an app name, domain, or folder path first.', true); return; }
+        send({ type: 'panel_perm_rule', kind: pKind, pattern: pat, label: pat, level: pLvl });
+        ui.privDraft.permPat = '';
+        render();
+      };
+      const LVLS = [['full', 'Full Access'], ['read', 'Read-Only'], ['ask', 'Ask First'], ['block', 'Blacklisted']];
+      return [head, tabPanel('sys-panel', st, [
+        group('Boundary Mode', 'Enforced deterministically in code outside the LLM so your rules can never be bypassed.', null,
+          picks('Permission mode', [['blacklist', 'Smart Blacklist (Full PC Freedom)'], ['whitelist', 'Strict Whitelist (Lockdown)']], pm.mode || 'blacklist', (v) => act(`perm:mode:${v}`), 'perm-mode')),
+        group('Add App, Website or Folder Rule', null, null,
+          picks('Target type', [['app', 'App'], ['site', 'Website'], ['folder', 'Folder']], pKind, (v) => { ui.privDraft.permKind = v; render(); }, 'perm-kind'),
+          el('div', { className: 'ask-inline' },
+            el('span', { className: 'px field' }, el('input', { value: pPat, placeholder: pKind === 'site' ? 'e.g. mail.google.com or *bank*' : pKind === 'folder' ? 'e.g. C:/Users/Pingaksh/Projects' : 'e.g. spotify, code, notepad', 'aria-label': 'Permission target', on: { input: (e) => { ui.privDraft.permPat = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') addRule(); } } })),
+            el('span', { className: 'px field select' }, el('select', { 'aria-label': 'Trust level', on: { change: (e) => { ui.privDraft.permLvl = e.target.value; } } },
+              LVLS.map(([id, lbl]) => el('option', { value: id, textContent: lbl, selected: pLvl === id })))),
+            btn('Add Rule', addRule, { kind: 'primary mini', k: 'perm-add' }))),
+        group(`Active Boundary Rules (${(pm.rules ?? []).length})`, null, null,
+          el('ul', { className: 'list', 'aria-label': 'Permission rules' }, (pm.rules ?? []).map((r) =>
+            el('li', { className: 'item mem' },
+              el('span', { className: 'text' },
+                el('span', { className: 'tool-head' },
+                  el('strong', { textContent: r.label }),
+                  el('span', { className: 'app-badge', textContent: r.kind.toUpperCase() })),
+                el('small', { className: 'cmd', textContent: r.pattern })),
+              el('span', { className: 'row-btns' },
+                el('span', { className: 'px field select' }, el('select', {
+                  'aria-label': `Trust level for ${r.label}`, 'data-k': `plvl:${r.id}`,
+                  on: { change: (e) => send({ type: 'panel_perm_level', id: r.id, level: e.target.value }) },
+                }, LVLS.map(([id, lbl]) => el('option', { value: id, textContent: lbl, selected: r.level === id })))),
+                !r.builtin ? link('Remove', () => act(`perm:del:${r.id}`), { k: `pdel:${r.id}` }) : null)))),
+          el('div', { className: 'links' }, armed('Reset permissions to defaults', 'Confirm reset', 'perm-rst', 'perm:reset', 'Reset all permission rules'))),
+      ])];
+    }
     if (st === 'shortcuts') {
       return [head, tabPanel('sys-panel', st, [
         ...shortcutsPage(),
@@ -2132,6 +2219,38 @@
           toggle('Allow PC Control', 'Operate apps, files, keyboard & mouse.', !!state.actions, () => act('actions'), 'pf-act'),
           toggle('Sound Effects', 'UI, wake-up & combo chimes.', !!state.sound, () => act('sound'), 'pf-sfx'),
           toggle('Self-Evolving Brain', 'Daily local learning & math verification.', !!ev.enabled, () => act('evolution:toggle'), 'pf-evo'))),
+      group('1-Click Import Memory from Any AI (Zero-Bloat Vault)', 'Copy our prompt, paste it into ChatGPT, Claude, Gemini, Perplexity, or Grok, then paste the summary here. Stored 100% locally (<120 tokens in prompt prefix).', null,
+        (() => {
+          const v = state.vault ?? { totalItems: 0, identityCard: '', sections: {}, enabledSections: {}, detected: {}, platforms: [] };
+          const pasteVal = ui.privDraft.vaultPaste ?? '';
+          const doImport = () => {
+            const txt = String(ui.privDraft.vaultPaste || '').trim();
+            if (!txt) { note('Paste your exported AI memory summary first.', true); return; }
+            send({ type: 'panel_vault_import', text: txt, source: 'ai-export' });
+            ui.privDraft.vaultPaste = '';
+            render();
+          };
+          return el('div', { className: 'ob-form' },
+            el('div', { className: 'quick-row' },
+              btn('1. Copy Export Prompt', () => act('vault:copy_prompt'), { kind: 'primary mini', k: 'vault-copy' }),
+              btn('Auto-Detect PC & Apps', () => act('vault:detect'), { kind: 'ghost mini', k: 'vault-detect' }),
+              ...(v.platforms || []).slice(0, 4).map((p) => link(`Open ${p.label}`, () => send({ type: 'open_link', url: p.url }), { k: `vault-open:${p.id}` }))),
+            el('textarea', {
+              className: 'mcp-textarea',
+              placeholder: '2. Paste the summary from ChatGPT / Claude / Gemini / Grok here (passwords & secrets are auto-scrubbed)…',
+              value: pasteVal,
+              on: { input: (e) => { ui.privDraft.vaultPaste = e.target.value; } },
+            }),
+            el('div', { className: 'quick-row' },
+              btn('3. Import into Local Vault', doImport, { kind: 'primary mini', k: 'vault-import' }),
+              v.totalItems ? armed('Clear Vault', 'Confirm clear', 'vault-clr', 'vault:clear', 'Clear local Profile Vault') : null),
+            v.identityCard ? el('div', { className: 'setting' }, el('span', {}, 'Prefix-Cached Identity Card (~100 tokens)', el('small', { className: 'wrap', textContent: v.identityCard }))) : null,
+            el('div', { className: 'quick-row' }, ['style', 'skills', 'projects', 'preferences'].map((sec) => {
+              const cnt = (v.sections?.[sec] || []).length;
+              const onSec = v.enabledSections?.[sec] !== false;
+              return btn(`${onSec ? '✓' : '○'} ${sec} (${cnt})`, () => act(`vault:toggle:${sec}`), { kind: onSec ? 'primary mini' : 'ghost mini', k: `vsec:${sec}` });
+            })));
+        })()),
       group('What Catalaize Knows About You', `Shared Brain Gen ${ev.generation} · Style: ${ev.pacing}, ${ev.tone}, ${ev.decisionStyle} · ${facts.length} remembered fact${facts.length === 1 ? '' : 's'}.`, null,
         facts.length ? el('ul', { className: 'list', 'aria-label': 'Remembered facts about you' }, facts.slice(0, 8).map((f) => el('li', { className: 'item mem' },
           el('span', { className: 'text', textContent: f.text, title: f.text }),
@@ -2428,7 +2547,7 @@
   const KIND = { new: 'New', improved: 'Improved', fixed: 'Fixed', removed: 'Removed' };
   function updatesPage() {
     const u = state.update ?? {};
-    const curVer = state.version || '3.2.1';
+    const curVer = state.version || '3.3.0';
     const liveRels = Array.isArray(u.releases) ? u.releases : [];
     const localRels = Array.isArray(news) ? news : [];
     // Merge live GitHub releases with bundled changelog so every version's features are visible online & offline!
@@ -2702,7 +2821,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.2.1', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.3.0', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [
