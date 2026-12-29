@@ -565,8 +565,8 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     checkKokoro,
     setCustomApi(api, k = '') { customApi = api || null; customKey = k || ''; },
     get customApi() { return customApi; },
-    // How the reply is cut for the SpeechText: VoiceStudio's first chunk is short and its spoken part is capped; others as before.
-    localOpts() { return localOn ? { early: true, cap: STUDIO_CAPS[studioMode] ?? 0 } : { early: false, cap: 0 }; },
+    // How the reply is cut for the SpeechText: VoiceStudio and Offline Kokoro stream the first clause early for low latency.
+    localOpts() { return localOn ? { early: true, cap: STUDIO_CAPS[studioMode] ?? 0 } : kokoroOn ? { early: true, cap: 0 } : { early: false, cap: 0 }; },
     // How much VoiceStudio speaks of a reply: 'short', 'medium' or 'full' (anything else is ignored).
     setStudioSpeak(m) { if (Object.hasOwn(STUDIO_CAPS, m)) studioMode = m; },
     get studioSpeak() { return studioMode; },

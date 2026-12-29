@@ -980,48 +980,65 @@
           // Snapped to whole screen pixels: a part-pixel shift resamples the dots unevenly, so they'd shimmer.
           const dpr = env.dpr || 1;
           if (glide) ctx.translate(Math.round((bx - Math.round(bx / P) * P) * dpr) / dpr, Math.round((by - Math.round(by / P) * P) * dpr) / dpr);
+          // Background effects drawn behind the AI body (e.g. Pokeball energy vortex during capture/emergence).
+          const snUnder = glideSnap();
+          if (snUnder) shiftAll(snUnder.dx, snUnder.dy);
+          try { plug?.under?.(ctx, env); } finally { if (snUnder) shiftAll(-snUnder.dx, -snUnder.dy); }
+          const bxf = plug?.bodyXform?.();
+          const showBody = !bxf || bxf.alpha > 0.01;
           const crt = crtXform(), mx = morphXform();
-          if (crt) {
-            ctx.save();
-            ctx.translate(bx, by); ctx.scale(Math.max(crt.sx, 0.0001), crt.sy); ctx.translate(-bx, -by);
-          } else if (mx) {
-            ctx.save();
-            ctx.translate(bx, by - mx.lift); ctx.rotate(mx.rot); ctx.scale(Math.max(mx.sx, 0.0001), Math.max(mx.sy, 0.0001)); ctx.translate(-bx, -by);
-          }
-          if (!crt || crt.sx > 0.01) ctx.drawImage(off, sx, sy, sw, sh, X, Y, DW, DH);
-          if (crt && crt.flash > 0.01 && crt.sx > 0.01) {
-            // over-exposed tube warming up / cooling down
-            ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = crt.flash * 0.85;
-            ctx.drawImage(off, sx, sy, sw, sh, X, Y, DW, DH); ctx.restore();
-          }
-          if (bloom && (!crt || crt.sx > 0.01)) {
-            const bw = (cx1 - cx0) / 4, bh = (cy1 - cy0) / 4;
-            bctx.clearRect(0, 0, Math.ceil(bw) + 1, Math.ceil(bh) + 1);
-            bctx.imageSmoothingEnabled = true;
-            bctx.drawImage(off, sx, sy, sw, sh, 0, 0, bw, bh);
-            ctx.save();
-            ctx.globalCompositeOperation = 'lighter';
-            ctx.globalAlpha = o.glow;
-            ctx.imageSmoothingEnabled = true;
-            ctx.drawImage(bloom, 0, 0, bw, bh, X, Y, DW, DH);
-            ctx.restore();
-          }
-          if (mx) ctx.restore();
-          if (crt) {
-            ctx.restore();
-            const hot = `rgb(${PAL[L].join(',')})`, glow = `rgb(${PAL[L - 1].join(',')})`;
-            ctx.save(); ctx.globalCompositeOperation = 'lighter';
-            if (crt.line > 0.01 && crt.sx > 0.01) {
-              const w = R * 2.1 * crt.sx, h = Math.max(2, P * 0.9);
-              ctx.shadowColor = glow; ctx.shadowBlur = P * 4; ctx.globalAlpha = crt.line; ctx.fillStyle = hot;
-              ctx.fillRect(bx - w / 2, by - h / 2, w, h);
+          if (showBody) {
+            if (bxf) {
+              ctx.save();
+              ctx.globalAlpha *= bxf.alpha;
+              ctx.translate(bx, by - (bxf.lift || 0));
+              if (bxf.rot) ctx.rotate(bxf.rot);
+              ctx.scale(Math.max(bxf.scale, 0.0001), Math.max(bxf.scale, 0.0001));
+              ctx.translate(-bx, -by);
             }
-            if (crt.dot > 0.01) {
-              const r = P * (0.6 + 1.6 * crt.dot);
-              ctx.shadowColor = glow; ctx.shadowBlur = P * 6 * crt.dot; ctx.globalAlpha = Math.min(1, crt.dot * 1.4); ctx.fillStyle = hot;
-              ctx.fillRect(bx - r, by - r, r * 2, r * 2);
+            if (crt) {
+              ctx.save();
+              ctx.translate(bx, by); ctx.scale(Math.max(crt.sx, 0.0001), crt.sy); ctx.translate(-bx, -by);
+            } else if (mx) {
+              ctx.save();
+              ctx.translate(bx, by - mx.lift); ctx.rotate(mx.rot); ctx.scale(Math.max(mx.sx, 0.0001), Math.max(mx.sy, 0.0001)); ctx.translate(-bx, -by);
             }
-            ctx.restore();
+            if (!crt || crt.sx > 0.01) ctx.drawImage(off, sx, sy, sw, sh, X, Y, DW, DH);
+            if (crt && crt.flash > 0.01 && crt.sx > 0.01) {
+              // over-exposed tube warming up / cooling down
+              ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = crt.flash * 0.85;
+              ctx.drawImage(off, sx, sy, sw, sh, X, Y, DW, DH); ctx.restore();
+            }
+            if (bloom && (!crt || crt.sx > 0.01)) {
+              const bw = (cx1 - cx0) / 4, bh = (cy1 - cy0) / 4;
+              bctx.clearRect(0, 0, Math.ceil(bw) + 1, Math.ceil(bh) + 1);
+              bctx.imageSmoothingEnabled = true;
+              bctx.drawImage(off, sx, sy, sw, sh, 0, 0, bw, bh);
+              ctx.save();
+              ctx.globalCompositeOperation = 'lighter';
+              ctx.globalAlpha = o.glow;
+              ctx.imageSmoothingEnabled = true;
+              ctx.drawImage(bloom, 0, 0, bw, bh, X, Y, DW, DH);
+              ctx.restore();
+            }
+            if (mx) ctx.restore();
+            if (crt) {
+              ctx.restore();
+              const hot = `rgb(${PAL[L].join(',')})`, glow = `rgb(${PAL[L - 1].join(',')})`;
+              ctx.save(); ctx.globalCompositeOperation = 'lighter';
+              if (crt.line > 0.01 && crt.sx > 0.01) {
+                const w = R * 2.1 * crt.sx, h = Math.max(2, P * 0.9);
+                ctx.shadowColor = glow; ctx.shadowBlur = P * 4; ctx.globalAlpha = crt.line; ctx.fillStyle = hot;
+                ctx.fillRect(bx - w / 2, by - h / 2, w, h);
+              }
+              if (crt.dot > 0.01) {
+                const r = P * (0.6 + 1.6 * crt.dot);
+                ctx.shadowColor = glow; ctx.shadowBlur = P * 6 * crt.dot; ctx.globalAlpha = Math.min(1, crt.dot * 1.4); ctx.fillStyle = hot;
+                ctx.fillRect(bx - r, by - r, r * 2, r * 2);
+              }
+              ctx.restore();
+            }
+            if (bxf) ctx.restore();
           }
           // Text and anything else drawn over the grid sits where the grid had it (snapped), then slides with it.
           const sn = glideSnap();

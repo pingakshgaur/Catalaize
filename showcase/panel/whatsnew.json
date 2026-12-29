@@ -1,6 +1,19 @@
 {
   "updates": [
     {
+      "version": "3.1.7",
+      "date": "2026-12-29",
+      "items": [
+        { "kind": "new", "title": "Live Streaming Voice Engine", "text": "Tap Ctrl+Alt for live VAD voice streaming; Catalaize acts as you speak." },
+        { "kind": "new", "title": "Low-VRAM 4-6GB GPU Mode", "text": "Keeps Kokoro and Whisper on CPU with 6k local context for RTX 3050 GPUs." },
+        { "kind": "new", "title": "Dynamic Pokeball Sleep & Wake", "text": "Avatar shrinks into the shell on sleep and bursts back out on wake." },
+        { "kind": "new", "title": "Music & Google 1-Click Apps", "text": "Added Spotify, JioSaavn, Amazon Music, YouTube Music, Gmail, Drive, Photos." },
+        { "kind": "new", "title": "Clickable History & Voice Test", "text": "Expand Recent prompts to view replies/re-run, plus speaker icons on avatars." },
+        { "kind": "improved", "title": "Silent Background Auto-Update", "text": "Updates download in background and apply on Restart with zero wizard popup." },
+        { "kind": "improved", "title": "Faster Boot, Wrap & Clean UI", "text": "Zero-flutter boot screen, 0ms clicks, full text wrap, bottom-left Account." }
+      ]
+    },
+    {
       "version": "3.1.6",
       "date": "2026-12-29",
       "items": [
@@ -505,14 +518,6 @@
       "date": "2026-11-08",
       "items": [
         { "kind": "fixed", "title": "Updates download reliably", "text": "Updates failed when GitHub was slow. I added a backup route so they come through." }
-      ]
-    },
-    {
-      "version": "0.1.25",
-      "date": "2026-11-08",
-      "items": [
-        { "kind": "fixed", "title": "No more reading out code", "text": "After a restart, Roamies sometimes read its own tool calls aloud. Not anymore." },
-        { "kind": "fixed", "title": "Web answers in the right spot", "text": "Web answer cards open where the drawn cards go, and don't scroll sideways." }
       ]
     }
   ]

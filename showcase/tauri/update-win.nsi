@@ -80,6 +80,19 @@ Function .onInit
     Return
   ${EndIf}
 
+  ; 0. Silent in-app self-update passes the running app's exact install directory via CATALAIZE_UPDATE_DIR
+  ;    (avoids any Windows quoting quirks with spaces in paths).
+  ReadEnvStr $1 "CATALAIZE_UPDATE_DIR"
+  ${If} $1 != ""
+    Push $1
+    Call StripQuotes
+    Pop $1
+    ${If} ${FileExists} "$1\*.*"
+      StrCpy $INSTDIR $1
+      Return
+    ${EndIf}
+  ${EndIf}
+
   ; 1. Check per-user Windows Uninstall registry (where Tauri NSIS records Catalaize).
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Catalaize" "InstallLocation"
   ${If} $0 == ""
@@ -135,4 +148,14 @@ Section "Update Catalaize Core" SecUpdate
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Catalaize" "DisplayName" "Catalaize"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Catalaize" "Publisher" "Pingaksh Gaur"
   DetailPrint "Catalaize v${APP_VERSION} update complete! (Offline voice models & user data preserved.)"
+
+  ; When triggered by Catalaize's in-app silent background updater (/S /RELAUNCH), cleanly relaunch the updated app
+  ; without showing any NSIS wizard window. CI smoke tests run /S without /RELAUNCH so they stay headless.
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/RELAUNCH" $R1
+  ${Unless} ${Errors}
+    Sleep 350
+    Exec '"$INSTDIR\jarvis.exe"'
+  ${EndUnless}
 SectionEnd

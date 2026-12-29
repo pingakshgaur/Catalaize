@@ -40,8 +40,9 @@ function mountPanel(search = '') {
 // --- A. Full Enterprise Dashboard & [User Name] Profile ---
 {
   const { page, $ } = mountPanel('');
-  assert.ok($('#pane-home').textContent.includes('Starting Catalaize'), 'shows loading placeholder before sidecar state arrives');
+  assert.ok($('#boot-screen') && $('#boot-screen').textContent.includes('Catalaize'), 'shows sleek boot screen before sidecar state arrives');
   await tick(40);
+  assert.ok($('#boot-screen').classList.contains('done'), 'boot screen dismisses smoothly once state arrives');
 
   // 1. Dashboard renders Command Deck, inline Ask input, Autonomous Roaming badge, and orb toggle.
   assert.ok($('#dash-ask'), 'inline Dashboard Ask input renders');
@@ -75,12 +76,13 @@ function mountPanel(search = '') {
   assert.ok($('#pane-speaking').textContent.includes('Offline Kokoro (Free)'), 'Offline Kokoro option rendered');
   assert.ok(!/670 MB|The download failed|Retry the download/i.test($('#pane-speaking').textContent), 'zero legacy 670 MB download error');
 
-  // 4. System page renders Autonomous Roaming, Orb Mouse Actions, and 5-min default Auto-Rest timer.
+  // 4. System page renders Autonomous Roaming, Orb Mouse Actions, Low-VRAM GPU mode, and 5-min default Auto-Rest timer.
   $('#nav-general').dispatchEvent(new page.Event('click'));
   await tick(30);
   const sysText = $('#pane-general').textContent;
-  assert.ok(sysText.includes('Orb movement mode') && sysText.includes('Autonomous Roaming'), 'Autonomous Roaming control rendered');
-  assert.ok(sysText.includes('Orb Right-Click action') && sysText.includes('Orb Middle-Click action'), 'Orb Mouse Actions pickers rendered');
+  assert.ok(sysText.includes('Movement') && sysText.includes('Autonomous Roaming'), 'Autonomous Roaming control rendered');
+  assert.ok(sysText.includes('Orb Right-Click') && sysText.includes('Orb Middle-Click'), 'Orb Mouse Actions pickers rendered');
+  assert.ok(sysText.includes('Low-VRAM GPU mode'), 'Low-VRAM 4-6 GB GPU optimization toggle rendered');
   assert.ok($('[data-k="rest-timeout:5"]')?.getAttribute('aria-checked') === 'true', '5 min default auto-rest selected');
 
   // 5. Memory & Abilities: zero "Get to know me", AND clicking EVERY sub-tab (Remembered, Commitments, Evolution, Skills, Routines & Apps) renders cleanly with zero error!

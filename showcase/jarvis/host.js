@@ -617,7 +617,7 @@
       return;
     }
     if (m.kind === 'local_listen_start') {
-      startLocalMic(m.mode || 'whisper');
+      startLocalMic(m.mode || 'whisper', { continuous: m.continuous !== false });
       return;
     }
     if (m.kind === 'local_listen_stop') {
@@ -711,63 +711,152 @@
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return btoa(bin);
   }
-  async function startLocalMic(mode = 'whisper') {
+  async function startLocalMic(mode = 'whisper', { continuous = true } = {}) {
     if (micRec) return;
     const a = getAgent();
     if (a?.parked) a.wakeToCursor();
     else if (a && !a.visible) a.show({ summoned: true });
-    onVoice({ type: 'state', state: 'listening', mode: 'hold' });
-    // Option A: Windows Web Speech API when explicitly selected.
+    onVoice({ type: 'state', state: 'listening', mode: continuous ? 'live' : 'hold' });
+    // Option A: Windows Web Speech API — true continuous streaming mode (acts on every phrase immediately side-by-side!).
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (mode === 'webspeech' && SR) {
-      const sr = new SR();
-      sr.continuous = false; sr.interimResults = true; sr.lang = navigator.language || 'en-US';
-      let finalText = '';
-      sr.onresult = (ev) => {
-        let interim = '';
-        for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          const t = ev.results[i][0]?.transcript || '';
-          if (ev.results[i].isFinal) finalText += t;
-          else interim += t;
-        }
-        onVoice({ type: 'partial', text: (finalText + interim).trim() });
+      let stopped = false;
+      const launchSr = () => {
+        if (stopped) return;
+        const sr = new SR();
+        sr.continuous = !!continuous;
+        sr.interimResults = true;
+        sr.lang = navigator.language || 'en-US';
+        let finalBuf = '';
+        sr.onresult = (ev) => {
+          let interim = '', newlyFinal = '';
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            const t = ev.results[i][0]?.transcript || '';
+            if (ev.results[i].isFinal) { newlyFinal += t; finalBuf += t; }
+            else interim += t;
+          }
+          const livePreview = (newlyFinal || interim).trim();
+          if (livePreview) onVoice({ type: 'partial', text: livePreview });
+          if (continuous && newlyFinal.trim()) {
+            const phrase = newlyFinal.trim();
+            onVoice({ type: 'final', text: phrase });
+            send({ type: 'local_stt_text', text: phrase, streaming: true });
+          }
+        };
+        sr.onend = () => {
+          if (continuous && !stopped) {
+            setTimeout(launchSr, 120);
+            return;
+          }
+          const text = finalBuf.trim();
+          micRec = null;
+          if (!continuous && text) { onVoice({ type: 'final', text }); send({ type: 'local_stt_text', text }); }
+          onVoice({ type: 'state', state: 'idle', cancelled: !text && !continuous });
+        };
+        sr.onerror = (ev) => {
+          if (continuous && !stopped && (ev?.error === 'no-speech' || ev?.error === 'aborted')) {
+            setTimeout(launchSr, 220);
+            return;
+          }
+          stopped = true; micRec = null;
+          onVoice({ type: 'state', state: 'idle', cancelled: true });
+        };
+        micRec = {
+          continuous: !!continuous,
+          stop: () => {
+            stopped = true;
+            micRec = null;
+            try { sr.stop(); } catch {}
+            onVoice({ type: 'state', state: 'idle', cancelled: false });
+          },
+        };
+        try { sr.start(); } catch { stopped = true; micRec = null; }
       };
-      sr.onend = () => {
-        const text = finalText.trim();
-        micRec = null;
-        if (text) { onVoice({ type: 'final', text }); send({ type: 'local_stt_text', text }); }
-        onVoice({ type: 'state', state: 'idle', cancelled: !text });
-      };
-      sr.onerror = () => { micRec = null; onVoice({ type: 'state', state: 'idle', cancelled: true }); };
-      micRec = { stop: () => { try { sr.stop(); } catch {} } };
-      try { sr.start(); return; } catch { micRec = null; }
+      launchSr();
+      if (micRec) return;
     }
-    // Option B (Default): Record 16 kHz WAV from mic and send to sidecar's bundled offline sherpa-onnx-whisper-small!
+    // Option B (Default): Real-time Continuous VAD Streaming into bundled offline sherpa-onnx-whisper-small!
+    // Keeps mic open continuously, detects each spoken clause/command with an adaptive noise floor, and flushes
+    // it to Whisper after ~650ms of pause (or 6s max clause) so the AI acts LIVE side-by-side as you speak!
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       const src = ctx.createMediaStreamSource(stream);
       const proc = ctx.createScriptProcessor(4096, 1, 1);
-      const chunks = [];
+      const rate = ctx.sampleRate || 48000;
+      let phraseChunks = [];
+      const preroll = [];
+      let noiseFloor = 0.015;
+      let inSpeech = false;
+      let speechStartAt = 0;
+      let lastVoiceAt = 0;
+      let stopped = false;
+
+      const flushPhrase = (isStop = false) => {
+        if (phraseChunks.length < 2) { phraseChunks = []; inSpeech = false; return; }
+        const take = phraseChunks;
+        phraseChunks = [];
+        inSpeech = false;
+        const wav = encodeWav16k(take, rate);
+        if (!continuous || isStop) onVoice({ type: 'state', state: 'processing' });
+        send({ type: 'local_stt_audio', wav, streaming: !!continuous && !isStop });
+      };
+
       proc.onaudioprocess = (ev) => {
+        if (stopped) return;
         const d = ev.inputBuffer.getChannelData(0);
-        chunks.push(new Float32Array(d));
-        let sum = 0; for (let i = 0; i < d.length; i += 8) sum += d[i] * d[i];
-        onVoice({ type: 'level', v: Math.min(1, Math.sqrt(sum / (d.length / 8)) * 5) });
+        let sum = 0;
+        for (let i = 0; i < d.length; i += 8) sum += d[i] * d[i];
+        const rms = Math.sqrt(sum / (d.length / 8));
+        const lvl = Math.min(1, rms * 5);
+        onVoice({ type: 'level', v: lvl });
+        const t = performance.now();
+        // Echo-gate while the AI itself is speaking: raise threshold so speaker bleed doesn't self-trigger,
+        // while still allowing loud direct user barge-in!
+        const aiSpeaking = !!(Jarvis.voiceOut?.playing?.());
+        const gate = Math.max(aiSpeaking ? 0.075 : 0.022, noiseFloor * (aiSpeaking ? 3.8 : 2.35));
+        const copy = new Float32Array(d);
+        if (rms > gate) {
+          if (!inSpeech) {
+            inSpeech = true;
+            speechStartAt = t;
+            phraseChunks = preroll.slice();
+            if (aiSpeaking) Jarvis.voiceOut?.stop?.(); // live barge-in!
+          }
+          lastVoiceAt = t;
+          phraseChunks.push(copy);
+          if (continuous && t - speechStartAt >= 5800) {
+            // Long continuous monologue: flush chunk live so AI starts acting while you keep talking!
+            flushPhrase(false);
+          }
+        } else {
+          // Track ambient room noise floor smoothly while silent
+          noiseFloor = noiseFloor * 0.94 + rms * 0.06;
+          if (inSpeech) {
+            phraseChunks.push(copy);
+            if (continuous && t - lastVoiceAt >= 650) {
+              // Crisp 650ms pause after spoken command -> dispatch immediately & stay live!
+              flushPhrase(false);
+            }
+          } else {
+            preroll.push(copy);
+            if (preroll.length > 3) preroll.shift();
+          }
+        }
       };
       src.connect(proc); proc.connect(ctx.destination);
       micRec = {
+        continuous: !!continuous,
         stop: () => {
+          if (stopped) return;
+          stopped = true;
           micRec = null;
-          try { proc.disconnect(); src.disconnect(); stream.getTracks().forEach((t) => t.stop()); } catch {}
-          const rate = ctx.sampleRate || 48000;
+          try { proc.disconnect(); src.disconnect(); stream.getTracks().forEach((tr) => tr.stop()); } catch {}
           try { ctx.close(); } catch {}
-          if (chunks.length > 1) {
-            onVoice({ type: 'state', state: 'processing' });
-            const wav = encodeWav16k(chunks, rate);
-            send({ type: 'local_stt_audio', wav });
+          if (phraseChunks.length > 1) {
+            flushPhrase(true);
           } else {
-            onVoice({ type: 'state', state: 'idle', cancelled: true });
+            onVoice({ type: 'state', state: 'idle', cancelled: !continuous });
           }
         },
       };

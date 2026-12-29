@@ -39,6 +39,9 @@ export function describe(name, args = {}) {
     case 'use_connection': return [`Using ${short(args.server)}`, `Used ${short(args.server)}`];
     case 'schedule_job': return [`Scheduling ${short(args.title)}`, `Scheduled ${short(args.title)}`];
     case 'update_job': return args.action === 'run_now' ? ['Starting a job', 'Started a job'] : ['Updating a job', 'Updated a job'];
+    case 'music_play': return [`Playing ${short(args.query || 'music')}`, `Played ${short(args.query || 'music')}`];
+    case 'music_control': return ['Controlling media', `Media: ${args.action || 'updated'}`];
+    case 'google_app': return [`Opening ${short(args.app || 'Google')}`, `Used ${short(args.app || 'Google')}`];
     case 'open': {
       const t = String(args.target ?? '');
       const what = /^https?:\/\//i.test(t) ? host(t) : /^mailto:/i.test(t) ? 'an email' : short(base(t));
@@ -48,18 +51,76 @@ export function describe(name, args = {}) {
   }
 }
 
-// The recent list: newest first, at most `max` lines. A failed tool says so.
-export function createActivity({ max = 12, now = () => Date.now() } = {}) {
-  const recent = [];
+// The recent list: newest first, at most `max` lines. Persisted when `load`/`save` are provided so
+// the Dashboard's clickable Recent History lets users inspect full prompts, tools, AI replies, re-run, or delete.
+export function createActivity({ max = 25, now = () => Date.now(), initial = null, onSave = null } = {}) {
+  let seq = 0;
+  const recent = Array.isArray(initial)
+    ? initial.filter((x) => x && typeof x.text === 'string').slice(0, max).map((x) => ({
+      id: x.id || `h${++seq}-${x.at || 0}`,
+      at: Number(x.at) || 0,
+      kind: x.kind || 'ask',
+      text: x.text,
+      ...(x.prompt ? { prompt: String(x.prompt).slice(0, 2000) } : {}),
+      ...(x.reply ? { reply: String(x.reply).slice(0, 4000) } : {}),
+      ...(Array.isArray(x.tools) ? { tools: x.tools.slice(0, 16) } : {}),
+      ...(x.model ? { model: String(x.model).slice(0, 80) } : {}),
+      ...(x.look ? { look: String(x.look).slice(0, 32) } : {}),
+      ...(Number.isFinite(x.ms) ? { ms: x.ms } : {}),
+      ...(x.error ? { error: String(x.error).slice(0, 400) } : {}),
+    }))
+    : [];
   const running = new Map();
-  const add = (kind, text) => { recent.unshift({ at: now(), kind, text }); recent.length = Math.min(recent.length, max); };
+  const persist = () => { if (onSave) try { onSave(recent); } catch {} };
+  const add = (kind, text, extra = {}) => {
+    const entry = { id: `a${++seq}-${now()}`, at: now(), kind, text, ...extra };
+    recent.unshift(entry);
+    recent.length = Math.min(recent.length, max);
+    persist();
+    return entry.id;
+  };
   return {
     recent,
-    asked(text) { add('ask', short(text, 80)); },
+    asked(text, meta = {}) {
+      const full = String(text ?? '').trim().slice(0, 2000);
+      return add('ask', short(text, 80), {
+        prompt: full,
+        reply: '',
+        tools: [],
+        ...(meta.model ? { model: String(meta.model).slice(0, 80) } : {}),
+        ...(meta.look ? { look: String(meta.look).slice(0, 32) } : {}),
+      });
+    },
+    noteTool(askId, text, bad = false) {
+      if (!askId || !text) return;
+      const item = recent.find((r) => r.id === askId);
+      if (!item) return;
+      if (!Array.isArray(item.tools)) item.tools = [];
+      if (item.tools.length < 16) item.tools.push({ text: String(text).slice(0, 120), bad: !!bad });
+      persist();
+    },
+    answered(askId, reply, { ms = null, error = null } = {}) {
+      if (!askId) return;
+      const item = recent.find((r) => r.id === askId);
+      if (!item) return;
+      if (typeof reply === 'string' && reply.trim()) item.reply = reply.trim().slice(0, 4000);
+      if (Number.isFinite(ms)) item.ms = Math.max(0, Math.round(ms));
+      if (error) { item.error = String(error).slice(0, 400); if (!item.reply) item.kind = 'bad'; }
+      persist();
+    },
+    get(id) { return recent.find((r) => r.id === id) ?? null; },
+    remove(id) {
+      const idx = recent.findIndex((r) => r.id === id);
+      if (idx < 0) return false;
+      recent.splice(idx, 1);
+      persist();
+      return true;
+    },
+    clear() { recent.length = 0; persist(); },
     // A drawing handed part of the work on: said in the list like anything else it did.
-    handoff(task) { add('did', `Handed off: ${short(task, 60)}`); },
+    handoff(task) { return add('did', `Handed off: ${short(task, 60)}`); },
     // A skill the learning pass kept, so nothing is learned silently.
-    learned(name, updated = false) { add('did', `${updated ? 'Improved' : 'Learned'}: ${short(name, 60)}`); },
+    learned(name, updated = false) { return add('did', `${updated ? 'Improved' : 'Learned'}: ${short(name, 60)}`); },
     // Every tool is tracked, even ones with no line, so stopped() can say which never finished.
     start(id, name, args) { const d = describe(name, args); running.set(id, d); return d?.[0] ?? null; },
     end(id, isError) { const d = running.get(id); running.delete(id); if (d) add(isError ? 'bad' : 'did', isError ? `Couldn't finish: ${d[1].charAt(0).toLowerCase()}${d[1].slice(1)}` : d[1]); },

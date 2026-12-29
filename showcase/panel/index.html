@@ -8,6 +8,14 @@
 </head>
 <body>
 <div class="frame" id="frame">
+<div class="boot-screen" id="boot-screen" role="status" aria-live="polite">
+  <div class="boot-card">
+    <div class="boot-emblem" aria-hidden="true"><span></span></div>
+    <strong class="boot-title">Catalaize</strong>
+    <span class="boot-sub" id="boot-sub">Starting companion engine…</span>
+    <div class="boot-bar" aria-hidden="true"><div class="boot-bar-fill"></div></div>
+  </div>
+</div>
 <header class="head" data-tauri-drag-region>
   <canvas class="avatar" id="avatar" aria-hidden="true"></canvas>
   <div class="head-text" data-tauri-drag-region>
@@ -15,20 +23,16 @@
       <span class="led" id="led" aria-hidden="true"></span>
       <h1 id="title">Catalaize</h1>
       <span class="ver" id="ver"></span>
-      <span class="orb-pill" id="orb-pill" title="Floating AI orb status">Roaming</span>
-      <button class="px btn ghost mini" type="button" id="orb-toggle" title="Toggle floating AI orb between Active and Taskbar Sleep">Sleep orb</button>
+      <span class="orb-pill" id="orb-pill">Roaming</span>
+      <button class="px btn ghost mini" type="button" id="orb-toggle">Sleep orb</button>
     </div>
     <p class="by" id="by" data-tauri-drag-region></p>
     <p class="sr-only" id="now" role="status" aria-live="polite"></p>
     <p class="saying" id="saying" aria-hidden="true"></p>
   </div>
-  <button class="profile-btn" type="button" id="profile-btn" title="Open your User Profile, Preferences & Memory">
-    <span class="profile-dot" id="profile-dot">U</span>
-    <span class="profile-name" id="profile-name">User</span>
-  </button>
   <div class="win-ctrls" role="group" aria-label="Window controls">
-    <button class="win-btn" type="button" id="win-min" title="Minimize to taskbar" aria-label="Minimize to taskbar">&#8211;</button>
-    <button class="win-btn close" type="button" id="win-close" title="Hide dashboard to tray (AI orb stays active)" aria-label="Hide dashboard to tray">&times;</button>
+    <button class="win-btn" type="button" id="win-min" aria-label="Minimize to taskbar">&#8211;</button>
+    <button class="win-btn close" type="button" id="win-close" aria-label="Hide dashboard to tray">&times;</button>
   </div>
 </header>
 
@@ -45,8 +49,11 @@
       <li><button class="px navi" type="button" id="nav-updates" data-page="updates" aria-controls="pane-updates">Past Updates<span class="dot" aria-hidden="true"></span></button></li>
     </ul>
     <div class="side-foot">
-      <div class="side-model" id="side-model">Connecting…</div>
-      <button class="link danger arm head-quit" type="button" id="head-quit" aria-pressed="false" aria-label="Quit Catalaize"><span class="no" aria-hidden="true">Quit Catalaize</span><span class="yes" aria-hidden="true">Confirm Quit</span></button>
+      <button class="profile-btn" type="button" id="profile-btn" aria-label="Open your account and profile">
+        <span class="profile-dot" id="profile-dot">U</span>
+        <span class="profile-name" id="profile-name">User</span>
+      </button>
+      <button class="link danger arm head-quit" type="button" id="head-quit" aria-pressed="false" aria-label="Quit Catalaize"><span class="no" aria-hidden="true">Quit</span><span class="yes" aria-hidden="true">Confirm</span></button>
     </div>
   </nav>
   <main class="body">

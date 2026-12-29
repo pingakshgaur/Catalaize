@@ -205,6 +205,45 @@ export function localSpeechStatus(env = process.env) {
 
 const stripCues = (s) => String(s ?? '').replace(/\[[^\]]*\]\s*/g, '').replace(/\s+/g, ' ').trim();
 
+// In-memory LRU audio cache for short Kokoro phrases (avatar previews, greetings, quick confirmations -> <5ms replay!).
+const KOKORO_CACHE_MAX = 24;
+const kokoroAudioCache = new Map();
+function cacheGet(key) {
+  if (!kokoroAudioCache.has(key)) return null;
+  const val = kokoroAudioCache.get(key);
+  kokoroAudioCache.delete(key);
+  kokoroAudioCache.set(key, val);
+  return val;
+}
+function cacheSet(key, val) {
+  kokoroAudioCache.delete(key);
+  kokoroAudioCache.set(key, val);
+  while (kokoroAudioCache.size > KOKORO_CACHE_MAX) kokoroAudioCache.delete(kokoroAudioCache.keys().next().value);
+}
+
+let warmedModels = false;
+/** Asynchronously streams Kokoro + Whisper Small ONNX files into OS standby RAM once at startup (zero GPU usage, fast first response). */
+export async function warmKokoroCache(env = process.env) {
+  if (warmedModels) return false;
+  const st = localSpeechStatus(env);
+  if (!st.ttsReady && !st.sttReady) return false;
+  warmedModels = true;
+  const files = [
+    ...(st.ttsDir ? ['model.onnx', 'voices.bin', 'tokens.txt'].map((f) => path.join(st.ttsDir, f)) : []),
+    ...(st.sttDir ? ['small-encoder.int8.onnx', 'small-decoder.int8.onnx', 'small-tokens.txt'].map((f) => path.join(st.sttDir, f)) : []),
+  ].filter((p) => existsSync(p));
+  for (const f of files) {
+    try {
+      const fh = await fs.open(f, 'r');
+      const buf = Buffer.allocUnsafe(2 * 1024 * 1024);
+      try {
+        while ((await fh.read(buf, 0, buf.length, null)).bytesRead > 0) { /* pull into OS page cache */ }
+      } finally { await fh.close(); }
+    } catch {}
+  }
+  return true;
+}
+
 /**
  * Local Kokoro Multi-Lang v1.0 TTS speaker (implements the same interface as FishVoice/GeminiVoice/StudioVoice).
  * Runs sherpa-onnx-offline-tts with kokoro-multi-lang-v1_0 completely offline — zero Ollama, zero API cost.
@@ -273,6 +312,15 @@ export class KokoroLocalVoice {
   }
 
   async _synth(text) {
+    const cacheKey = text.length <= 140 ? `${this.voice}|${this.speed}|${text}` : '';
+    if (cacheKey) {
+      const hit = cacheGet(cacheKey);
+      if (hit && !this.aborted) {
+        this.heard = true;
+        this.onAudio(hit.pcm, hit.rate);
+        return;
+      }
+    }
     const st = localSpeechStatus(this.env);
     if (!st.ttsReady) {
       throw Object.assign(new Error(st.message || 'Kokoro local TTS is not installed yet.'), { reason: 'missing' });
@@ -280,13 +328,16 @@ export class KokoroLocalVoice {
     const dir = stripWinVerbatim(st.ttsDir);
     const bin = stripWinVerbatim(st.ttsBin);
     const outWav = stripWinVerbatim(path.join(os.tmpdir(), `jarvis-kokoro-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.wav`));
-    const threads = Math.min(8, Math.max(4, os.cpus()?.length || 4));
+    // GPU-safe concurrent thread budget: runs strictly on CPU so GPU stays 100% free & cool while STT/LLM/TTS run side-by-side.
+    const cpus = os.cpus()?.length || 4;
+    const threads = Math.min(4, Math.max(2, Math.floor(cpus / 3)));
     const args = [
       `--kokoro-model=${path.join(dir, 'model.onnx')}`,
       `--kokoro-voices=${path.join(dir, 'voices.bin')}`,
       `--kokoro-tokens=${path.join(dir, 'tokens.txt')}`,
       `--sid=${kokoroSid(this.voice)}`,
       `--kokoro-length-scale=${kokoroLengthScale(this.speed)}`,
+      '--provider=cpu',
       `--num-threads=${threads}`,
       `--output-filename=${outWav}`,
     ];
@@ -319,6 +370,7 @@ export class KokoroLocalVoice {
       const wav = await fs.readFile(outWav);
       const { pcm, rate } = decodeAudioBytes(wav, KOKORO_MODEL.rate);
       if (pcm.length) {
+        if (cacheKey) cacheSet(cacheKey, { pcm, rate });
         this.heard = true;
         this.onAudio(pcm, rate);
       }
@@ -332,20 +384,25 @@ export class KokoroLocalVoice {
  * Offline Speech-to-Text using sherpa-onnx-whisper-small (zero Ollama, runs completely locally).
  * Accepts a 16 kHz mono WAV file path and returns the recognized transcript string.
  */
+// Single-flight queue for live continuous Whisper STT chunks so overlapping utterances never pile up or spike CPU/GPU.
+let sttChain = Promise.resolve();
 export function transcribeWhisperSmall(wavPath, { env = process.env, execImpl = execFile, language = '' } = {}) {
   const st = localSpeechStatus(env);
   if (!st.sttReady) return Promise.reject(Object.assign(new Error('sherpa-onnx-whisper-small is not installed.'), { reason: 'missing' }));
-  const dir = st.sttDir;
+  const dir = stripWinVerbatim(st.sttDir);
+  const cpus = os.cpus()?.length || 4;
+  const sttThreads = Math.min(3, Math.max(2, Math.floor(cpus / 4)));
   const args = [
     `--whisper-encoder=${path.join(dir, 'small-encoder.int8.onnx')}`,
     `--whisper-decoder=${path.join(dir, 'small-decoder.int8.onnx')}`,
     `--tokens=${path.join(dir, 'small-tokens.txt')}`,
-    '--num-threads=4',
+    '--provider=cpu',
+    `--num-threads=${sttThreads}`,
   ];
   if (language && language !== 'auto') args.push(`--whisper-language=${language.split('-')[0]}`);
-  args.push(wavPath);
-  return new Promise((resolve, reject) => {
-    execImpl(st.sttBin, args, { windowsHide: true, timeout: 30_000 }, (err, stdout, stderr) => {
+  args.push(stripWinVerbatim(wavPath));
+  const run = () => new Promise((resolve, reject) => {
+    execImpl(stripWinVerbatim(st.sttBin), args, { windowsHide: true, timeout: 30_000 }, (err, stdout, stderr) => {
       if (err) return reject(err);
       const out = String(stdout || '') + '\n' + String(stderr || '');
       const m = /"text"\s*:\s*"([^"]*)"/.exec(out);
@@ -354,6 +411,9 @@ export function transcribeWhisperSmall(wavPath, { env = process.env, execImpl = 
       resolve((lines.at(-1) || '').trim());
     });
   });
+  const next = sttChain.then(run, run);
+  sttChain = next.catch(() => {});
+  return next;
 }
 
 /** Ensures the user's local-speech folder exists and downloads missing tar.bz2 archives when requested. */

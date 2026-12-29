@@ -361,10 +361,61 @@
       rings: [], // { x, y, r, maxR, age, life, color }
       combo: { count: 0, lastAt: -10, pop: 0, age: 0, x: 0, y: 0, active: false },
       badge: null, // { text, age, life, color }
-      // Pokeball-style resting capsule shell + silent snore particles + center-bottom hovering text-label banner.
-      shell: { closed: 0, opening: 0, snoreAt: 0 },
+      // Dynamic Pokeball encapsulation shell ('idle' | 'capturing' | 'sleeping' | 'waking'):
+      // During sleep, the avatar body shrinks into the open Pokeball and disappears completely before it snaps shut;
+      // on wake, the Pokeball rattles, splits open with an energy burst, the avatar emerges out, and the shell vanishes.
+      shell: { phase: 'idle', t: 0, snoreAt: 0, sparks: [] },
       snores: [], // { ch, x, y, vx, vy, age, life, sz }
       banner: { active: false, text: '', sub: '', age: 0, pulse: 0, until: 0 },
+    };
+    const spawnShellSparks = (mode) => {
+      const n = mode === 'in' ? 14 : 18;
+      fx.shell.sparks.length = 0;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+        const dist = k.R * (1.2 + Math.random() * 1.3);
+        fx.shell.sparks.push({ a, dist, spin: (Math.random() < 0.5 ? -1 : 1) * (1.4 + Math.random() * 1.8), sz: Math.random() < 0.45 ? 5 : 3.5, age: 0, life: mode === 'in' ? 0.48 : 0.62, mode });
+      }
+    };
+    const shellBodyXform = () => {
+      const sh = fx.shell;
+      if (sh.phase === 'idle') return null;
+      if (sh.phase === 'sleeping') return { scale: 0, alpha: 0, lift: 0, rot: 0 };
+      if (sh.phase === 'capturing') {
+        // 0..0.52: avatar body spirals/shrinks into the open Pokeball; >= 0.52: completely hidden inside!
+        if (sh.t >= 0.52) return { scale: 0, alpha: 0, lift: 0, rot: 0 };
+        const u = clamp(sh.t / 0.52, 0, 1);
+        const ease = u * u * (3 - 2 * u);
+        return { scale: lerp(1, 0.06, ease), alpha: lerp(1, 0, ease * ease), lift: -Math.sin(u * Math.PI) * 6, rot: ease * 0.65 };
+      }
+      if (sh.phase === 'waking') {
+        // 0..0.24: Pokeball rattles shut (body hidden); 0.24..0.68: body bursts & pops out of the open Pokeball!
+        if (sh.t < 0.24) return { scale: 0, alpha: 0, lift: 0, rot: 0 };
+        const u = clamp((sh.t - 0.24) / 0.44, 0, 1);
+        // Overshoot spring pop-out (0.08 -> 1.15 -> 1.0)
+        const s = u < 0.65 ? lerp(0.08, 1.15, 1 - Math.pow(1 - u / 0.65, 3)) : lerp(1.15, 1, (u - 0.65) / 0.35);
+        return { scale: s, alpha: clamp(u * 2.4, 0, 1), lift: Math.sin(u * Math.PI) * 14, rot: (1 - u) * -0.25 };
+      }
+      return null;
+    };
+    const drawShellUnder = (ctx) => {
+      const sh = fx.shell;
+      if (sh.phase !== 'capturing' && sh.phase !== 'waking') return;
+      const rgb = avatarRgb();
+      const rad = Math.max(22, Math.min(36, k.R * 0.98));
+      const cx = Math.round(m.x), cy = Math.round(m.y);
+      let glow = 0;
+      if (sh.phase === 'capturing' && sh.t < 0.65) glow = Math.sin(clamp(sh.t / 0.65, 0, 1) * Math.PI);
+      else if (sh.phase === 'waking' && sh.t >= 0.2 && sh.t < 0.78) glow = Math.sin(clamp((sh.t - 0.2) / 0.58, 0, 1) * Math.PI);
+      if (glow <= 0.02) return;
+      ctx.save();
+      const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, rad * (1.2 + glow * 0.8));
+      g.addColorStop(0, `rgba(255,255,255,${(glow * 0.85).toFixed(2)})`);
+      g.addColorStop(0.45, `rgba(${rgb},${(glow * 0.55).toFixed(2)})`);
+      g.addColorStop(1, `rgba(${rgb},0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy, rad * (1.2 + glow * 0.8), 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
     };
     const avatarRgb = () => {
       const p = k.PAL?.[k.L - 1] ?? [255, 214, 68];
@@ -495,50 +546,135 @@
         ctx.fillText(fx.badge.text, 0, 0.5);
         ctx.restore();
       }
-      // 5. Pokeball-style sleeping capsule shell (bottom-left above taskbar) + silent snore Z particles
+      // 5. Dynamic Pokeball-style encapsulation shell (capture -> closed sleep -> split-open wake -> vanish)
       const sh = fx.shell;
-      if (sh.closed > 0.02 || sh.opening > 0.02) {
-        const rad = Math.max(20, Math.min(34, k.R * 0.96));
+      if (sh.phase !== 'idle') {
+        const rad = Math.max(22, Math.min(35, k.R * 0.98));
         const cx = Math.round(m.x), cy = Math.round(m.y);
-        const split = sh.opening > 0 ? Math.sin(clamp(sh.opening, 0, 1) * Math.PI) * rad * 0.95 : 0;
-        const alpha = sh.opening > 0 ? clamp(1 - sh.opening * 0.95, 0, 1) : clamp(sh.closed, 0, 1);
-        const breath = 0.55 + 0.45 * Math.sin(now * 2.1);
-        ctx.save();
-        ctx.globalAlpha = alpha;
-        // Soft shadow glow beneath the sleeping shell
-        ctx.fillStyle = 'rgba(0,0,0,0.45)';
-        ctx.beginPath(); ctx.ellipse(cx, cy + rad + 4, rad * 0.78, 4.5, 0, 0, Math.PI * 2); ctx.fill();
-        // Upper dome (active avatar signature color)
-        ctx.save();
-        ctx.translate(cx, cy - split);
-        ctx.beginPath(); ctx.arc(0, 0, rad, Math.PI, 0, false); ctx.closePath();
-        ctx.fillStyle = `rgb(${rgb})`; ctx.fill();
-        ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(18,18,24,0.95)'; ctx.stroke();
-        // Pixelated specular highlight on top-left dome
-        ctx.fillStyle = 'rgba(255,255,255,0.45)';
-        drawPixelShape(ctx, -rad * 0.52, -rad * 0.55, 5, isDots);
-        drawPixelShape(ctx, -rad * 0.28, -rad * 0.68, 3, isDots);
-        ctx.restore();
-        // Lower dome (sleek dark obsidian)
-        ctx.save();
-        ctx.translate(cx, cy + split);
-        ctx.beginPath(); ctx.arc(0, 0, rad, 0, Math.PI, false); ctx.closePath();
-        ctx.fillStyle = 'rgba(24,24,30,0.97)'; ctx.fill();
-        ctx.lineWidth = 2; ctx.strokeStyle = `rgba(${rgb},0.75)`; ctx.stroke();
-        ctx.restore();
-        // Center seam & breathing latch button (only while shell is closed/closing)
-        if (sh.opening < 0.25) {
-          ctx.fillStyle = 'rgba(14,14,18,0.98)';
-          ctx.fillRect(cx - rad, cy - 2.5, rad * 2, 5);
-          ctx.beginPath(); ctx.arc(cx, cy, 7.5, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(16,16,20,0.98)'; ctx.fill();
-          ctx.lineWidth = 2; ctx.strokeStyle = `rgb(${rgb})`; ctx.stroke();
-          ctx.beginPath(); ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(${rgb},${(0.45 + breath * 0.55).toFixed(2)})`;
-          ctx.shadowColor = `rgba(${rgb},0.85)`; ctx.shadowBlur = 4 + breath * 6;
-          ctx.fill();
+        let split = 0, topRot = 0, botRot = 0, wholeRot = 0, sx = 1, sy = 1, alpha = 1, seamFlash = 0, latchGlow = 0.55 + 0.45 * Math.sin(now * 2.2), closedLatch = true;
+        if (sh.phase === 'capturing') {
+          if (sh.t < 0.50) {
+            // Open wide while pulling the avatar body inside
+            const u = clamp(sh.t / 0.50, 0, 1);
+            alpha = clamp(u * 2.4, 0, 1);
+            split = rad * lerp(1.22, 0.96, u);
+            topRot = -0.32 * (1 - u * 0.25);
+            botRot = 0.24 * (1 - u * 0.25);
+            closedLatch = false;
+          } else if (sh.t < 0.82) {
+            // Body is gone: hemispheres snap shut hard!
+            const u = clamp((sh.t - 0.50) / 0.32, 0, 1);
+            const snap = 1 - Math.pow(1 - u, 3);
+            split = rad * 0.96 * (1 - snap);
+            topRot = -0.24 * (1 - snap);
+            botRot = 0.18 * (1 - snap);
+            closedLatch = u > 0.72;
+            if (u > 0.75) {
+              const b = (u - 0.75) / 0.25;
+              sx = 1 + Math.sin(b * Math.PI) * 0.16;
+              sy = 1 - Math.sin(b * Math.PI) * 0.14;
+              seamFlash = Math.sin(b * Math.PI);
+            }
+          } else {
+            // Latch clicks locked with cute settle wobble
+            const u = clamp((sh.t - 0.82) / 0.18, 0, 1);
+            wholeRot = Math.sin(u * Math.PI * 2) * 0.14 * (1 - u);
+            latchGlow = 1;
+          }
+        } else if (sh.phase === 'sleeping') {
+          // Calm closed Pokeball resting on the bottom-left taskbar
+          wholeRot = Math.sin(now * 1.4) * 0.04;
+        } else if (sh.phase === 'waking') {
+          if (sh.t < 0.24) {
+            // Excited rattle & core charge before popping open
+            const u = clamp(sh.t / 0.24, 0, 1);
+            wholeRot = Math.sin(u * Math.PI * 5) * 0.24;
+            sx = 1 + u * 0.08; sy = 1 - u * 0.06;
+            latchGlow = 1;
+          } else if (sh.t < 0.66) {
+            // Hemispheres spring wide open as avatar emerges from inside
+            const u = clamp((sh.t - 0.24) / 0.42, 0, 1);
+            const open = 1 - Math.pow(1 - u, 3);
+            split = rad * 1.35 * open;
+            topRot = -0.44 * open;
+            botRot = 0.34 * open;
+            closedLatch = false;
+            seamFlash = u < 0.35 ? 1 - u / 0.35 : 0;
+          } else {
+            // Opened halves drift away and dissolve cleanly as avatar stands free
+            const u = clamp((sh.t - 0.66) / 0.34, 0, 1);
+            split = rad * (1.35 + u * 0.65);
+            topRot = -0.44 - u * 0.28;
+            botRot = 0.34 + u * 0.22;
+            alpha = clamp(1 - u, 0, 1);
+            sx = sy = lerp(1, 0.72, u);
+            closedLatch = false;
+          }
         }
-        ctx.restore();
+        // Swirling pixel capture / release sparks
+        for (const sp of sh.sparks) {
+          const u = clamp(sp.age / sp.life, 0, 1);
+          const dist = sp.mode === 'in' ? lerp(sp.dist, 2, u * u) : lerp(4, sp.dist * 1.4, 1 - (1 - u) * (1 - u));
+          const ang = sp.a + sp.spin * u;
+          const a = sp.mode === 'in' ? clamp(Math.sin(u * Math.PI), 0, 1) : clamp(1 - u, 0, 1);
+          ctx.save();
+          ctx.globalAlpha = a * 0.95;
+          ctx.fillStyle = u < 0.35 ? '#ffffff' : `rgb(${rgb})`;
+          drawPixelShape(ctx, cx + Math.cos(ang) * dist - sp.sz / 2, cy + Math.sin(ang) * dist - sp.sz / 2, sp.sz, isDots);
+          ctx.restore();
+        }
+        if (alpha > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.translate(cx, cy);
+          if (wholeRot) ctx.rotate(wholeRot);
+          ctx.scale(sx, sy);
+          // Soft shadow beneath closed shell
+          if (split < rad * 0.4) {
+            ctx.fillStyle = `rgba(0,0,0,${(0.45 * (1 - split / (rad * 0.4))).toFixed(2)})`;
+            ctx.beginPath(); ctx.ellipse(0, rad + 4, rad * 0.78, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+          }
+          // Upper hemisphere (avatar signature color)
+          ctx.save();
+          ctx.translate(0, -split);
+          if (topRot) ctx.rotate(topRot);
+          ctx.beginPath(); ctx.arc(0, 0, rad, Math.PI, 0, false); ctx.closePath();
+          ctx.fillStyle = `rgb(${rgb})`; ctx.fill();
+          ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(18,18,24,0.95)'; ctx.stroke();
+          ctx.fillStyle = 'rgba(255,255,255,0.48)';
+          drawPixelShape(ctx, -rad * 0.52, -rad * 0.55, 5, isDots);
+          drawPixelShape(ctx, -rad * 0.28, -rad * 0.68, 3, isDots);
+          ctx.restore();
+          // Lower hemisphere (sleek obsidian)
+          ctx.save();
+          ctx.translate(0, split);
+          if (botRot) ctx.rotate(botRot);
+          ctx.beginPath(); ctx.arc(0, 0, rad, 0, Math.PI, false); ctx.closePath();
+          ctx.fillStyle = 'rgba(24,24,30,0.97)'; ctx.fill();
+          ctx.lineWidth = 2; ctx.strokeStyle = `rgba(${rgb},0.8)`; ctx.stroke();
+          ctx.restore();
+          // Center belt & breathing latch button (only when closed)
+          if (closedLatch) {
+            ctx.fillStyle = 'rgba(14,14,18,0.98)';
+            ctx.fillRect(-rad, -2.5, rad * 2, 5);
+            ctx.beginPath(); ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(16,16,20,0.98)'; ctx.fill();
+            ctx.lineWidth = 2; ctx.strokeStyle = `rgb(${rgb})`; ctx.stroke();
+            ctx.beginPath(); ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
+            ctx.fillStyle = latchGlow > 0.95 ? '#ffffff' : `rgba(${rgb},${(0.45 + latchGlow * 0.55).toFixed(2)})`;
+            ctx.shadowColor = `rgba(${rgb},0.9)`; ctx.shadowBlur = 5 + latchGlow * 8;
+            ctx.fill();
+          }
+          // Crisp snap-shut / pop-open seam flash
+          if (seamFlash > 0.02) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.fillStyle = `rgba(255,255,255,${(seamFlash * 0.9).toFixed(2)})`;
+            ctx.fillRect(-rad * 1.15, -2.5, rad * 2.3, 5);
+            ctx.restore();
+          }
+          ctx.restore();
+        }
       }
       // 6. Silent rising pixel snore particles (z / Z) while tucked inside sleep shell
       for (const sn of fx.snores) {
@@ -1159,7 +1295,10 @@
         fol.on = false;
         m.drive = null;
         fx.banner.active = false;
-        fx.shell.opening = 0;
+        fx.shell.phase = 'capturing';
+        fx.shell.t = 0;
+        spawnShellSparks('in');
+        spawnRing(m.x, m.y, k.R * 2.1, 0.45);
         const [px, py] = restPoint(spotId);
         setStation(px, py, null);
         if (!visible()) {
@@ -1195,9 +1334,10 @@
           m.goTo(cx, cy);
           station.moving = true; station.rush = true; station.flee = 0; station.quietUntil = now + 10;
         }
-        if (wasParked) {
-          fx.shell.closed = 0;
-          fx.shell.opening = 0.01;
+        if (wasParked || fx.shell.phase === 'sleeping' || fx.shell.phase === 'capturing') {
+          fx.shell.phase = 'waking';
+          fx.shell.t = 0;
+          spawnShellSparks('out');
           fx.snores.length = 0;
           k.S('wake_hop');
           // Bursting avatar-colored energy sparks as the Pokeball shell opens!
@@ -1638,13 +1778,23 @@
             api.park('bottom-left');
           }
         }
-        // Pokeball sleep shell animation & silent floating snore Zs while resting in the bottom-left corner.
+        // Dynamic Pokeball encapsulation state machine + silent floating snore Zs while sleeping.
         if (k.presence === 'shown') {
+          const sh = fx.shell;
+          for (let i = sh.sparks.length - 1; i >= 0; i--) {
+            sh.sparks[i].age += dt;
+            if (sh.sparks[i].age >= sh.sparks[i].life) sh.sparks.splice(i, 1);
+          }
           if (station.parked) {
-            fx.shell.closed = clamp(fx.shell.closed + dt * 2.4, 0, 1);
-            fx.shell.opening = 0;
-            if (!m.dragging && now >= fx.shell.snoreAt) {
-              fx.shell.snoreAt = now + 1.15 + Math.random() * 0.6;
+            if (sh.phase === 'idle' || sh.phase === 'waking') {
+              sh.phase = 'capturing'; sh.t = 0; spawnShellSparks('in');
+            }
+            if (sh.phase === 'capturing') {
+              sh.t += dt / 0.72;
+              if (sh.t >= 1) { sh.phase = 'sleeping'; sh.t = 1; k.S('land'); }
+            }
+            if (sh.phase === 'sleeping' && !m.dragging && now >= sh.snoreAt) {
+              sh.snoreAt = now + 1.15 + Math.random() * 0.6;
               fx.snores.push({
                 ch: Math.random() < 0.5 ? 'z' : 'Z',
                 x: m.x + 12 + Math.random() * 8,
@@ -1655,12 +1805,11 @@
               });
               if (fx.snores.length > 6) fx.snores.shift();
             }
-          } else {
-            fx.shell.closed = Math.max(0, fx.shell.closed - dt * 4);
-            if (fx.shell.opening > 0) {
-              fx.shell.opening += dt * 2.1;
-              if (fx.shell.opening >= 1) fx.shell.opening = 0;
-            }
+          } else if (sh.phase === 'sleeping' || sh.phase === 'capturing') {
+            sh.phase = 'waking'; sh.t = 0; spawnShellSparks('out');
+          } else if (sh.phase === 'waking') {
+            sh.t += dt / 0.82;
+            if (sh.t >= 1) { sh.phase = 'idle'; sh.t = 0; }
           }
           for (let i = fx.snores.length - 1; i >= 0; i--) {
             const sn = fx.snores[i];
@@ -1807,7 +1956,7 @@
         for (const kc of fx.keys) add(kc.x - 36, kc.y - 20, kc.x + 36, kc.y + 20);
         for (const rg of fx.rings) add(rg.x - rg.maxR - 8, rg.y - rg.maxR - 8, rg.x + rg.maxR + 8, rg.y + rg.maxR + 8);
         if (fx.combo.active || fx.badge) add(m.x - 90, m.y - k.R * 2.5 - 40, m.x + 90, m.y + k.R + 20);
-        if (fx.shell.closed > 0.02 || fx.shell.opening > 0.02) add(m.x - 56, m.y - 70, m.x + 56, m.y + 56);
+        if (fx.shell.phase !== 'idle') add(m.x - 76, m.y - 84, m.x + 76, m.y + 76);
         for (const sn of fx.snores) add(sn.x - 16, sn.y - 16, sn.x + 16, sn.y + 16);
         if (fx.banner.active) add(m.x - 190, m.y - k.R * 2 - 50, m.x + 190, m.y + k.R + 20);
         return e;
@@ -1822,7 +1971,9 @@
         }
       },
       // Nothing drawn outside the LED grid this frame, so the grid alone decides whether the picture changed.
-      quiet: () => !b && !dying.length && !tool && !fx.keys.length && !fx.rings.length && !fx.combo.active && !fx.badge && fx.shell.closed <= 0.02 && fx.shell.opening <= 0.02 && !fx.snores.length && !fx.banner.active,
+      quiet: () => !b && !dying.length && !tool && !fx.keys.length && !fx.rings.length && !fx.combo.active && !fx.badge && fx.shell.phase === 'idle' && !fx.snores.length && !fx.banner.active,
+      bodyXform: () => shellBodyXform(),
+      under: (ctx) => { if (stage()) drawShellUnder(ctx); },
       over: (ctx, env) => {
         if (!stage()) return;
         drawFx(ctx);

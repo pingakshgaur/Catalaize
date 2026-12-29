@@ -10,8 +10,50 @@
   const invoke = TAURI ?? window.__PANEL_BRIDGE__ ?? preview();
   const send = (msg) => invoke('sidecar_send', { msg }).catch(() => {});
   const hide = () => invoke('panel_hide').catch(() => {});
+  // Optimistic instant local flip for common controls so every click responds in 0ms without waiting on IPC.
+  function optimisticFlip(id) {
+    if (!state) return;
+    let hit = true;
+    if (id === 'orb_toggle') state.orbParked = !state.orbParked;
+    else if (id === 'privacy:mic' && state.privacy) state.privacy.micMuted = !state.privacy.micMuted;
+    else if (id === 'privacy:ai' && state.privacy) state.privacy.aiMuted = !state.privacy.aiMuted;
+    else if (id === 'privacy:screen' && state.privacy) state.privacy.screenHidden = !state.privacy.screenHidden;
+    else if (id === 'sound') state.sound = !state.sound;
+    else if (id === 'actions') state.actions = !state.actions;
+    else if (id === 'skipallow') state.skipAllow = !state.skipAllow;
+    else if (id === 'livevision' && state.vision) state.vision.on = !state.vision.on;
+    else if (id === 'lite') state.lite = !state.lite;
+    else if (id === 'lowvram') state.lowVram = state.lowVram === false;
+    else if (id === 'hybrid' && state.hybrid) state.hybrid.on = !state.hybrid.on;
+    else if (id === 'backups' && state.fallbacks) state.fallbacks.on = !state.fallbacks.on;
+    else if (id === 'subagents' && state.subagents) state.subagents.on = !state.subagents.on;
+    else if (id === 'learnskills') state.learnSkills = state.learnSkills === false;
+    else if (id === 'gamemode' && state.gameMode != null) state.gameMode = !state.gameMode;
+    else if (id === 'thinking_filter' && state.modelCompat) state.modelCompat.thinkingOnly = !state.modelCompat.thinkingOnly;
+    else if (id === 'evolution:toggle' && state.evolution) state.evolution.enabled = !state.evolution.enabled;
+    else if (id === 'voice' && state.voice) state.voice.on = !state.voice.on;
+    else if (id === 'autolisten' && state.voice) state.voice.autoListen = !state.voice.autoListen;
+    else if (id === 'listenevery' && state.voice) state.voice.listenEvery = !state.voice.listenEvery;
+    else if (id === 'snoozelisten' && state.voice) state.voice.snoozeListen = !state.voice.snoozeListen;
+    else if (id === 'wakeword' && state.voice) state.voice.wakeWord = !state.voice.wakeWord;
+    else if (id === 'mutetalk' && state.voice) state.voice.mute = !state.voice.mute;
+    else if (id.startsWith('size:')) state.size = id.slice(5);
+    else if (id.startsWith('pixelstyle:')) state.pixelStyle = id.slice(11) === 'dots' ? 'dots' : 'squares';
+    else if (id.startsWith('roam:')) state.roamMode = id.slice(5);
+    else if (id.startsWith('rest_timeout:')) state.restTimeoutMin = Number(id.slice(13)) || 0;
+    else if (id.startsWith('stt:')) state.sttEngine = id.slice(4);
+    else if (id.startsWith('replies:')) state.replies = id.slice(8);
+    else if (id.startsWith('tts:')) state.tts = id.slice(4);
+    else if (id.startsWith('kokorospeed:') && state.kokoro) state.kokoro.speed = Number(id.slice(12)) || 1.0;
+    else if (id.startsWith('look:')) {
+      const l = id.slice(5);
+      state.look = l;
+      state.name = state.looks?.find(([v]) => v === l)?.[1] ?? state.name;
+    } else hit = false;
+    if (hit) render();
+  }
   // An action from the menu's list. away: it happens on the desktop, so the panel steps aside first.
-  const act = (id, away = false) => { if (away) hide(); send({ type: 'menu', id }); };
+  const act = (id, away = false) => { if (away) hide(); optimisticFlip(id); send({ type: 'menu', id }); };
 
   let state = null, tab = 'home', deferred = false;
   // What's open in the panel itself: a key field (provider id, 'fish' or 'gemini'), the row action waiting for its
@@ -24,7 +66,7 @@
     profDraft: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set(),
     appsTab: 'connected', appCat: 'All', appQ: '', appSetup: null, appInspect: null, appKeys: null,
     appCustom: { mode: 'remote', name: '', url: '', transport: 'auto', auth: 'oauth', token: '', headerName: 'X-API-Key', command: 'npx', args: '', kv: '' },
-    appJson: '', compatQ: '', compatView: 'all', kokoroLang: 'all',
+    appJson: '', compatQ: '', compatView: 'all', kokoroLang: 'all', openRecent: null,
   };
   let armTimer = 0;
   const disarm = () => { clearTimeout(armTimer); if (ui.arm) { ui.arm = null; return true; } return false; };
@@ -135,8 +177,13 @@
   const pageTab = (page, tabs, first = tabs[0][0]) => (tabs.some(([id]) => id === ui.tabs[page]) ? ui.tabs[page] : first);
   const tabPanel = (id, on, ...kids) => el('div', { className: 'tabpanel', role: 'tabpanel', id, 'aria-labelledby': `tab-${on}` }, ...kids);
   const playSfx = (name, arg) => { if (state?.sound !== false) window.Jarvis?.sfx?.play?.(name, arg); };
-  const toggle = (label, hint, on, onflip, k) => el('div', { className: 'setting' },
-    el('span', { id: `lbl-${k}` }, label, hint ? el('small', { textContent: hint, className: hint.length > 52 ? 'wrap' : '' }) : null), // a long hint wraps instead of running off the row
+  // Selective (i) info badge — reserved ONLY for genuinely important/nuanced controls so the UI stays clean.
+  const infoBadge = (tip) => (tip ? el('button', {
+    className: 'info-i', type: 'button', textContent: 'i', 'data-tip': tip, 'aria-label': tip,
+    on: { click: (e) => { e.stopPropagation(); showTip(e.currentTarget, tip); } },
+  }) : null);
+  const toggle = (label, hint, on, onflip, k, tip = null) => el('div', { className: 'setting' },
+    el('span', { id: `lbl-${k}` }, label, infoBadge(tip), hint ? el('small', { textContent: hint, className: 'wrap' }) : null),
     el('button', { className: 'px switch', type: 'button', role: 'switch', 'aria-checked': String(!!on), 'aria-labelledby': `lbl-${k}`, 'data-k': k, on: { click: () => { playSfx(on ? 'badge_off' : 'badge_on'); onflip(); } } }));
   // tips: { value: text } shown in a tooltip on hover or keyboard focus, and read out as the option's description.
   const picks = (label, list, value, pick, k, tips = null) => el('div', { className: 'picks', role: 'radiogroup', 'aria-label': label },
@@ -242,8 +289,6 @@
       pill.className = `orb-pill ${parked ? 'resting' : 'active'}`;
     }
     if (tog) tog.textContent = state.orbParked ? 'Wake orb' : 'Sleep orb';
-    const sm = $('side-model');
-    if (sm) sm.textContent = state.model ? `${state.model.name}` : 'No model selected';
     const prof = state.profile ?? { name: 'User', color: '#ffd644' };
     const pname = prof.name || 'User';
     const pbtn = $('profile-btn'), pdot = $('profile-dot'), ptxt = $('profile-name');
@@ -339,7 +384,9 @@
   function loop(now) {
     rafId = 0;
     if (document.hidden || $('frame').classList.contains('shut')) { lastFrame = 0; return; }
-    const dt = Math.min(1 / 30, (now - (lastFrame || now)) / 1000); lastFrame = now;
+    // Cap panel avatar preview loop at ~30fps to keep low-VRAM GPUs (4-6 GB) cool & free for local LLMs.
+    if (lastFrame && now - lastFrame < 32) { rafId = requestAnimationFrame(loop); return; }
+    const dt = Math.min(1 / 24, (now - (lastFrame || now)) / 1000); lastFrame = now;
     for (const { me, canvas } of live) if (canvas.isConnected && canvas.offsetParent) me.step(dt);
     rafId = requestAnimationFrame(loop);
   }
@@ -372,6 +419,22 @@
   }
 
   // ---------------------------------------------------------------- Dashboard (Home)
+  function updateBanner() {
+    const u = state.update;
+    if (!u?.available) return null;
+    const label = u.readyToRestart
+      ? `Catalaize v${u.available} is ready — restart to apply silently.`
+      : u.installing
+        ? `Downloading Catalaize v${u.available} in background (${u.progress || 0}%)…`
+        : `Update available: Catalaize v${u.available}`;
+    return el('div', { className: 'upd-banner' },
+      el('div', { className: 'upd-banner-text' },
+        el('strong', { textContent: label }),
+        u.installing ? el('div', { className: 'upd-bar' }, el('div', { className: 'upd-bar-fill', style: `width:${u.progress || 8}%` })) : null),
+      u.readyToRestart
+        ? btn(`Restart to Apply v${u.available}`, () => act('restart_update'), { kind: 'primary mini', k: 'dash-upd-restart' })
+        : btn(u.installing ? `${u.progress || 0}%` : `Update v${u.available}`, () => act('install_update'), { kind: 'primary mini', k: 'dash-upd-go', disabled: !!u.installing }));
+  }
   function home() {
     const pr = state.privacy ?? {};
     const restMins = Number(state.restTimeoutMin ?? 5);
@@ -386,43 +449,83 @@
       send({ type: 'panel_ask', text });
     };
     return [
+      updateBanner(),
       el('div', { className: 'hero-card' },
         el('div', { className: 'hero-top' },
           el('div', {},
             el('h2', { className: 'hero-title', textContent: `${state.name} Command Deck` }),
-            el('p', { className: 'hero-sub', textContent: state.orbParked ? 'Resting over taskbar · Double-click orb or press Ctrl + Alt to wake.' : 'Active on your cursor · Press Ctrl + Alt anytime to talk.' })),
+            el('p', { className: 'hero-sub', textContent: state.orbParked ? 'Resting on taskbar · Double-click orb or press Ctrl + Alt' : 'Active · Tap Ctrl + Alt for continuous live voice' })),
           el('div', { className: 'quick-row' },
-            btn(state.orbParked ? 'Wake orb' : 'Rest orb', () => act('orb_toggle'), { kind: 'ghost mini', k: 'dash-orb' }),
+            btn(state.orbParked ? 'Wake' : 'Sleep', () => act('orb_toggle'), { kind: 'ghost mini', k: 'dash-orb' }),
             btn(pr.micMuted ? 'Unmute mic' : 'Mute mic', () => act('privacy:mic'), { kind: 'ghost mini', k: 'dash-mic' }),
             btn(pr.screenHidden ? 'Show screen' : 'Hide screen', () => act('privacy:screen'), { kind: 'ghost mini', k: 'dash-scr' }),
             state.busy ? btn('Stop', () => act('stop'), { kind: 'ghost mini', k: 'stop' }) : btn('New chat', () => act('new'), { kind: 'ghost mini', k: 'new', disabled: !state.canNew }))),
         el('div', { className: 'ask-inline' },
           el('span', { className: 'px field' }, el('input', {
-            id: 'dash-ask', type: 'text', placeholder: `Ask ${state.name} anything… (Enter to send)`, autocomplete: 'off', spellcheck: false, maxLength: 4000,
+            id: 'dash-ask', type: 'text', placeholder: `Ask ${state.name} anything…`, autocomplete: 'off', spellcheck: false, maxLength: 4000,
             on: { keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); sendAsk(); } } },
           })),
           btn('Send', sendAsk, { kind: 'primary', k: 'dash-send', disabled: state.busy })),
         el('div', { className: 'quick-row' },
-          btn('Show commitments', () => act('list'), { kind: 'ghost mini', k: 'list' }),
-          state.snap ? btn('Ask about screen area', () => act('snap', true), { kind: 'ghost mini', k: 'snap' }) : null,
-          btn('Switch avatar', () => show('appearance'), { kind: 'ghost mini', k: 'go-avatars' }),
-          btn('Voice settings', () => show('speaking'), { kind: 'ghost mini', k: 'go-voice' }))),
+          btn('Commitments', () => act('list'), { kind: 'ghost mini', k: 'list' }),
+          state.snap ? btn('Screen area', () => act('snap', true), { kind: 'ghost mini', k: 'snap' }) : null,
+          btn('Avatars', () => show('appearance'), { kind: 'ghost mini', k: 'go-avatars' }),
+          btn('Voice', () => show('speaking'), { kind: 'ghost mini', k: 'go-voice' }))),
       el('div', { className: 'metrics-grid' },
         el('div', { className: 'metric-card' }, el('small', { textContent: 'Active Brain' }), el('strong', { className: state.model ? 'accent' : '', textContent: state.model ? state.model.name : 'Not connected' })),
         el('div', { className: 'metric-card' }, el('small', { textContent: 'Speech Engine' }), el('strong', { textContent: `${shortVoice} · ${shortStt}` })),
-        el('div', { className: 'metric-card' }, el('small', { textContent: 'Auto-Rest Timer' }), el('strong', { textContent: restMins > 0 ? `${restMins} min → Taskbar` : 'Never auto-rest' })),
+        el('div', { className: 'metric-card' }, el('small', { textContent: 'Auto-Rest' }), el('strong', { textContent: restMins > 0 ? `${restMins} min → Taskbar` : 'Off' })),
         el('div', { className: 'metric-card' }, el('small', { textContent: 'Today' }), el('strong', { textContent: state.usage ? `${state.usage.requests} req · ${tokens(state.usage.tokens)} tok` : 'Ready' }))),
       recentList(),
     ].flat();
   }
   function recentList() {
-    const { box, nav } = paged('recent', state.recent, (r) => el('li', { className: `item ${r.kind}` },
-      el('span', { className: 'mark', 'aria-hidden': 'true' }),
-      el('span', { className: 'text', dir: 'auto', textContent: r.kind === 'ask' ? `“${r.text}”` : r.text, title: r.text }),
-      el('span', { className: 'meta', textContent: ago(r.at) })), { label: 'Recent' });
+    const items = state.recent ?? [];
+    const fmtMs = (ms) => (!Number.isFinite(ms) ? '' : ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`);
+    const { box, nav } = paged('recent', items, (r, idx) => {
+      const rid = r.id || `r-${r.at}-${idx}`;
+      const isOpen = ui.openRecent === rid;
+      const fullPrompt = r.prompt || r.text || '';
+      const tools = Array.isArray(r.tools) ? r.tools : [];
+      const toggleRow = () => {
+        playSfx('menu_pick');
+        ui.openRecent = isOpen ? null : rid;
+        render(`rec-row:${rid}`);
+      };
+      return el('li', { className: `item ${r.kind} recent-row${isOpen ? ' open' : ''}` },
+        el('button', {
+          className: 'recent-head', type: 'button', 'aria-expanded': String(isOpen), 'data-k': `rec-row:${rid}`,
+          on: { click: toggleRow },
+        },
+        el('span', { className: 'mark', 'aria-hidden': 'true' }),
+        el('span', { className: 'text', dir: 'auto', textContent: r.kind === 'ask' ? `“${r.text}”` : r.text }),
+        el('span', { className: 'meta', textContent: ago(r.at) }),
+        el('span', { className: 'recent-chev', textContent: '›', 'aria-hidden': 'true' })),
+        isOpen ? el('div', { className: 'recent-detail' },
+          el('div', { className: 'recent-meta-row' },
+            r.look ? el('span', { className: 'app-badge ok', textContent: r.look }) : null,
+            r.model ? el('span', { className: 'app-badge', textContent: r.model }) : null,
+            Number.isFinite(r.ms) ? el('span', { className: 'app-badge', textContent: fmtMs(r.ms) }) : null,
+            el('span', { className: 'meta', textContent: new Date(r.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) })),
+          el('p', { className: 'recent-prompt', dir: 'auto', textContent: fullPrompt }),
+          tools.length ? el('div', { className: 'recent-tools' }, tools.map((t) =>
+            el('span', { className: `app-badge ${t.bad ? 'warn' : 'ok'}`, textContent: t.text }))) : null,
+          r.reply ? el('p', { className: 'recent-reply', dir: 'auto', textContent: r.reply })
+            : r.error ? el('p', { className: 'recent-reply err', textContent: r.error })
+              : r.kind === 'ask' ? el('p', { className: 'recent-reply', textContent: 'No reply recorded for this turn.' }) : null,
+          el('div', { className: 'recent-actions' },
+            r.kind === 'ask' && r.id ? btn('Re-run', () => { act(`recent:rerun:${r.id}`); ui.openRecent = null; }, { kind: 'primary mini', k: `rec-rerun:${rid}` }) : null,
+            (r.reply || fullPrompt) ? link('Copy', () => {
+              navigator.clipboard?.writeText(r.reply || fullPrompt).then(() => note('Copied to clipboard.'), () => note('Could not copy.', true));
+            }, { k: `rec-copy:${rid}` }) : null,
+            r.id ? link('Delete', () => { if (ui.openRecent === rid) ui.openRecent = null; act(`recent:delete:${r.id}`); }, { danger: true, k: `rec-del:${rid}` }) : null)) : null);
+    }, { label: 'Recent' });
+    const leftFoot = el('div', { className: 'links' },
+      state.usage ? el('p', { className: 'usage', textContent: `${state.usage.requests} req · ${tokens(state.usage.tokens)} tok` }) : null,
+      items.length ? armed('Clear history', 'Confirm clear', 'recent-clear', 'recent:clear', 'Clear all recent history') : null);
     return [
       el('div', { className: 'group paged' }, el('div', { className: 'ghead' }, el('h2', { textContent: 'Recent' })), box),
-      foot(state.usage ? el('p', { className: 'usage', textContent: `Today: ${state.usage.requests} request${state.usage.requests === 1 ? '' : 's'} · ${tokens(state.usage.tokens)} tokens` }) : null, nav),
+      foot(items.length || state.usage ? leftFoot : null, nav),
     ];
   }
 
@@ -511,9 +614,9 @@
     const lessons = ev.lessons ?? [];
     return [
       el('div', { className: 'group', role: 'tabpanel', id: 'mem-panel', 'aria-labelledby': 'tab-evolution' },
-        group(`Catalaize Brain · Gen ${ev.generation}`, `Shared across all AI avatars · Day ${ev.daysActive} · ${ev.interactions} interactions · ${ev.mathVerified} math checks (${ev.mathCorrected} self-corrected).`, null,
-          toggle('Continuous self-improvement', 'Learns your speaking, writing, thinking, and decision-making style locally every day.', !!ev.enabled, () => act('evolution:toggle'), 'evo-toggle'),
-          el('div', { className: 'setting' }, el('span', {}, 'Learned user style', el('small', { className: 'wrap', textContent: `Pacing: ${ev.pacing} · Tone: ${ev.tone} · Decisions: ${ev.decisionStyle}${ev.topDomains?.length ? ` · Focus: ${ev.topDomains.join(', ')}` : ''}` })))),
+        group(`Shared Brain · Gen ${ev.generation}`, `Day ${ev.daysActive} · ${ev.interactions} turns · ${ev.mathVerified} math checks (${ev.mathCorrected} corrected).`, null,
+          toggle('Continuous self-improvement', '', !!ev.enabled, () => act('evolution:toggle'), 'evo-toggle', 'Adapts locally to your speaking, writing, and decision style across all avatars.'),
+          el('div', { className: 'setting' }, el('span', {}, 'Learned style', el('small', { className: 'wrap', textContent: `${ev.pacing} · ${ev.tone} · ${ev.decisionStyle}${ev.topDomains?.length ? ` · ${ev.topDomains.join(', ')}` : ''}` })))),
         group('Active self-correction lessons', 'Applied automatically across every avatar so Catalaize improves every day.', lessons.length || null,
           lessons.length ? el('ul', { className: 'list', 'aria-label': 'Self-correction lessons' }, lessons.map((l) => el('li', { className: 'item mem' },
             el('span', { className: 'text', dir: 'auto', textContent: `[${l.category}] ${l.text}`, title: l.text }),
@@ -772,8 +875,9 @@
       select ?? emptyMsg,
       effortRow('default', model, true),
       filterSummary,
-      toggle('Only show thinking-capable models', 'Hides models that cannot think / reason from this selector (view hidden models in Compatibility).', !!mc.thinkingOnly, () => act('thinking_filter'), 'default-thinking-only'),
-      toggle('Lite mode', 'For small or local models. Fewer features.', state.lite, () => act('lite'), 'lite'))]))];
+      toggle('Thinking models only', '', !!mc.thinkingOnly, () => act('thinking_filter'), 'default-thinking-only', 'Hides non-thinking, embedding, and image models from the Default picker. View hidden models in Compatibility.'),
+      toggle('Low-VRAM GPU mode (4–6 GB)', '', state.lowVram !== false, () => act('lowvram'), 'model-lowvram', 'Keeps voice & STT on CPU and caps Ollama/local context to 6k tokens so 4–6 GB GPUs (e.g. RTX 3050) never overflow VRAM.'),
+      toggle('Lite mode', '', state.lite, () => act('lite'), 'lite', 'Lighter prompt and fewer tools for small or local models.'))]))];
   }
   // Dedicated Universal & Custom Brain API section inside the AI Models tab (NVIDIA NIM nvapi-*, Groq, Together,
   // Mistral, Fireworks, Cerebras, Perplexity, OpenRouter, vLLM, llama.cpp, or ANY OpenAI-compatible API key!).
@@ -1007,21 +1111,20 @@
     }
     return [head, tabPanel('look-panel', t, t === 'look'
       ? [
-          group('Avatar Design & Color', 'Choose your companion design — each has its own color, wake word & voice while sharing one brain.', null, lookTiles()),
-          group('Hovering Orb Size', 'Pick how big the floating orb appears on your desktop (or morph it into a cursor-shaped companion).', null,
-            picks('Orb Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)),
-          group('LED Animation Design', 'Switch between techy pixelated squares and circular pixelated dots.', null,
-            picks('Animation style', [['squares', 'Pixel Squares'], ['dots', 'Pixel Dots']], pstyle, (x) => act(`pixelstyle:${x}`), 'pixelstyle',
-              { squares: 'Crisp techy pixelated-square LED cells.', dots: 'Subtle circular pixelated-dot LED matrix.' })),
+          group('Avatar & Voice', 'Click any avatar to switch, or press the speaker icon to hear its voice.', null, lookTiles()),
+          group('Orb Size', null, null,
+            picks('Orb Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size')),
+          group('LED Style', null, null,
+            picks('Animation style', [['squares', 'Pixel Squares'], ['dots', 'Pixel Dots']], pstyle, (x) => act(`pixelstyle:${x}`), 'pixelstyle')),
         ]
       : [
-          group('Hovering Orb Size', 'Small, Default, Large, or Cursor-shaped — live preview updates immediately.', null, picks('Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size', SIZE_TIPS)),
-          group('Resting spot', 'Where I calmly perch when you say "go away" or "keep quiet" (say "come back" to wake again).', null,
-            picks('Resting spot', [['bottom-left', 'Bottom-left (over taskbar)'], ['top-center', 'Upper-center edge']], state.restSpot === 'top-center' ? 'top-center' : 'bottom-left', (x) => act(`restspot:${x}`), 'restspot',
-              { 'bottom-left': 'Perches quietly in the bottom-left corner right above your taskbar.', 'top-center': 'Perches quietly at the upper-center edge of your screen.' })),
+          group('Orb Size', null, null, picks('Size', state.sizes, state.size, (x) => act(`size:${x}`), 'size')),
+          group('Rest Position', null, null,
+            picks('Resting spot', [['bottom-left', 'Bottom-left (taskbar)'], ['top-center', 'Top-center']], state.restSpot === 'top-center' ? 'top-center' : 'bottom-left', (x) => act(`restspot:${x}`), 'restspot')),
         ])];
   }
-  // The looks as live tiles: each one's character, playing in its own signature colour, at the size and pixel style picked.
+  const SPEAKER_SVG = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 5.5h3l4-3.2v11.4l-4-3.2H2zM11.3 5.2a4.2 4.2 0 0 1 0 5.6l-1.1-1a2.7 2.7 0 0 0 0-3.6zm2.1-2a7 7 0 0 1 0 9.6l-1.1-1a5.5 5.5 0 0 0 0-7.6z"/></svg>';
+  // The looks as live tiles: each one's character + clickable speaker icon to preview its voice immediately.
   const tiles = new Map();
   function lookTiles() {
     const g = tiles.get('_group') ?? el('div', { className: 'looks', role: 'radiogroup', 'aria-label': 'Look' });
@@ -1031,10 +1134,26 @@
       if (!t) {
         const cv = el('canvas', { 'aria-hidden': 'true' });
         const b = el('button', { className: 'px looktile', type: 'button', role: 'radio', 'data-k': `look:${id}` }, cv, el('span', { className: 'name', textContent: name }));
+        const spk = el('button', {
+          className: 'look-speak', type: 'button', 'data-k': `look-speak:${id}`, 'aria-label': `Preview ${name}'s voice`, title: `Hear ${name}`,
+          on: {
+            click: (e) => {
+              e.stopPropagation();
+              playSfx('menu_pick');
+              t?.r?.act('wave');
+              act(`look_preview:${id}`);
+            },
+          },
+        });
+        spk.innerHTML = SPEAKER_SVG;
+        const wrap = el('div', { className: 'look-wrap' }, b, spk);
         const accent = window.Jarvis?.LOOK_THEME?.[id]?.accent;
-        if (accent) b.style.setProperty('--tile-accent', accent);
+        if (accent) {
+          b.style.setProperty('--tile-accent', accent);
+          spk.style.setProperty('--tile-accent', accent);
+        }
         const r = liveJarvis(cv, 104, 76, { look: id, y: 0.55, form: state.size });
-        t = { b, r, waved: 0 };
+        t = { wrap, b, spk, r, waved: 0 };
         const wave = () => { if (r && Date.now() - t.waved > 3500) { t.waved = Date.now(); r.act('wave'); } };
         b.addEventListener('pointerenter', wave);
         b.addEventListener('focus', () => b.matches(':focus-visible') && wave());
@@ -1046,8 +1165,7 @@
       t.r?.setPixelStyle(state.pixelStyle ?? 'squares');
       const on = state.look === id;
       t.b.setAttribute('aria-checked', String(on)); t.b.tabIndex = on ? 0 : -1;
-      t.b.dataset.tip = on ? `I'm ${name} now.` : `Switch me to ${name}, with ${name}'s own colour and voice.`;
-      return t.b;
+      return t.wrap;
     }));
     return g;
   }
@@ -1152,25 +1270,24 @@
     if (vt === 'listening') {
       const v = state.voice;
       if (!v) return [head, tabPanel('voice-panel', vt, [group('Listening', 'Voice input is handled locally via your microphone.', null)])];
-      const needs = (hint) => (v.on ? hint : 'Needs Voice control on');
+      const needs = (hint) => (v.on ? hint : 'Turn on Voice control first');
       return [head, tabPanel('voice-panel', vt, [
-        group('Voice Input & Recognition', 'Speak hands-free or press Ctrl + Alt to wake and talk immediately — zero extra downloads.', null,
-          toggle('Voice control', 'Press Ctrl + Alt anywhere to wake the orb onto your cursor and speak.', v.on, () => act('voice'), 'voice'),
-          el('p', { className: 'sub', textContent: 'Speech Recognition (STT) Engine' }),
-          picks('STT Engine', [['whisper', 'Offline Whisper Small (Bundled)'], ['webspeech', 'Windows Web Speech / SAPI']], state.sttEngine ?? 'whisper', (x) => act(`stt:${x}`), 'stt-engine',
-            { whisper: 'Runs 100% offline using bundled sherpa-onnx-whisper-small (zero Ollama, zero downloads).', webspeech: 'Uses Windows built-in Web Speech / SAPI recognition.' }),
+        group('Live Voice Input', 'Tap Ctrl + Alt for continuous live streaming voice, or hold for push-to-talk.', null,
+          toggle('Voice control', '', v.on, () => act('voice'), 'voice'),
+          el('p', { className: 'sub', textContent: 'Speech Recognition (STT)' }),
+          picks('STT Engine', [['whisper', 'Offline Whisper (Free)'], ['webspeech', 'Windows Web Speech']], state.sttEngine ?? 'whisper', (x) => act(`stt:${x}`), 'stt-engine'),
           micPicker(v),
-          v.mac ? toggle('Mute Mac while talking', 'Other sounds go quiet while you talk', v.mute, () => act('mutetalk'), 'mutetalk') : null,
+          v.mac ? toggle('Mute Mac while talking', '', v.mute, () => act('mutetalk'), 'mutetalk') : null,
           v.mac && v.on ? speakPicker(v) : null),
-        group('Hands-Free & Wake Word', 'Wake word strictly listens for your active AI avatar name (never "Catalaize").', null,
-          toggle('Auto-listen', needs(v.listenEvery ? 'Mic opens after every spoken reply.' : 'Mic opens when I ask you something.'), v.autoListen, () => act('autolisten'), 'autolisten'),
+        group('Hands-Free & Wake Word', null, null,
+          toggle('Auto-listen after replies', '', v.autoListen, () => act('autolisten'), 'autolisten'),
           v.autoListen && v.listenChoices ? el('div', { className: 'reveal', 'data-anim': 'listen-more' },
-            toggle('After every reply', needs('Not just questions, so you can keep talking.'), v.listenEvery, () => act('listenevery'), 'listenevery'),
-            el('p', { className: 'sub', textContent: 'Mic waits for you' }),
+            toggle('After every reply', '', v.listenEvery, () => act('listenevery'), 'listenevery'),
+            el('p', { className: 'sub', textContent: 'Listen timeout' }),
             picks('Mic waits for you', v.listenChoices.map((s) => [String(s), `${s} s`]), String(v.listenSecs), (x) => act(`listensecs:${x}`), 'listensecs')) : null,
-          toggle('Listen after reminders', needs('Mic opens after a reminder, so you can say “snooze 10 minutes”.'), v.snoozeListen, () => act('snoozelisten'), 'snoozelisten'),
-          v.wake ? toggle('Wake word', needs(`Say “Hey ${v.wakeName || state.name}” to talk. Mic stays on.`), v.wakeWord, () => act('wakeword'), 'wakeword') : null,
-          v.wake ? el('div', { className: 'setting' }, el('span', {}, 'Wake word name', el('small', { textContent: `Hey ${v.wakeName || state.name}` })),
+          toggle('Listen after reminders', '', v.snoozeListen, () => act('snoozelisten'), 'snoozelisten'),
+          v.wake ? toggle(`Wake word (“Hey ${v.wakeName || state.name}”)`, '', v.wakeWord, () => act('wakeword'), 'wakeword') : null,
+          v.wake ? el('div', { className: 'setting' }, el('span', {}, 'Wake word', el('small', { textContent: `Hey ${v.wakeName || state.name}` })),
             link('Change', () => act('wakename'), { k: 'wakename', aria: 'Change the wake word name' })) : null),
       ])];
     }
@@ -1181,30 +1298,22 @@
     return [
       head,
       tabPanel('voice-panel', vt, [
-        group('Voice mode', 'How I talk with you.', null,
-          picks('Voice mode', [['classic', 'Classic'], ['live', 'Live']], state.voiceMode ?? 'classic', (x) => act(`voicemode_${x}`), 'voicemode',
-            { classic: 'I listen, think, then speak, one sentence at a time.', live: 'A hands-free Gemini Live call: talk over me any time.' })),
-        group('Spoken replies', 'Switch freely between bundled offline Kokoro, Windows Speech (SAPI), Custom APIs, or cloud voices.', null,
-          picks('Replies', [['text', 'Text only'], ['voice', 'Voice and text']], state.replies, (x) => {
+        group('Voice Mode', null, null,
+          picks('Voice mode', [['classic', 'Classic'], ['live', 'Live']], state.voiceMode ?? 'classic', (x) => act(`voicemode_${x}`), 'voicemode')),
+        group('Spoken Replies', null, null,
+          picks('Replies', [['text', 'Text only'], ['voice', 'Voice + text']], state.replies, (x) => {
             if (x === 'voice' && !hasKey) {
               if (custom) { ui.vaddOpen = true; render('cv-add-btn'); note('Add a Custom Voice API below to hear me talk.'); return; }
               ui.key = tts; render(`key-${tts}`); note(`Add a ${T} key to hear me talk.`); return;
             }
             act(`replies:${x}`);
-          }, 'replies', { text: 'I answer in writing only.', voice: `I say my answers out loud too, in the voice below${hasKey ? '' : `. Needs a ${T} key`}.` }),
+          }, 'replies'),
           el('p', { className: 'sub', textContent: 'Voice provider' }),
           picks('Voice provider', Object.entries(TTS_NAMES), tts, (x) => {
             if ((x === 'fish' || x === 'gemini') && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); }
             if (x === 'custom' && !(state.customVoiceApis?.length)) { ui.vaddOpen = true; }
             act(`tts:${x}`);
-          }, 'tts', {
-            kokoro: 'Built-in free & unlimited offline TTS + STT (kokoro-multi-lang-v1_0 + sherpa-onnx-whisper-small). Zero Ollama, <100ms latency.',
-            sapi: 'Windows built-in Speech Synthesis (SAPI / Web Speech) — instant system voice with zero extra download or API key.',
-            custom: 'Use your own API key and endpoint for custom TTS or Live Speech providers with multiple voice switching.',
-            fish: 'A voice for each look, acted out with feeling. Billed to your Fish Audio account.',
-            gemini: "Google's voices: pick one of 30. Billed to your Google AI Studio account.",
-            voicestudio: 'The free VoiceStudio app on this computer, in the engine and voices you set up there.',
-          }),
+          }, 'tts'),
           kokoro ? el('div', { className: 'reveal', 'data-anim': 'kokoro' }, kokoroRows()) : null,
           sapi ? el('div', { className: 'reveal', 'data-anim': 'sapi' },
             el('div', { className: 'setting' }, el('span', {}, 'Windows Speech (SAPI / Web Speech)', el('small', { className: 'ok', textContent: 'Ready · Instant OS voices, zero API cost, zero extra downloads' })))) : null,
@@ -1489,8 +1598,8 @@
               ui.appInspect = inspecting ? null : x.name;
               render(`mcp:tools:${x.name}`);
             }, { k: `mcp:tools:${x.name}` }) : null,
-            x.enabled ? link('Reconnect', () => act(`mcp:reconnect:${x.name}`), { k: `mcp:reconnect:${x.name}` }) : null,
-            armed('Remove', 'Confirm', `mcp:remove:${x.name}`, `mcp:remove:${x.name}`, `Remove the ${x.name} connection and its keys`),
+            !x.native && x.enabled ? link('Reconnect', () => act(`mcp:reconnect:${x.name}`), { k: `mcp:reconnect:${x.name}` }) : null,
+            armed('Remove', 'Confirm', `mcp:remove:${x.name}`, `mcp:remove:${x.name}`, `Remove ${x.name}`),
             el('button', { className: 'px switch', type: 'button', role: 'switch', 'aria-checked': String(!!x.enabled), 'aria-labelledby': `lbl-mcp-${x.name}`, 'data-k': `mcp:sw:${x.name}`,
               on: { click: () => act(`mcp:${x.enabled ? 'off' : 'on'}:${x.name}`) } }))),
         editingKeys ? el('div', { className: 'app-setup' },
@@ -1538,6 +1647,11 @@
     const cats = ['All', ...new Set(catalog.map((a) => a.category))];
 
     const launchCatalogApp = (app, vals = {}, probeOnly = false) => {
+      if (app.native) {
+        act(`mcp:native_add:${app.id}`);
+        ui.appSetup = null;
+        return;
+      }
       const payload = { name: app.id, autoLogin: app.auth === 'oauth' };
       if (app.mode === 'remote') {
         payload.url = app.url;
@@ -1619,11 +1733,11 @@
 
     const pr = state.mcpProbe;
     return [
-      group('Everyday & Popular Apps (1-Click Connect)', 'Only verified, high-reliability apps appear here — 1-click browser login (Zapier, Canva, Notion, Figma) or zero-login instant (YouTube, Reddit, Web Apps). Need anything else? Use Custom App.', null,
+      group('Music, Google & Popular Apps', '1-click built-in music controls (Spotify, JioSaavn, Amazon Music, YouTube Music), Google apps (Gmail, Drive, Photos, Calendar), and verified OAuth apps.', null,
         picks('App category', cats.map((c) => [c, c]), ui.appCat, (c) => { ui.appCat = c; render(); }, 'app-cat'),
         el('div', { className: 'keyform' },
           el('span', { className: 'px field' }, el('input', {
-            type: 'search', id: 'find-apps', placeholder: 'Search apps (Zapier, YouTube, Reddit, Canva, Notion, Web Apps, GitHub…)', value: ui.appQ, autocomplete: 'off', spellcheck: false,
+            type: 'search', id: 'find-apps', placeholder: 'Search Spotify, JioSaavn, Gmail, Drive, Photos, Zapier, Notion…', value: ui.appQ, autocomplete: 'off', spellcheck: false,
             on: {
               input: (e) => { ui.appQ = e.target.value; const g = $('app-catalog-grid'); if (g) g.replaceChildren(...renderAppCards()); },
               keydown: (e) => { if (e.key === 'Escape' && ui.appQ) { e.preventDefault(); e.stopPropagation(); e.target.value = ui.appQ = ''; const g = $('app-catalog-grid'); if (g) g.replaceChildren(...renderAppCards()); } },
@@ -1790,25 +1904,24 @@
     return [
       head,
       tabPanel('sys-panel', st, [
-        group('Companion Behavior, Autonomous Roaming & Auto-Rest', 'By default the orb roams freely on its own curiosity, reacts subtly to typing & rapid clicks (x2, x3, x4…), and glides over the bottom-left taskbar when resting.', null,
-          el('p', { className: 'sub', textContent: 'Orb movement mode' }),
-          picks('Orb movement', [['autonomous', 'Autonomous Roaming'], ['cursor', 'Cursor Companion']], state.roamMode ?? 'autonomous', (x) => act(`roam:${x}`), 'roam-mode',
-            { autonomous: 'Moves freely across the desktop on its own decision; never pinned to your cursor.', cursor: 'Follows beside your mouse pointer while active.' }),
-          el('p', { className: 'sub', textContent: 'Auto-rest inactivity timer' }),
-          picks('Auto-rest timer', [['5', '5 min'], ['10', '10 min'], ['15', '15 min'], ['30', '30 min'], ['0', 'Never']], restMins, (x) => act(`rest_timeout:${x}`), 'rest-timeout',
-            { '5': 'Glides over the bottom-left taskbar after 5 minutes idle (default).', '10': 'Glides to rest after 10 minutes idle.', '15': 'Glides to rest after 15 minutes idle.', '30': 'Glides to rest after 30 minutes idle.', '0': 'Stays active until you tell it to sleep.' }),
-          el('p', { className: 'sub', textContent: 'Orb Right-Click action' }),
-          picks('Orb Right-Click', [['menu', 'Quick Menu'], ['toggle_mode', 'Switch Live / Text'], ['sleep', 'Sleep / Wake']], oa.rightClick || 'menu', (x) => act(`orb_rclick:${x}`), 'orb-rclick'),
-          el('p', { className: 'sub', textContent: 'Orb Middle-Click action' }),
-          picks('Orb Middle-Click', [['mute', 'Mute / Unmute'], ['toggle_mode', 'Switch Live / Text'], ['sleep', 'Sleep / Wake']], oa.middleClick || 'mute', (x) => act(`orb_mclick:${x}`), 'orb-mclick'),
-          toggle('Sound effects', 'Play subtle UI, click-combo, and wake-up audio cues.', state.sound, () => act('sound'), 'sound'),
-          state.gameMode != null ? toggle('Game mode', 'In a fullscreen game, move to a calm panel at the screen edge.', state.gameMode, () => act('gamemode'), 'gamemode') : null,
-          state.login ? toggle('Open at login', 'Launch Catalaize automatically when you sign in to Windows.', state.login.on, () => act('login'), 'login') : null),
-        group('Vision & Autonomous Safety (Human-in-the-Loop)', 'Grant full PC operation speed while keeping you in charge of critical decisions.', null,
-          toggle('Allow file edits and commands', 'Operate keyboard, mouse, apps, files & commands on voice command.', state.actions, () => act('actions'), 'actions'),
-          toggle('1 FPS screen vision (Skydive mode)', 'Continuously sees screen at 1 FPS in RAM for instant context (skips password managers & hidden screens; critical decisions always ask your approval).', !!state.vision?.on, () => act('livevision'), 'livevision'),
-          state.actions ? toggle('Skip routine Allow prompts', 'Skips routine confirmations. Critical financial, account, publishing & security decisions ALWAYS ask you first.', state.skipAllow, () => act('skipallow'), 'skipallow') : null,
-          state.learnSkills != null ? toggle('Learn skills', 'After a long task that worked, keep the how-to for next time.', state.learnSkills, () => act('learnskills'), 'learnskills') : null),
+        group('Orb & Behavior', null, null,
+          el('p', { className: 'sub', textContent: 'Movement' }),
+          picks('Orb movement', [['autonomous', 'Autonomous Roaming'], ['cursor', 'Cursor Follow']], state.roamMode ?? 'autonomous', (x) => act(`roam:${x}`), 'roam-mode'),
+          el('p', { className: 'sub', textContent: 'Auto-rest timer' }),
+          picks('Auto-rest timer', [['5', '5 min'], ['10', '10 min'], ['15', '15 min'], ['30', '30 min'], ['0', 'Never']], restMins, (x) => act(`rest_timeout:${x}`), 'rest-timeout'),
+          el('p', { className: 'sub', textContent: 'Orb Right-Click' }),
+          picks('Orb Right-Click', [['menu', 'Quick Menu'], ['toggle_mode', 'Live / Text'], ['sleep', 'Sleep / Wake']], oa.rightClick || 'menu', (x) => act(`orb_rclick:${x}`), 'orb-rclick'),
+          el('p', { className: 'sub', textContent: 'Orb Middle-Click' }),
+          picks('Orb Middle-Click', [['mute', 'Mute / Unmute'], ['toggle_mode', 'Live / Text'], ['sleep', 'Sleep / Wake']], oa.middleClick || 'mute', (x) => act(`orb_mclick:${x}`), 'orb-mclick'),
+          toggle('Sound effects', '', state.sound, () => act('sound'), 'sound'),
+          state.gameMode != null ? toggle('Game mode', '', state.gameMode, () => act('gamemode'), 'gamemode', 'Moves to a calm edge panel automatically during fullscreen games.') : null,
+          state.login ? toggle('Open at login', '', state.login.on, () => act('login'), 'login') : null),
+        group('Vision, Performance & Safety', null, null,
+          toggle('Low-VRAM GPU mode (4–6 GB)', '', state.lowVram !== false, () => act('lowvram'), 'sys-lowvram', 'Runs voice & STT strictly on CPU and caps Ollama context to 6k tokens so 4–6 GB GPUs (RTX 3050) never overflow VRAM.'),
+          toggle('Allow file edits & PC control', '', state.actions, () => act('actions'), 'actions'),
+          toggle('1 FPS screen vision', '', !!state.vision?.on, () => act('livevision'), 'livevision', 'Sees your screen at 1 FPS in RAM only. Auto-skips password managers and hidden screens; risky actions always ask approval.'),
+          state.actions ? toggle('Skip routine confirmations', '', state.skipAllow, () => act('skipallow'), 'skipallow', 'Skips Allow prompts for routine steps. Financial, account, publishing & security actions always ask you first.') : null,
+          state.learnSkills != null ? toggle('Auto-learn skills', '', state.learnSkills, () => act('learnskills'), 'learnskills') : null),
       ]),
     ];
   }
@@ -1917,7 +2030,7 @@
     } else if (step === 1) {
       content = [
         el('h2', { className: 'ob-h2', textContent: 'Create Your Local Catalaize Profile' }),
-        el('p', { className: 'ob-lead', textContent: 'Everything stays 100% local on your PC. Your name and goals appear in your top-right Profile button and help Catalaize adapt to you from day one.' }),
+        el('p', { className: 'ob-lead', textContent: 'Everything stays 100% local on your PC. Your name and goals appear in your bottom-left Account button and help Catalaize adapt to you from day one.' }),
         el('div', { className: 'ob-form' },
           el('div', { className: 'ob-row' },
             el('span', { className: 'px field' }, el('input', { id: 'ob-name', value: d.name, placeholder: 'Your name (e.g. Pingaksh)', 'aria-label': 'Your name', on: { input: (e) => { d.name = e.target.value; } } })),
@@ -2009,7 +2122,7 @@
     } else {
       content = [
         el('h2', { className: 'ob-h2', textContent: `You're All Set, ${d.name || state.profile?.name || 'Friend'}!` }),
-        el('p', { className: 'ob-lead', textContent: 'Your personalized Catalaize 3.1 companion is configured and ready. You can click your Profile button at the top-right anytime to tweak preferences, features, or memory.' }),
+        el('p', { className: 'ob-lead', textContent: 'Your personalized Catalaize 3.1 companion is configured and ready. Click your Account button at the bottom-left anytime to tweak preferences, features, or memory.' }),
         el('div', { className: 'ob-grid' },
           el('div', { className: 'ob-card' }, el('strong', { textContent: 'Your Profile' }), el('span', { textContent: `${d.name || 'User'}${d.role ? ` · ${d.role}` : ''}` })),
           el('div', { className: 'ob-card' }, el('strong', { textContent: 'Active Companion' }), el('span', { textContent: `${state.name} (${state.pixelStyle === 'dots' ? 'Pixel Dots' : 'Pixel Squares'})` })),
@@ -2025,7 +2138,7 @@
         link('Skip setup', finish, { k: 'ob-skip' })),
       el('div', { className: 'ob-body' }, ...content),
       el('div', { className: 'ob-foot' },
-        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.6 · 100% Local & Private' }),
+        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.7 · 100% Local & Private' }),
         step < OB_TITLES.length - 1
           ? btn('Continue →', () => go(step + 1), { kind: 'primary', k: 'ob-next' })
           : btn('Launch Catalaize 3.1 →', finish, { kind: 'primary', k: 'ob-finish' })));
@@ -2156,7 +2269,7 @@
   const KIND = { new: 'New', improved: 'Improved', fixed: 'Fixed', removed: 'Removed' };
   function updatesPage() {
     const u = state.update ?? {};
-    const curVer = state.version || '3.1.6';
+    const curVer = state.version || '3.1.7';
     const liveRels = Array.isArray(u.releases) ? u.releases : [];
     const localRels = Array.isArray(news) ? news : [];
     // Merge live GitHub releases with bundled changelog so every version's features are visible online & offline!
@@ -2185,19 +2298,23 @@
       return 0;
     };
     const versions = [...byVer.values()].sort((a, b) => verCmp(a.version, b.version));
-    const statusLine = u.checking ? 'Checking GitHub Releases for new Catalaize updates…'
-      : u.available ? `New version v${u.available} is available! Click below to download & install the in-place Update EXE.`
+    const statusLine = u.checking ? 'Checking GitHub Releases…'
+      : u.readyToRestart ? `Catalaize v${u.available} is downloaded and ready. Restart to apply silently with no installer popup.`
+      : u.installing ? `Downloading Catalaize v${u.available} silently in background (${u.progress || 0}%)…`
+      : u.available ? `Catalaize v${u.available} is available. Downloads silently in the background.`
       : u.result?.ok === false ? u.result.error
-      : `You are running Catalaize v${curVer} (up to date).`;
+      : `Running Catalaize v${curVer} (up to date).`;
     return [
       el('div', { className: 'hero-card' },
         el('div', { className: 'hero-top' },
           el('div', {},
-            el('h2', { className: 'hero-title', textContent: u.available ? `Update Available · v${u.available}` : `Catalaize v${curVer}` }),
+            el('h2', { className: 'hero-title', textContent: u.readyToRestart ? `Ready to Restart · v${u.available}` : u.available ? `Update Available · v${u.available}` : `Catalaize v${curVer}` }),
             el('p', { className: 'hero-sub', textContent: statusLine })),
           el('div', { className: 'quick-row' },
-            u.available ? btn(u.installing ? 'Downloading…' : `Update to v${u.available}`, () => act('install_update'), { kind: 'primary', k: 'upd-install', disabled: !!u.installing }) : null,
-            btn(u.checking ? 'Checking…' : 'Check for Updates', () => act('update'), { kind: 'ghost mini', k: 'upd-check', disabled: !!u.checking })))),
+            u.readyToRestart ? btn(`Restart to Apply v${u.available}`, () => act('restart_update'), { kind: 'primary', k: 'upd-restart' })
+              : u.available ? btn(u.installing ? `Downloading ${u.progress || 0}%…` : `Update to v${u.available}`, () => act('install_update'), { kind: 'primary', k: 'upd-install', disabled: !!u.installing }) : null,
+            btn(u.checking ? 'Checking…' : 'Check for Updates', () => act('update'), { kind: 'ghost mini', k: 'upd-check', disabled: !!u.checking }))),
+        u.installing ? el('div', { className: 'upd-bar' }, el('div', { className: 'upd-bar-fill', style: `width:${u.progress || 8}%` })) : null),
       group('Past Updates & Features', 'Every Catalaize release and what was added, improved, or fixed in each version.', versions.length || null,
         versions.length ? el('ul', { className: 'list', 'aria-label': 'Past Updates' }, versions.map((v) => {
           const isNow = v.version === curVer;
@@ -2234,14 +2351,12 @@
       const draw = () => { pane.replaceChildren(...PANES[tab]().flat().filter(Boolean));
       pane.classList.toggle('paged', !!pane.querySelector('.pagebox')); keepGone(); };
       draw();
-      if (fit()) draw();
+      if (pane.querySelector('.pagebox') && fit()) draw();
       pane.closest('.body').scrollTop = scroll;
       if (same && !animate) for (const n of pane.querySelectorAll('[data-anim]')) if (shown(n) && !before.has(n.dataset.anim)) grow(n, true);
       pane.classList.toggle('enter', animate);
       if (animate) {
-        let i = 0;
-        for (const n of pane.children) { n.style.setProperty('--i', Math.min(i++, 10)); for (const li of n.querySelectorAll('.list > li')) li.style.setProperty('--i', Math.min(i++, 10)); }
-        clearTimeout(render.t); render.t = setTimeout(() => pane.classList.remove('enter'), 600);
+        clearTimeout(render.t); render.t = setTimeout(() => pane.classList.remove('enter'), 160);
       }
       if (keep) (document.querySelector(`.pane [data-k="${CSS.escape(keep)}"]`) ?? document.getElementById(keep))?.focus();
     } catch (err) {
@@ -2354,8 +2469,8 @@
   const body = $('frame');
   body.addEventListener('animationend', (e) => {
     if (e.target !== body) return;
-    if (e.animationName === 'crt-on' && body.classList.contains('opening')) body.classList.remove('opening');
-    else if (e.animationName === 'crt-off' && body.classList.contains('shutting')) { body.classList.remove('shutting'); body.classList.add('shut'); }
+    if (e.animationName === 'panel-in' && body.classList.contains('opening')) body.classList.remove('opening');
+    else if (e.animationName === 'panel-out' && body.classList.contains('shutting')) { body.classList.remove('shutting'); body.classList.add('shut'); }
   });
   window.__panelOpen = (fromBottom = false) => {
     body.classList.remove('shut', 'shutting', 'opening');
@@ -2385,9 +2500,16 @@
     }
   }, true);
 
+  function dismissBoot() {
+    const bs = $('boot-screen');
+    if (!bs || bs.hidden) return;
+    bs.classList.add('done');
+    setTimeout(() => { bs.hidden = true; }, 170);
+  }
   window.__panel = (m) => {
     if (m.kind === 'state') {
-      const first = !state; state = m.state;
+      const first = !state; state = TAURI ? m.state : JSON.parse(JSON.stringify(m.state));
+      if (first) dismissBoot();
       if (ui.arm && !document.querySelector(`[data-k="${CSS.escape(ui.arm)}"]`)) ui.arm = null;
       render(null, first);
       if (m.state.tab) show(m.state.tab, true); // opened for a reason (asked with nothing signed in: the Model page)
@@ -2400,21 +2522,15 @@
       note(m.ok ? 'Copied. Paste it into a new custom shortcut.' : "Couldn't copy it. Select the command and copy it instead.", !m.ok);
     }
   };
-  // Render an immediate loading state and retry panel_open until the sidecar delivers initial state so
-  // relaunching Catalaize NEVER shows a blank right pane.
-  function renderLoading() {
-    if (state) return;
-    const p = $(`pane-${tab}`);
-    if (p) p.replaceChildren(el('div', { className: 'loading-pane' },
-      el('h2', { textContent: 'Starting Catalaize…' }),
-      el('p', { className: 'empty', textContent: 'Connecting to your AI companion engine. This takes a moment.' }),
-      btn('Retry connection', () => send({ type: 'panel_open' }), { kind: 'ghost mini', k: 'retry-conn' })));
-  }
-  renderLoading();
+  // Fast initial handshake (140ms polls for first 3s) with sleek boot-screen overlay so startup feels instant with zero flutter.
+  let bootTries = 0;
   const bootPoll = setInterval(() => {
     if (state) { clearInterval(bootPoll); return; }
+    bootTries++;
+    const sub = $('boot-sub');
+    if (sub && bootTries > 12) sub.textContent = 'Warming AI engine…';
     send({ type: 'panel_open' });
-  }, 450);
+  }, 140);
   send({ type: 'panel_open' });
   // The first show: the window was made hidden, so the switch-on is played here (main.rs's call may land
   // before this script has run).
@@ -2426,7 +2542,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.1.6', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.1.7', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [
