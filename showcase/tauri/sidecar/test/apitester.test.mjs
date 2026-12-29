@@ -120,4 +120,10 @@ test('v3.1.9 UI & backend wiring: Beginner/Advanced params, slider tooltips, API
   const lv = fs.readFileSync(path.join(ROOT, 'showcase/tauri/sidecar/localvoice.mjs'), 'utf8');
   assert.match(lv, /--tts-max-num-sentences=1/);
   assert.doesNotMatch(lv, /--tts-max-num-sentences=-1/);
+
+  const agentJs = fs.readFileSync(path.join(ROOT, 'showcase/jarvis/agent.js'), 'utf8');
+  const ditherJs = fs.readFileSync(path.join(ROOT, 'showcase/jarvis/10-dither.js'), 'utf8');
+  assert.match(agentJs, /if \(!visible\(\) \|\| pen\.held \|\| station\.parked\) return;/);
+  assert.match(agentJs, /sleeping: \(\) => !!station\.parked/);
+  assert.match(ditherJs, /const isSleeping = !!\(plug\?\.sleeping\?\.\(\)/);
 });

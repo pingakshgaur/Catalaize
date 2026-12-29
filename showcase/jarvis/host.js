@@ -11,11 +11,13 @@
   if (Jarvis.ink) { Jarvis.ink.send = send; Jarvis.ink.invoke = (cmd, args) => invoke(cmd, args).catch(() => {}); }
   // The agents' corner (agent-home.js): Stop, Allow, file tiles and Open folder go to the sidecar.
   if (Jarvis.agentHome) Jarvis.agentHome.send = send;
-  window.__jarvisClick = (x, y) => { Jarvis.ink?.click(x, y); getAgent()?.reactClick?.(x, y); };
+  window.__jarvisClick = (x, y) => { Jarvis.ink?.click(x, y); const a = getAgent(); if (a && !a.parked) a.reactClick?.(x, y); };
   window.__jarvisInputPulse = (what, x, y) => {
+    const a = getAgent();
+    if (a?.parked) return;
     Jarvis.wake?.();
-    if (what === 'click') getAgent()?.reactClick?.(x, y);
-    else if (what === 'key') getAgent()?.reactType?.();
+    if (what === 'click') a?.reactClick?.(x, y);
+    else if (what === 'key') a?.reactType?.();
   };
 
   window.__jarvisSafe = (s) => Jarvis.setSafe?.(s);
@@ -1048,6 +1050,7 @@
   Jarvis.isHot = (x, y) => inOrbMenu(x, y) || inOrbRestart(x, y) || !!(origIsHot ? origIsHot(x, y) : Jarvis.ptr?.(x, y));
   Jarvis.onOrbMouse = (btn, x, y) => {
     if (btn === 'middle') {
+      if (getAgent()?.parked) return;
       const act = orbActions.middleClick === 'sleep' ? 'sleep' : orbActions.middleClick === 'toggle_mode' ? 'toggle_mode' : 'toggle_mute';
       send({ type: 'orb_action', action: act });
     } else if (btn === 'right') {

@@ -1294,7 +1294,15 @@
         station.byCursor = null;
         fol.on = false;
         m.drive = null;
+        k.stopAct?.();
         fx.banner.active = false;
+        fx.keys.length = 0;
+        fx.rings.length = 0;
+        fx.combo.active = false;
+        fx.combo.count = 0;
+        fx.badge = null;
+        clickLook = null;
+        lookAt = null;
         fx.shell.phase = 'capturing';
         fx.shell.t = 0;
         spawnShellSparks('in');
@@ -1373,6 +1381,7 @@
         if (changed) k.S('badge_mode');
       },
       showFeedback: (tag) => {
+        if (station.parked) return;
         const MAP = {
           muted: { text: 'MIC MUTED', color: '240,104,104', sfx: 'badge_off' },
           unmuted: { text: 'MIC ACTIVE', color: null, sfx: 'badge_on' },
@@ -1393,8 +1402,9 @@
       },
       get parked() { return !!station.parked; },
       // Natural micro-reactions to clicks anywhere on screen + SPAM-CLICK COMBO COUNTER (x2, x3, x4, x5, x6, x7...)!
+      // Completely silent & unresponsive while sleeping in the Pokeball shell.
       reactClick: (x, y) => {
-        if (!visible() || pen.held) return;
+        if (!visible() || pen.held || station.parked) return;
         presence.lastActive = now;
         clickLook = { p: [x, y], until: now + 0.75 };
         const cb = fx.combo;
@@ -1429,8 +1439,9 @@
         }
       },
       // Subtle pixel typing key-chunk burst whenever the user types anywhere on the laptop!
+      // Completely silent & unresponsive while sleeping in the Pokeball shell.
       reactType: () => {
-        if (!visible() || pen.held) return;
+        if (!visible() || pen.held || station.parked) return;
         presence.lastActive = now;
         typedAt = now;
         k.sq.kick(1.0);
@@ -1791,7 +1802,7 @@
             }
             if (sh.phase === 'capturing') {
               sh.t += dt / 0.72;
-              if (sh.t >= 1) { sh.phase = 'sleeping'; sh.t = 1; k.S('land'); }
+              if (sh.t >= 1) { sh.phase = 'sleeping'; sh.t = 1; }
             }
             if (sh.phase === 'sleeping' && !m.dragging && now >= sh.snoreAt) {
               sh.snoreAt = now + 1.15 + Math.random() * 0.6;
@@ -1844,7 +1855,7 @@
             setStation(m.x, m.y, wasParked ? null : station.byCursor);
             if (wasParked) station.parked = 'custom';
             station.quietUntil = now + 2.5; station.moving = false;
-            k.S('land');
+            if (!wasParked) k.S('land');
           }
           station.held = held;
           // A fullscreen game pinned the cursor (host.js): leave the spot beside it or under it, clear of where it's pinned.
@@ -1972,6 +1983,7 @@
       },
       // Nothing drawn outside the LED grid this frame, so the grid alone decides whether the picture changed.
       quiet: () => !b && !dying.length && !tool && !fx.keys.length && !fx.rings.length && !fx.combo.active && !fx.badge && fx.shell.phase === 'idle' && !fx.snores.length && !fx.banner.active,
+      sleeping: () => !!station.parked,
       bodyXform: () => shellBodyXform(),
       under: (ctx) => { if (stage()) drawShellUnder(ctx); },
       over: (ctx, env) => {

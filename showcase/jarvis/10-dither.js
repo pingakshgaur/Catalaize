@@ -687,10 +687,10 @@
           const mult = form === 'small' ? 0.55 : form === 'large' ? 1.48 : 1;
           R = form === 'cursor' ? 26 : clamp(S * 0.15, 28, 140) * mult; m.radius = R * (o.ears || o.antenna ? 1.35 : 1.25);
         },
-        boop() { sq.kick(11); S('boop'); if (ant) ant.forEach((p, i) => { p.vx += rand(-1, 1) * 260 * i; }); if (!forced) startAct('hype', true); },
-        grab() { S('grab'); },
-        tap() { S('pip'); },
-        bonk() { sq.kick(16); S('bonk'); if (!forced) pending = 'upset'; for (let i = 0; i < 6; i++) drips.push({ x: m.x, y: m.y, vx: rand(-260, 260), vy: rand(-300, 60), r: R * rand(0.12, 0.22), rMax: 0, hold: 0, life: 1 }); },
+        boop() { if (plug?.sleeping?.() || plug?.bodyXform?.()?.hidden) return; sq.kick(11); S('boop'); if (ant) ant.forEach((p, i) => { p.vx += rand(-1, 1) * 260 * i; }); if (!forced) startAct('hype', true); },
+        grab() { if (plug?.sleeping?.() || plug?.bodyXform?.()?.hidden) return; S('grab'); },
+        tap() { if (plug?.sleeping?.() || plug?.bodyXform?.()?.hidden) return; S('pip'); },
+        bonk() { if (plug?.sleeping?.() || plug?.bodyXform?.()?.hidden) return; sq.kick(16); S('bonk'); if (!forced) pending = 'upset'; for (let i = 0; i < 6; i++) drips.push({ x: m.x, y: m.y, vx: rand(-260, 260), vy: rand(-300, 60), r: R * rand(0.12, 0.22), rMax: 0, hold: 0, life: 1 }); },
         update(dt, env) {
           t += dt; jst.dt = dt;
           EW = env.w; EH = env.h;
@@ -704,14 +704,16 @@
           sq.update(dt);
           let px = m.x, py = m.y;
           tail.forEach((s, i) => { spring(s, px, py, 70 - i * 14, 8, dt); px = s.x; py = s.y; });
-          if (forced && !act) startAct(forced);
-          if (pending && !m.flung && !m.dragging && pres.state === 'shown') { const n = pending; pending = null; startAct(n); }
+          const isSleeping = !!(plug?.sleeping?.() || plug?.bodyXform?.()?.hidden);
+          if (isSleeping) { act = null; pending = null; }
+          if (!isSleeping && forced && !act) startAct(forced);
+          if (!isSleeping && pending && !m.flung && !m.dragging && pres.state === 'shown') { const n = pending; pending = null; startAct(n); }
           if (act && m.dragging) act = null;
           if (act) {
             act.a += dt;
             m.mode = 'rest'; m.rest = Math.max(m.rest, 0.3);
             if (act.a >= act.dur) { act = null; m.rest = rand(0.4, 1.2); nextAct = rand(2.5, 5); }
-          } else if (!performing && !m.native && !plug?.busy?.() && env.sleepy < 0.5 && !m.dragging && !m.flung && (nextAct -= dt) <= 0) {
+          } else if (!isSleeping && !performing && !m.native && !plug?.busy?.() && env.sleepy < 0.5 && !m.dragging && !m.flung && (nextAct -= dt) <= 0) {
             startAct(ACTS[actIdx++ % ACTS.length]);
           }
           const A = act?.name, a = act?.a ?? 0;
