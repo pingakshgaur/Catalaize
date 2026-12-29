@@ -96,7 +96,7 @@ function matchSingle(rawText, { enabledApps = [] } = {}) {
       kind: 'url',
       url: `https://mail.google.com/mail/?${params.toString()}`,
       tool: 'Gmail Compose',
-      reply: subj ? `Opening Gmail compose about ${subj}.` : to ? `Opening Gmail compose to ${to}.` : 'Opening Gmail compose.',
+      reply: subj ? `Opening Gmail compose about ${subj}.` : (to && to.includes('@')) ? `Opening Gmail compose to ${to}.` : 'Opening Gmail compose.',
     };
   }
 
@@ -170,9 +170,9 @@ function matchSingle(rawText, { enabledApps = [] } = {}) {
     }
   }
 
-  // 6. Direct Google Web Search ("google X", "search google for X")
-  const gSearch = /^(?:google|search\s+google\s+for|search\s+on\s+google\s+(?:for\s+)?)\s*(.+)$/i.exec(text);
-  if (gSearch && gSearch[1]?.trim() && !/^(?:drive|photos?|calendar|chrome|docs?|sheets?)$/i.test(gSearch[1].trim())) {
+  // 6. Direct Google Web Search ("google X", "search google for X") — require whitespace & skip conversational clauses
+  const gSearch = /^(?:google|search\s+google\s+for|search\s+on\s+google\s+(?:for\s+)?)\s+(.+)$/i.exec(text);
+  if (gSearch && gSearch[1]?.trim() && !/^(?:drive|photos?|calendar|chrome|docs?|sheets?|maps|is|was|are|has|have|stock|price|news|ceo|released|down)\b/i.test(gSearch[1].trim())) {
     const q = gSearch[1].trim();
     return {
       kind: 'url',
@@ -263,8 +263,15 @@ export async function executeFastPath(match, { openUrl }) {
     return { ok: true, reply: match.reply, tool: match.tool };
   }
   if (match.kind === 'media' && match.action) {
-    const res = await sendMediaKey(match.action);
-    return { ok: res.ok, reply: res.ok ? match.reply : res.error, tool: match.tool };
+    try {
+      const res = await sendMediaKey(match.action);
+      if (res && typeof res === 'object' && 'ok' in res) {
+        return { ok: !!res.ok, reply: res.ok ? match.reply : (res.error || 'Media control failed.'), tool: match.tool };
+      }
+      return { ok: true, reply: match.reply, tool: match.tool };
+    } catch (err) {
+      return { ok: false, reply: err?.message || 'Media control failed.', tool: match.tool };
+    }
   }
   return { ok: false };
 }

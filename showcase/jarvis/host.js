@@ -42,7 +42,7 @@
     cursor = [x, y];
     Jarvis.ink?.ptr(x, y);
     Jarvis.askBar?.ptr(x, y);
-    const h = inOrbMenu(x, y) || inOrbRestart(x, y) || Jarvis.ptr(x, y, t);
+    const h = inOrbMenu(x, y) || inOrbRestart(x, y) || inAlch(x, y) || inGhost(x, y) || inCouncil(x, y) || Jarvis.ptr(x, y, t);
     setHot(h && !handsBusy && !Jarvis.game);
   };
   // The shell only sends the cursor when it moves, but what's under a resting cursor can change (an Allow button
@@ -68,6 +68,10 @@
       const bar = Jarvis.askBarRect?.();
       if (bar) grown(bar);
       if (orbRestartRect) grown(orbRestartRect);
+      if (orbMenuRect) grown(orbMenuRect);
+      if (alchRect) grown(alchRect);
+      if (ghostRect) grown(ghostRect);
+      if (councilRect) grown(councilRect);
       for (const r of Jarvis.homeRects?.() ?? []) grown(r);
       const capsule = Jarvis.notchTakes?.() ? Jarvis.notchRect?.() : null;
       if (capsule) grown(capsule);
@@ -219,7 +223,7 @@
     me.t = setInterval(() => {
       if (autoListen !== me) return;
       if (Date.now() - t0 > 90_000 || ask) return dropAutoListen();
-      const done = !getAgent()?.typing() && (Jarvis.voiceOut ? Jarvis.voiceOut.finished(l.speech) : true);
+      const done = !getAgent()?.typing() && !sapiSpeaking && !window.speechSynthesis?.speaking && (Jarvis.voiceOut ? Jarvis.voiceOut.finished(l.speech) : true);
       if (!done) { me.quietAt = 0; return; }
       me.quietAt ||= Date.now();
       if (Date.now() - me.quietAt < 400) return;
@@ -235,7 +239,7 @@
     clearInterval(saidWatch);
     const t0 = Date.now();
     saidWatch = setInterval(() => {
-      const done = !getAgent()?.typing() && (Jarvis.voiceOut ? Jarvis.voiceOut.finished(rid) : true);
+      const done = !getAgent()?.typing() && !sapiSpeaking && !window.speechSynthesis?.speaking && (Jarvis.voiceOut ? Jarvis.voiceOut.finished(rid) : true);
       if (!done && Date.now() - t0 < 90_000) return;
       clearInterval(saidWatch); saidWatch = null;
       send({ type: 'reply_said' });
@@ -596,6 +600,10 @@
       getAgent()?.setRestTimeout?.(m.minutes);
       return;
     }
+    if (m.kind === 'rest_spot') {
+      getAgent()?.setRestSpot?.(m.spot);
+      return;
+    }
     if (m.kind === 'roam_mode') {
       getAgent()?.setRoamMode?.(m.mode);
       return;
@@ -641,7 +649,7 @@
       return;
     }
     if (m.kind === 'local_listen_start') {
-      startLocalMic(m.mode || 'whisper', { continuous: m.continuous !== false, lang: m.lang || 'en-US' });
+      startLocalMic(m.mode || 'whisper', { continuous: m.continuous !== false, lang: m.lang || 'auto' });
       return;
     }
     if (m.kind === 'local_listen_stop') {
@@ -649,11 +657,11 @@
       return;
     }
     if (m.kind === 'sapi_speak') {
-      speakBrowserSapi(m.text, m.rate, m.pitch, m.voice);
+      speakBrowserSapi(m.text, m.rate, m.pitch, m.voice, { append: !!m.append, id: m.id });
       return;
     }
     if (m.kind === 'sapi_stop') {
-      try { window.speechSynthesis?.cancel(); } catch {}
+      stopBrowserSapi();
       return;
     }
     if (m.kind === 'greet') { getAgent().act('wave'); return; }
@@ -665,7 +673,7 @@
       if (m.show || !a.visible) { if (a.show({ summoned: true })) a.act('wave'); }
       else {
         // Sent away mid-answer: it stops talking too, like Esc (#108).
-        if (responding || Jarvis.voiceOut?.playing()) { send({ type: 'menu', id: 'stop', via: 'hide' }); Jarvis.voiceOut?.stop(); }
+        if (responding || isAiSpeaking()) { send({ type: 'menu', id: 'stop', via: 'hide' }); stopAllSpeech(); }
         a.hide();
       }
       return;
@@ -695,11 +703,13 @@
   // reminders card does while it shows (it goes by itself in a few seconds).
   // A voice turn counts too: on macOS the sidekick steps away while the mic is on and until the answer shows.
   // So does a Live call, open or being made: Esc hangs it up, the same hang-up as a tap of the talk chord.
-  const up = () => !!(liveOn || docScanEl || councilEl || getAgent()?.visible || Jarvis.notch?.active || ask || Jarvis.panel?.isOpen || Jarvis.ink?.playing || Jarvis.ink?.loose || Jarvis.ink?.reminding || hearing || waveTurn || Jarvis.voiceOut?.playing());
+  const up = () => !!(liveOn || docScanEl || councilEl || orbMenuEl || ghostEl || getAgent()?.visible || Jarvis.notch?.active || ask || Jarvis.panel?.isOpen || Jarvis.ink?.playing || Jarvis.ink?.loose || Jarvis.ink?.reminding || hearing || waveTurn || isAiSpeaking());
   function onEsc() {
     dropAutoListen();
     cancelConvoListen();
     hideAlchemistPill();
+    if (orbMenuEl) { closeOrbMenu(); return; }
+    if (ghostEl) { const gid = ghostCurId; hideGhostPill(gid); if (gid) send({ type: 'ghost_decision', id: gid, approved: false }); return; }
     if (councilEl) { hideCouncil(); return; }
     if (docScanEl) { hideDocScan(); send({ type: 'doc_scan_stop' }); return; }
     const a = getAgent();
@@ -707,7 +717,7 @@
     if (ask) { finishAsk(null); return; }
     if (liveOn) { send({ type: 'live_hangup', via: 'esc' }); return; }
     if (hearing) { hearing = false; send({ type: 'listen_cancel' }); return; }
-    if (responding || Jarvis.voiceOut?.playing()) { send({ type: 'menu', id: 'stop', via: 'esc' }); Jarvis.voiceOut?.stop(); return; }
+    if (responding || isAiSpeaking()) { send({ type: 'menu', id: 'stop', via: 'esc' }); stopAllSpeech(); return; }
     // A drawing on screen: Esc takes it all away (and the sidecar forgets its parts).
     if (Jarvis.ink?.busy) { Jarvis.ink.clear({ all: true }); send({ type: 'ink_cleared' }); return; }
     if (Jarvis.panel?.isOpen) Jarvis.panel.close();
@@ -722,7 +732,7 @@
   }, 150);
 
   // ---------- built-in zero-download local mic capture (Offline Whisper Small + Windows Web Speech / SAPI) ----------
-  let micRec = null;
+  let micRec = null, micGen = 0;
   function encodeWav16k(chunks, srcRate) {
     const total = chunks.reduce((n, c) => n + c.length, 0);
     const merged = new Float32Array(total);
@@ -749,8 +759,19 @@
   // ---------- Hands-Free Real-Time Wake Word ("Hey Jarvis" / "Hello Sarah" / "Good morning Jarvis") ----------
   const wakeCfg = { on: false, wakeName: 'Jarvis', allNames: ['Jarvis'], sttMode: 'whisper', lang: 'auto' };
   let wakeRec = null, wakeRestartTimer = 0, lastWakeAt = 0, lastSpeechPlayAt = 0;
+  let sapiSpeaking = false, sapiPending = 0, sapiVoiceCache = [];
+  const refreshSapiVoices = () => { try { sapiVoiceCache = window.speechSynthesis?.getVoices?.() || []; } catch {} };
+  refreshSapiVoices();
+  try { window.speechSynthesis?.addEventListener?.('voiceschanged', refreshSapiVoices); } catch {}
+  const isAiSpeaking = () => !!(Jarvis.voiceOut?.playing?.() || sapiSpeaking || window.speechSynthesis?.speaking);
+  const stopBrowserSapi = () => {
+    sapiPending = 0;
+    sapiSpeaking = false;
+    try { window.speechSynthesis?.cancel(); } catch {}
+  };
+  const stopAllSpeech = () => { Jarvis.voiceOut?.stop?.(); stopBrowserSapi(); };
   const isEchoBlocked = () => {
-    const playing = !!(Jarvis.voiceOut?.playing?.());
+    const playing = isAiSpeaking();
     if (playing) { lastSpeechPlayAt = Date.now(); return true; }
     return (Date.now() - lastSpeechPlayAt) < 900;
   };
@@ -849,17 +870,19 @@
 
   async function startLocalMic(mode = 'whisper', { continuous = true, autoSend = false, lang = 'auto' } = {}) {
     if (micRec) return;
+    const gen = ++micGen;
     stopWakeWatcher();
     const a = getAgent();
     if (a?.parked) a.wakeToCursor();
     else if (a && !a.visible) a.show({ summoned: true });
     onVoice({ type: 'state', state: 'listening', mode: continuous ? 'live' : 'hold' });
-    // Option A: Live Streaming Web Speech API (instant interimResults while you speak + auto-send on pause!).
+    // Option A: Live Streaming Web Speech API (only when explicitly chosen as webspeech).
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if ((mode === 'webspeech' || autoSend) && SR) {
-      let stopped = false;
+    if (mode === 'webspeech' && SR) {
+      let stopped = false, srRestartTimer = 0, srSoftErr = false;
       const launchSr = () => {
-        if (stopped) return;
+        if (stopped || gen !== micGen) return;
+        srSoftErr = false;
         const sr = new SR();
         sr.continuous = !!continuous;
         sr.interimResults = true;
@@ -889,22 +912,25 @@
           }
         };
         sr.onend = () => {
-          if (continuous && !stopped) {
-            setTimeout(launchSr, 120);
+          clearTimeout(srRestartTimer); srRestartTimer = 0;
+          if (continuous && !stopped && gen === micGen) {
+            srRestartTimer = setTimeout(launchSr, srSoftErr ? 240 : 120);
             return;
           }
           const text = finalBuf.trim();
-          micRec = null;
+          if (gen === micGen) micRec = null;
           if (!continuous && text) { onVoice({ type: 'final', text }); send({ type: 'local_stt_text', text }); }
           onVoice({ type: 'state', state: 'idle', cancelled: !text && !continuous });
           setTimeout(syncWakeWatcher, 450);
         };
         sr.onerror = (ev) => {
           if (continuous && !stopped && (ev?.error === 'no-speech' || ev?.error === 'aborted')) {
-            setTimeout(launchSr, 220);
+            srSoftErr = true; // onend fires right after and schedules the single restart timer
             return;
           }
-          stopped = true; micRec = null;
+          stopped = true;
+          clearTimeout(srRestartTimer); srRestartTimer = 0;
+          if (gen === micGen) micRec = null;
           onVoice({ type: 'state', state: 'idle', cancelled: true });
           setTimeout(syncWakeWatcher, 650);
         };
@@ -912,6 +938,7 @@
           continuous: !!continuous,
           stop: () => {
             stopped = true;
+            clearTimeout(srRestartTimer); srRestartTimer = 0;
             micRec = null;
             try { sr.stop(); } catch {}
             onVoice({ type: 'state', state: 'idle', cancelled: false });
@@ -925,9 +952,13 @@
     }
     // Option B (Default): Real-time Continuous VAD Streaming into bundled offline sherpa-onnx-whisper-small!
     // Keeps mic open continuously, detects each spoken clause/command with an adaptive noise floor, and flushes
-    // it to Whisper after ~650ms of pause (or 6s max clause) so the AI acts LIVE side-by-side as you speak!
+    // it to Whisper after ~480ms of pause (or 5.8s max clause) so the AI acts LIVE side-by-side as you speak!
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (gen !== micGen) {
+        try { stream.getTracks().forEach((tr) => tr.stop()); } catch {}
+        return;
+      }
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       const src = ctx.createMediaStreamSource(stream);
       const proc = ctx.createScriptProcessor(4096, 1, 1);
@@ -961,7 +992,7 @@
         const t = performance.now();
         // Echo-gate while the AI itself is speaking: raise threshold so speaker bleed doesn't self-trigger,
         // while still allowing loud direct user barge-in!
-        const aiSpeaking = !!(Jarvis.voiceOut?.playing?.());
+        const aiSpeaking = isAiSpeaking();
         const gate = Math.max(aiSpeaking ? 0.075 : 0.022, noiseFloor * (aiSpeaking ? 3.8 : 2.35));
         const copy = new Float32Array(d);
         if (rms > gate) {
@@ -969,7 +1000,7 @@
             inSpeech = true;
             speechStartAt = t;
             phraseChunks = preroll.slice();
-            if (aiSpeaking) Jarvis.voiceOut?.stop?.(); // live barge-in!
+            if (aiSpeaking) { stopAllSpeech(); send({ type: 'speech_stop' }); } // live barge-in!
           }
           lastVoiceAt = t;
           phraseChunks.push(copy);
@@ -1016,6 +1047,7 @@
     }
   }
   function stopLocalMic() {
+    micGen++;
     if (micRec) micRec.stop();
     setTimeout(syncWakeWatcher, 450);
   }
@@ -1031,7 +1063,7 @@
     const tryOpen = () => {
       if (micRec || liveOn || getAgent()?.parked) return;
       // Wait smoothly until spoken voice finishes playing so the AI never hears itself
-      if (Jarvis.voiceOut?.playing?.() && Date.now() - waitStart < 25_000) {
+      if (isAiSpeaking() && Date.now() - waitStart < 25_000) {
         convoWaitTimer = setTimeout(tryOpen, 220);
         return;
       }
@@ -1089,7 +1121,12 @@
     wrap.className = 'reflex-pill alch-pill';
     const head = document.createElement('div');
     head.className = 'reflex-head';
-    head.innerHTML = `<span class="reflex-ico">${m.icon || '✨'}</span><strong>${String(m.title || 'Smart Action').replace(/</g, '&lt;')}</strong>`;
+    const ico = document.createElement('span');
+    ico.className = 'reflex-ico';
+    ico.textContent = String(m.icon || '✨');
+    const titleEl = document.createElement('strong');
+    titleEl.textContent = String(m.title || 'Smart Action');
+    head.append(ico, titleEl);
     const closeB = document.createElement('button');
     closeB.type = 'button'; closeB.className = 'orb-restart-x'; closeB.textContent = '×';
     closeB.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hideAlchemistPill(); });
@@ -1137,7 +1174,12 @@
     wrap.className = 'reflex-pill ghost-pill';
     const head = document.createElement('div');
     head.className = 'reflex-head';
-    head.innerHTML = `<span class="reflex-ico">👻</span><strong>${String(m.title || 'Ghost Hands').replace(/</g, '&lt;')}</strong>`;
+    const ico = document.createElement('span');
+    ico.className = 'reflex-ico';
+    ico.textContent = '👻';
+    const titleEl = document.createElement('strong');
+    titleEl.textContent = String(m.title || 'Ghost Hands');
+    head.append(ico, titleEl);
     const sum = document.createElement('div');
     sum.className = 'reflex-prev';
     sum.textContent = String(m.summary || '');
@@ -1175,17 +1217,58 @@
       document.body.appendChild(box);
       councilEl = box;
     }
-    const escHtml = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
-    const head = `<div class="council-head"><strong>⚡ MULTI-AVATAR COUNCIL</strong><span class="council-topic">${escHtml(m.topic || '')}</span><button type="button" class="orb-restart-x" id="council-x">×</button></div>`;
+    const safeColor = (c) => (/^#[0-9a-fA-F]{3,8}$/.test(String(c || '')) ? String(c) : '#ffd644');
+    const head = document.createElement('div');
+    head.className = 'council-head';
+    const headTitle = document.createElement('strong');
+    headTitle.textContent = '⚡ MULTI-AVATAR COUNCIL';
+    const topicEl = document.createElement('span');
+    topicEl.className = 'council-topic';
+    topicEl.textContent = String(m.topic || '');
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'orb-restart-x';
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hideCouncil(); });
+    head.append(headTitle, topicEl, closeBtn);
+    const bodyNodes = [head];
     if (m.phase === 'start') {
-      councilEl.innerHTML = `${head}<div class="council-loading">JARVIS · Ultren · Sarah are debating…</div>`;
+      const loading = document.createElement('div');
+      loading.className = 'council-loading';
+      loading.textContent = 'JARVIS · Ultren · Sarah are debating…';
+      bodyNodes.push(loading);
     } else {
-      const rows = (m.turns || []).map((t) => `<div class="council-turn" style="border-left-color:${t.color || '#ffd644'}"><div class="council-who" style="color:${t.color || '#ffd644'}">${escHtml(t.name)} <span>· ${escHtml(t.role)}</span></div><p>${escHtml(t.text)}</p></div>`).join('');
-      const verd = m.verdict ? `<div class="council-verdict"><strong>VERDICT:</strong> ${escHtml(m.verdict)}</div>` : '';
-      councilEl.innerHTML = `${head}<div class="council-turns">${rows}</div>${verd}`;
+      const turnsWrap = document.createElement('div');
+      turnsWrap.className = 'council-turns';
+      for (const t of (m.turns || [])) {
+        const col = safeColor(t.color);
+        const turnEl = document.createElement('div');
+        turnEl.className = 'council-turn';
+        turnEl.style.borderLeftColor = col;
+        const who = document.createElement('div');
+        who.className = 'council-who';
+        who.style.color = col;
+        who.append(document.createTextNode(`${String(t.name || '')} `));
+        const roleSpan = document.createElement('span');
+        roleSpan.textContent = `· ${String(t.role || '')}`;
+        who.appendChild(roleSpan);
+        const p = document.createElement('p');
+        p.textContent = String(t.text || '');
+        turnEl.append(who, p);
+        turnsWrap.appendChild(turnEl);
+      }
+      bodyNodes.push(turnsWrap);
+      if (m.verdict) {
+        const verd = document.createElement('div');
+        verd.className = 'council-verdict';
+        const vLabel = document.createElement('strong');
+        vLabel.textContent = 'VERDICT: ';
+        verd.append(vLabel, document.createTextNode(String(m.verdict)));
+        bodyNodes.push(verd);
+      }
       Jarvis.sfx?.play('menu_open');
     }
-    councilEl.querySelector('#council-x')?.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); hideCouncil(); });
+    councilEl.replaceChildren(...bodyNodes);
     const cw = councilEl.offsetWidth || 420, ch = councilEl.offsetHeight || 260;
     const cx = Math.max(16, Math.round((innerWidth - cw) / 2));
     const cy = Math.max(20, Math.round((innerHeight - ch) * 0.24));
@@ -1193,26 +1276,42 @@
     councilRect = [cx, cy, cw, ch];
   }
   function inCouncil(x, y) { return !!(councilRect && x >= councilRect[0] && x <= councilRect[0] + councilRect[2] && y >= councilRect[1] && y <= councilRect[1] + councilRect[3]); }
-  function speakBrowserSapi(text, rate = 1, pitch = 1, voiceName = '') {
+  function speakBrowserSapi(text, rate = 1, pitch = 1, voiceName = '', { append = false } = {}) {
     try {
       if (!window.speechSynthesis || !text) return;
-      window.speechSynthesis.cancel();
+      if (!append) {
+        sapiPending = 0;
+        window.speechSynthesis.cancel();
+      }
       const u = new SpeechSynthesisUtterance(String(text));
       u.rate = Math.max(0.6, Math.min(1.6, Number(rate) || 1));
       u.pitch = Math.max(0.6, Math.min(1.5, Number(pitch) || 1));
       if (voiceName) {
-        const hit = window.speechSynthesis.getVoices().find((v) => v.name.toLowerCase().includes(String(voiceName).toLowerCase()));
+        const voices = sapiVoiceCache.length ? sapiVoiceCache : (window.speechSynthesis.getVoices() || []);
+        const hit = voices.find((v) => v.name.toLowerCase().includes(String(voiceName).toLowerCase()));
         if (hit) u.voice = hit;
       }
+      sapiPending++;
+      sapiSpeaking = true;
+      lastSpeechPlayAt = Date.now();
+      const finish = () => {
+        sapiPending = Math.max(0, sapiPending - 1);
+        if (sapiPending === 0) {
+          sapiSpeaking = false;
+          lastSpeechPlayAt = Date.now();
+        }
+      };
+      u.onend = finish;
+      u.onerror = finish;
       window.speechSynthesis.speak(u);
-    } catch {}
+    } catch { sapiPending = 0; sapiSpeaking = false; }
   }
 
   // ---------- Orb Mouse Actions & Compact Pixel Icon-Switch Quick Menu ----------
   const orbActions = { rightClick: 'menu', middleClick: 'mute' };
   const orbHud = { parked: false, size: 'default', sfxOn: true, micMuted: false, screenHidden: false, liveVoice: true, updateReady: false, updateVersion: '' };
-  let orbMenuEl = null, orbMenuRect = null;
-  let orbRestartEl = null, orbRestartRect = null, orbRestartTimer = 0;
+  let orbMenuEl = null, orbMenuRect = null, orbMenuAnchor = null;
+  let orbRestartEl = null, orbRestartRect = null, orbRestartTimer = 0, orbRestartLast = '';
 
   function positionOrbRestart() {
     if (!orbRestartEl) return;
@@ -1221,15 +1320,18 @@
     const pw = orbRestartEl.offsetWidth || 196;
     const ph = orbRestartEl.offsetHeight || 34;
     const rad = Math.max(24, Number(pos.r) || 34);
-    const rx = Math.max(12, Math.min(pos.x - pw / 2, innerWidth - pw - 12));
+    const rx = Math.round(Math.max(12, Math.min(pos.x - pw / 2, innerWidth - pw - 12)));
     // Sit right above the hovering orb (or below if orb is pinned at the very top edge).
     const above = pos.y - rad - ph - 14;
-    const ry = above >= 12 ? above : Math.min(innerHeight - ph - 12, pos.y + rad + 14);
-    orbRestartEl.style.transform = `translate(${Math.round(rx)}px, ${Math.round(ry)}px)`;
+    const ry = Math.round(above >= 12 ? above : Math.min(innerHeight - ph - 12, pos.y + rad + 14));
+    const key = `${rx},${ry},${pw},${ph}`;
+    if (key === orbRestartLast) return;
+    orbRestartLast = key;
+    orbRestartEl.style.transform = `translate(${rx}px, ${ry}px)`;
     orbRestartRect = [rx, ry, pw, ph];
   }
   function hideOrbRestart() {
-    clearInterval(orbRestartTimer); orbRestartTimer = 0;
+    clearInterval(orbRestartTimer); orbRestartTimer = 0; orbRestartLast = '';
     if (orbRestartEl) { orbRestartEl.remove(); orbRestartEl = null; }
     orbRestartRect = null;
   }
@@ -1264,7 +1366,7 @@
     document.body.appendChild(wrap);
     orbRestartEl = wrap;
     positionOrbRestart();
-    orbRestartTimer = setInterval(positionOrbRestart, 34);
+    orbRestartTimer = setInterval(positionOrbRestart, 100);
     Jarvis.sfx?.play('menu_open');
   }
   function inOrbRestart(x, y) { return !!(orbRestartRect && x >= orbRestartRect[0] && x <= orbRestartRect[0] + orbRestartRect[2] && y >= orbRestartRect[1] && y <= orbRestartRect[1] + orbRestartRect[3]); }
@@ -1281,7 +1383,7 @@
   };
   const SIZE_TAG = { small: 'S', default: 'M', large: 'L', cursor: 'CUR' };
   function closeOrbMenu(silent = false) {
-    if (orbMenuEl) { orbMenuEl.remove(); orbMenuEl = null; orbMenuRect = null; if (!silent) Jarvis.sfx?.play('menu_close'); }
+    if (orbMenuEl) { orbMenuEl.remove(); orbMenuEl = null; orbMenuRect = null; orbMenuAnchor = null; if (!silent) Jarvis.sfx?.play('menu_close'); }
   }
   function renderOrbMenu() {
     if (!orbMenuEl) return;
@@ -1338,6 +1440,13 @@
       list.appendChild(b);
     }
     orbMenuEl.replaceChildren(row, list);
+    if (orbMenuAnchor) {
+      const mw = orbMenuEl.offsetWidth || 276, mh = orbMenuEl.offsetHeight || 168;
+      const mx = Math.max(12, Math.min(orbMenuAnchor[0] + 12, innerWidth - mw - 12));
+      const my = Math.max(12, Math.min(orbMenuAnchor[1] - mh / 2, innerHeight - mh - 12));
+      orbMenuEl.style.transform = `translate(${Math.round(mx)}px, ${Math.round(my)}px)`;
+      orbMenuRect = [mx, my, mw, mh];
+    }
   }
   function openOrbMenu(x, y) {
     closeOrbMenu(true);
@@ -1345,12 +1454,8 @@
     el.className = 'orb-menu';
     document.body.appendChild(el);
     orbMenuEl = el;
+    orbMenuAnchor = [x, y];
     renderOrbMenu();
-    const mw = el.offsetWidth || 276, mh = el.offsetHeight || 168;
-    const mx = Math.max(12, Math.min(x + 12, innerWidth - mw - 12));
-    const my = Math.max(12, Math.min(y - mh / 2, innerHeight - mh - 12));
-    el.style.transform = `translate(${Math.round(mx)}px, ${Math.round(my)}px)`;
-    orbMenuRect = [mx, my, mw, mh];
     Jarvis.sfx?.play('menu_open');
   }
   document.addEventListener('pointerdown', (e) => {
@@ -1361,16 +1466,19 @@
   Jarvis.isHot = (x, y) => inOrbMenu(x, y) || inOrbRestart(x, y) || inAlch(x, y) || inGhost(x, y) || inCouncil(x, y) || !!(origIsHot ? origIsHot(x, y) : Jarvis.ptr?.(x, y));
   Jarvis.onOrbMouse = (btn, x, y) => {
     if (btn === 'middle') {
+      if (orbActions.middleClick === 'sleep') {
+        send({ type: 'orb_action', action: getAgent()?.parked ? 'wake' : 'sleep' });
+        return;
+      }
       if (getAgent()?.parked) return;
-      const act = orbActions.middleClick === 'sleep' ? 'sleep' : orbActions.middleClick === 'toggle_mode' ? 'toggle_mode' : 'toggle_mute';
+      const act = orbActions.middleClick === 'toggle_mode' ? 'toggle_mode' : 'toggle_mute';
       send({ type: 'orb_action', action: act });
     } else if (btn === 'right') {
       if (orbActions.rightClick === 'toggle_mode') send({ type: 'orb_action', action: 'toggle_mode' });
       else if (orbActions.rightClick === 'sleep') send({ type: 'orb_action', action: getAgent()?.parked ? 'wake' : 'sleep' });
       else openOrbMenu(x, y);
     } else if (btn === 'dblclick') {
-      send({ type: 'hotkey_talk', down: true });
-      setTimeout(() => send({ type: 'hotkey_talk', down: false }), 4500);
+      send({ type: 'hotkey_talk', toggle: true });
     }
   };
 

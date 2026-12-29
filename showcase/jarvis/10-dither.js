@@ -704,7 +704,7 @@
           sq.update(dt);
           let px = m.x, py = m.y;
           tail.forEach((s, i) => { spring(s, px, py, 70 - i * 14, 8, dt); px = s.x; py = s.y; });
-          const isSleeping = !!(plug?.sleeping?.() || plug?.bodyXform?.()?.hidden);
+          const isSleeping = !!(plug?.sleeping?.() || plug?.api?.parked || plug?.bodyXform?.()?.hidden);
           if (isSleeping) { act = null; pending = null; }
           if (!isSleeping && forced && !act) startAct(forced);
           if (!isSleeping && pending && !m.flung && !m.dragging && pres.state === 'shown') { const n = pending; pending = null; startAct(n); }
@@ -791,12 +791,14 @@
             if (q.y > env.h - q.r) { q.y = env.h - q.r; q.vy *= -0.3; }
             if (q.life <= 0) drips.splice(i, 1);
           }
-          if (pres.state === 'shown' && pres.u >= 1 && m.flung && !wasFlung) S('whoosh');
+          if (!isSleeping && pres.state === 'shown' && pres.u >= 1 && m.flung && !wasFlung) S('whoosh');
           wasFlung = m.flung;
           const asleep = env.sleepy > 0.5;
-          if (!performing) {
+          if (!performing && !isSleeping) {
             if (asleep !== wasAsleep) { S(asleep ? 'yawn' : 'wake'); snoreT = 3; wasAsleep = asleep; }
             else if (asleep && (snoreT -= dt) <= 0) { S('snore'); snoreT = 3.6; }
+          } else if (isSleeping) {
+            wasAsleep = asleep;
           }
           face.update(dt, env, m.x, m.y, m);
           plug?.update?.(dt, env);

@@ -65,8 +65,8 @@
 <script>
   if (!window.__TAURI__) {
     const getA = () => window.Jarvis?.tiles?.find((t) => t.creature?.agent)?.creature?.agent ?? null;
-    window.addEventListener('keydown', () => { window.Jarvis?.wake?.(); getA()?.reactType?.(); });
-    window.addEventListener('pointerdown', (e) => { if (e.button === 0) { window.Jarvis?.wake?.(); getA()?.reactClick?.(e.clientX, e.clientY); } });
+    window.addEventListener('keydown', () => { const a = getA(); if (a?.parked) return; window.Jarvis?.wake?.(); a?.reactType?.(); });
+    window.addEventListener('pointerdown', (e) => { if (e.button === 0) { const a = getA(); if (a?.parked) return; window.Jarvis?.wake?.(); a?.reactClick?.(e.clientX, e.clientY); } });
   }
 </script>
 </body>

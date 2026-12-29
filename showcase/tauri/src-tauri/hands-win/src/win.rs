@@ -128,7 +128,8 @@ fn file_description(path: &str) -> Option<String> {
     let query = |sub: &str| -> Option<(*const u8, u32)> {
         let s = wide(sub);
         let (mut ptr, mut len) = (std::ptr::null_mut::<c_void>(), 0u32);
-        unsafe { VerQueryValueW(data.as_ptr() as *const c_void, PCWSTR(s.as_ptr()), &mut ptr, &mut len) }.as_bool().then_some((ptr as *const u8, len))
+        let ok = unsafe { VerQueryValueW(data.as_ptr() as *const c_void, PCWSTR(s.as_ptr()), &mut ptr, &mut len) }.as_bool();
+        (ok && !ptr.is_null()).then_some((ptr as *const u8, len))
     };
     let mut langs = vec![];
     if let Some((ptr, len)) = query("\\VarFileInfo\\Translation") {
@@ -224,7 +225,7 @@ pub fn is_jarvis(pid: u32, exe: &str) -> bool {
         let me = std::process::id();
         (me, parent_pid(me))
     });
-    pid == me || Some(pid) == parent || ["jarvis", "jarvis-voice", "jarvis-hands"].contains(&exe.to_lowercase().as_str())
+    pid == me || Some(pid) == parent || ["jarvis", "catalaize", "jarvis-node", "jarvis-voice", "jarvis-hands"].contains(&exe.to_lowercase().as_str())
 }
 
 // ---------- windows ----------

@@ -1,15 +1,13 @@
 // On macOS, compiles the Swift helpers into the sidecar paths Tauri bundles (externalBin):
 // jarvis-voice (talk chord + speech) and jarvis-hands (window capture, reading and controlling apps).
 fn main() {
-    #[cfg(target_os = "macos")]
-    {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_swift_helper("voice");
         build_swift_helper("hands");
     }
     tauri_build::build()
 }
 
-#[cfg(target_os = "macos")]
 fn build_swift_helper(name: &str) {
     use std::path::PathBuf;
     use std::process::Command;
@@ -32,7 +30,6 @@ fn build_swift_helper(name: &str) {
 }
 
 /// Every .swift file in the helper's folder, main.swift first (it holds the top-level code), then the shared ones.
-#[cfg(target_os = "macos")]
 fn sources(name: &str) -> Vec<std::path::PathBuf> {
     let mut files: Vec<_> = std::fs::read_dir(name)
         .expect("helper folder")

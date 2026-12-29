@@ -14,7 +14,7 @@ SetCompressor /SOLID lzma
 !include "FileFunc.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "3.1.2"
+  !define APP_VERSION "3.3.6"
 !endif
 !ifndef OUT_FILE
   !define OUT_FILE "Catalaize-windows-x64-update.exe"
@@ -122,31 +122,57 @@ FunctionEnd
 Section "Update Catalaize Core" SecUpdate
   SetOverwrite on
 
+  ; Guard against accidentally patching an empty directory that lacks a full Catalaize installation.
+  ${Unless} ${FileExists} "$INSTDIR\jarvis-node.exe"
+    DetailPrint "Error: Existing Catalaize installation (jarvis-node.exe) not found in $INSTDIR."
+    Abort "Catalaize is not installed in $INSTDIR. Please run the full Catalaize setup installer first."
+  ${EndUnless}
+
   DetailPrint "Stopping running Catalaize processes..."
   nsExec::ExecToLog 'taskkill /F /IM jarvis.exe'
   nsExec::ExecToLog 'taskkill /F /IM Catalaize.exe'
   nsExec::ExecToLog 'taskkill /F /IM jarvis-voice.exe'
   nsExec::ExecToLog 'taskkill /F /IM jarvis-hands.exe'
   nsExec::ExecToLog 'taskkill /F /IM jarvis-node.exe'
-  Sleep 600
+  Sleep 900
 
   SetOutPath "$INSTDIR"
   DetailPrint "Updating Catalaize desktop shell & UI (v${APP_VERSION})..."
+  ClearErrors
   File "/oname=jarvis.exe" "${APP_EXE}"
+  ${If} ${Errors}
+    Sleep 1200
+    ClearErrors
+    File "/oname=jarvis.exe" "${APP_EXE}"
+    ${If} ${Errors}
+      Abort "Could not replace jarvis.exe — close Catalaize and try again."
+    ${EndIf}
+  ${EndIf}
 
   DetailPrint "Updating Windows desktop helpers..."
+  ClearErrors
   File "/oname=jarvis-hands.exe" "${HANDS_EXE}"
   File "/oname=jarvis-voice.exe" "${VOICE_EXE}"
+  ${If} ${Errors}
+    Abort "Could not replace Catalaize helper binaries."
+  ${EndIf}
 
   DetailPrint "Updating AI sidecar engine..."
   RMDir /r "$INSTDIR\sidecar"
   SetOutPath "$INSTDIR\sidecar"
+  ClearErrors
   File /r "${SIDECAR_DIR}\*.*"
+  ${If} ${Errors}
+    Abort "Could not update the Catalaize sidecar engine."
+  ${EndIf}
 
-  ; Update Installed Apps version metadata cleanly (without overwriting existing UninstallString).
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Catalaize" "DisplayVersion" "${APP_VERSION}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Catalaize" "DisplayName" "Catalaize"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Catalaize" "Publisher" "Pingaksh Gaur"
+  ; Update Installed Apps version metadata cleanly only when an Uninstall entry already exists.
+  ReadRegStr $2 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Catalaize" "UninstallString"
+  ${If} $2 != ""
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Catalaize" "DisplayVersion" "${APP_VERSION}"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Catalaize" "DisplayName" "Catalaize"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Catalaize" "Publisher" "Pingaksh Gaur"
+  ${EndIf}
   DetailPrint "Catalaize v${APP_VERSION} update complete! (Offline voice models & user data preserved.)"
 
   ; When triggered by Catalaize's in-app silent background updater (/S /RELAUNCH), cleanly relaunch the updated app

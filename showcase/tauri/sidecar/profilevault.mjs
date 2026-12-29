@@ -91,9 +91,11 @@ export function discoverLocalEnvironment({ execImpl = execFile, platform = proce
 
     const ps = [
       '$gpu = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Select-Object -First 2 Name,AdapterRAM;',
+      '$qw = (Get-ItemProperty "HKLM:\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*" -Name HardwareInformation.qwMemorySize -ErrorAction SilentlyContinue | ForEach-Object { $_."HardwareInformation.qwMemorySize" } | Measure-Object -Maximum).Maximum;',
       '$cmds = @("code","python","node","git","ollama","chrome","msedge","brave","spotify","steam","discord","figma") | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue };',
-      '$paths = @("$env:LOCALAPPDATA\\Programs\\Microsoft VS Code\\Code.exe","$env:APPDATA\\Spotify\\Spotify.exe","$env:ProgramFiles\\BraveSoftware\\Brave-Browser\\Application\\brave.exe","$env:ProgramFiles (x86)\\Steam\\steam.exe","$env:LOCALAPPDATA\\Discord\\Update.exe") | Where-Object { Test-Path $_ } | ForEach-Object { Split-Path $_ -Leaf };',
-      '[PSCustomObject]@{ gpu=$gpu; cmds=$cmds; paths=$paths } | ConvertTo-Json -Compress -Depth 3',
+      '$pf86 = ${env:ProgramFiles(x86)};',
+      '$paths = @("$env:LOCALAPPDATA\\Programs\\Microsoft VS Code\\Code.exe","$env:APPDATA\\Spotify\\Spotify.exe","$env:ProgramFiles\\BraveSoftware\\Brave-Browser\\Application\\brave.exe","$pf86\\Steam\\steam.exe","$env:LOCALAPPDATA\\Discord\\Update.exe") | Where-Object { Test-Path $_ } | ForEach-Object { Split-Path $_ -Leaf };',
+      '[PSCustomObject]@{ gpu=$gpu; qw=$qw; cmds=$cmds; paths=$paths } | ConvertTo-Json -Compress -Depth 3',
     ].join(' ');
     execImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 3500, windowsHide: true }, (err, stdout) => {
       if (err || !stdout) return resolve(base);
@@ -102,7 +104,8 @@ export function discoverLocalEnvironment({ execImpl = execFile, platform = proce
         const gpus = Array.isArray(parsed.gpu) ? parsed.gpu : parsed.gpu ? [parsed.gpu] : [];
         const bestGpu = gpus.find((g) => /nvidia|rtx|gtx|radeon|rx/i.test(String(g?.Name || ''))) || gpus[0];
         const gpu = String(bestGpu?.Name || '').trim();
-        const vramGb = bestGpu?.AdapterRAM ? Math.round((Number(bestGpu.AdapterRAM) / (1024 ** 3)) * 10) / 10 : 0;
+        const rawBytes = Number(parsed.qw) > Number(bestGpu?.AdapterRAM || 0) ? Number(parsed.qw) : Number(bestGpu?.AdapterRAM || 0);
+        const vramGb = rawBytes ? Math.round((rawBytes / (1024 ** 3)) * 10) / 10 : 0;
         const appMap = {
           code: 'VS Code', 'Code.exe': 'VS Code', python: 'Python', node: 'Node.js', git: 'Git', ollama: 'Ollama',
           chrome: 'Chrome', msedge: 'Edge', brave: 'Brave', 'brave.exe': 'Brave', spotify: 'Spotify', 'Spotify.exe': 'Spotify',

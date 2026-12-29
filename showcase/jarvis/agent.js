@@ -168,7 +168,7 @@
     const forcedVariant = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('enter') : null;
     // ptr: the real cursor whenever it's on this screen (even when it hasn't moved for a while), else null.
     // restTimeoutSec: inactivity seconds before gliding down to hover OVER the bottom-left taskbar (default 5 min = 300s; 0 = Never).
-    const presence = { auto: false, idle: 300, summonIdle: 300, restTimeoutSec: 300, lastActive: 0, summoned: true, working: false, cursor: null, ptr: null, n: 0 };
+    const presence = { auto: false, idle: 300, summonIdle: 300, restTimeoutSec: 300, restSpot: 'bottom-left', lastActive: 0, summoned: true, working: false, cursor: null, ptr: null, n: 0 };
     let SAFE = R.safe;
     // The visible screen: overlay minus menu bar / Dock / taskbar.
     const bounds = () => ({ l: SAFE.left, t: SAFE.top, r: W - SAFE.right, b: H - SAFE.bottom });
@@ -1309,6 +1309,7 @@
         spawnRing(m.x, m.y, k.R * 2.1, 0.45);
         const [px, py] = restPoint(spotId);
         setStation(px, py, null);
+        m.anchor = { x: px, y: py, r: 0 };
         if (!visible()) {
           k.appear('materialize', px, py);
         } else {
@@ -1378,7 +1379,7 @@
           station.byCursor = null; fol.on = false; m.drive = null;
           roam.nextAt = now + 1.2;
         }
-        if (changed) k.S('badge_mode');
+        if (changed && !station.parked) k.S('badge_mode');
       },
       showFeedback: (tag) => {
         if (station.parked) return;
@@ -1399,6 +1400,9 @@
         const mins = Number(minutes);
         presence.restTimeoutSec = Number.isFinite(mins) && mins > 0 ? mins * 60 : 0;
         presence.lastActive = now;
+      },
+      setRestSpot: (spot) => {
+        presence.restSpot = spot === 'top-center' ? 'top-center' : 'bottom-left';
       },
       get parked() { return !!station.parked; },
       // Natural micro-reactions to clicks anywhere on screen + SPAM-CLICK COMBO COUNTER (x2, x3, x4, x5, x6, x7...)!
@@ -1658,13 +1662,8 @@
       hit: (x, y) => hitBubble(b, x, y),
       // Double-click pops the Pokeball sleep shell open OR calls & pins the active orb to bottom-center above the taskbar.
       dblclick: () => {
-        if (station.parked) {
-          api.wakeToCenter('LISTENING…');
-          R.onOrbMouse?.('dblclick', m.x, m.y);
-        } else {
-          api.wakeToCenter('LISTENING…');
-          R.onOrbMouse?.('dblclick', m.x, m.y);
-        }
+        api.wakeToCenter('LISTENING…');
+        R.onOrbMouse?.('dblclick', m.x, m.y);
       },
       midclick: (x, y) => { R.onOrbMouse?.('middle', x, y); },
       rightclick: (x, y) => { R.onOrbMouse?.('right', x, y); },
@@ -1786,7 +1785,7 @@
           // Never vanish! After the user-configured inactivity timeout (default 5 min; 0 = Never),
           // glide smoothly down to hover OVER the bottom-left Windows taskbar in Rest mode.
           if (k.presence === 'shown' && !station.parked && presence.restTimeoutSec > 0 && (now - presence.lastActive) > presence.restTimeoutSec) {
-            api.park('bottom-left');
+            api.park(presence.restSpot || 'bottom-left');
           }
         }
         // Dynamic Pokeball encapsulation state machine + silent floating snore Zs while sleeping.
@@ -1846,21 +1845,21 @@
           const held = m.dragging || m.flung;
           // Game mode turned on while it's up: off to the panel at the screen's edge, once (it can still be dragged).
           const dock = R.sidebar?.dock?.();
-          if (dock && !station.atDock && !held && !pen.held) { setStation(dock[0], dock[1]); m.goTo(dock[0], dock[1]); station.moving = true; station.atDock = true; }
+          if (dock && !station.parked && !station.atDock && !held && !pen.held) { setStation(dock[0], dock[1]); m.goTo(dock[0], dock[1]); station.moving = true; station.atDock = true; }
           else if (!dock && station.atDock) station.atDock = false;
           if (held && !station.held) station.from = [m.x, m.y];
           // Dropped somewhere new: that's home now (if resting, stay resting at the new spot — never auto-wake on drag/drop!).
           if (station.held && !held && station.from && Math.hypot(m.x - station.from[0], m.y - station.from[1]) > k.R * 0.4) {
             const wasParked = station.parked;
             setStation(m.x, m.y, wasParked ? null : station.byCursor);
-            if (wasParked) station.parked = 'custom';
+            if (wasParked) { station.parked = 'custom'; m.anchor = { x: m.x, y: m.y, r: 0 }; }
             station.quietUntil = now + 2.5; station.moving = false;
             if (!wasParked) k.S('land');
           }
           station.held = held;
           // A fullscreen game pinned the cursor (host.js): leave the spot beside it or under it, clear of where it's pinned.
           const pinned = R.game && presence.cursor;
-          if (pinned && !held && !pen.held && !station.moving && (station.byCursor || Math.hypot(m.x - pinned[0], m.y - pinned[1]) < AVOID())) {
+          if (pinned && !station.parked && !held && !pen.held && !station.moving && (station.byCursor || Math.hypot(m.x - pinned[0], m.y - pinned[1]) < AVOID())) {
             const [x, y] = pickSpot(presence.cursor?.[0], presence.cursor?.[1], m.x, m.y);
             setStation(x, y); m.goTo(x, y); station.moving = true; station.flee = 0;
           }

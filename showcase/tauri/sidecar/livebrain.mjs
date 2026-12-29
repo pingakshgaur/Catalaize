@@ -15,12 +15,30 @@ import { SLOW_TOOLS } from './tools.mjs';
 
 export const LIVE_GUIDANCE = `You're in a live voice call: everything you say is heard out loud, the moment you say it, and they can cut in any time. Talk like on the phone: one to three short sentences, plain words, contractions. No markdown, lists, emoji, links, code, file paths, bracketed cues or tags like [happy]: they'd be read aloud. Name the site, file or app instead. Before anything slow (the web, a page, the screen, an app, a command), say a short beat like "On it, one sec." and keep talking with them while it runs. When a result comes back, tell them briefly. Never say you don't know something about them before looking it up with your tools (their second brain, if they have one). Reply in the language they're speaking and keep that one language for the whole call: never switch because a bit of audio was unclear or sounded foreign, only when they clearly switch themselves. If you're not sure, use English.`;
 
+const LIVE_DROP_SCHEMA_KEYS = new Set(['exclusiveMinimum', 'exclusiveMaximum', 'minLength', 'maxLength', 'additionalProperties', '$schema']);
+function sanitizeLiveSchema(node) {
+  if (Array.isArray(node)) return node.map(sanitizeLiveSchema);
+  if (!node || typeof node !== 'object') return node;
+  const out = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (LIVE_DROP_SCHEMA_KEYS.has(k)) continue;
+    if (k === 'properties' && v && typeof v === 'object' && !Array.isArray(v)) {
+      const cleaned = {};
+      for (const [pk, pv] of Object.entries(v)) cleaned[pk] = sanitizeLiveSchema(pv);
+      if (Object.keys(cleaned).length > 0) out.properties = cleaned;
+      continue;
+    }
+    out[k] = sanitizeLiveSchema(v);
+  }
+  return out;
+}
+
 /** The tools as Live function declarations: [{functionDeclarations}] for the session's config.tools. */
 export function liveDeclarations(tools, slow = SLOW_TOOLS) {
   const functionDeclarations = [];
   for (const t of tools) {
     let schema;
-    try { schema = resolveToolSchema(t); } catch { continue; } // unconvertible schema: left out
+    try { schema = sanitizeLiveSchema(resolveToolSchema(t)); } catch { continue; } // unconvertible schema: left out
     functionDeclarations.push({ name: t.name, description: t.description, parametersJsonSchema: schema, ...(slow.has(t.name) ? { behavior: 'NON_BLOCKING' } : {}) });
   }
   return [{ functionDeclarations }];

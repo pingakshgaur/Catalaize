@@ -82,9 +82,10 @@ export function readZipEntries(buf) {
     const lNameLen = buf.readUInt16LE(localOffset + 26);
     const lExtraLen = buf.readUInt16LE(localOffset + 28);
     const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    if (dataStart + compSize > buf.length || compSize > 20 * 1024 * 1024) continue;
     const slice = buf.subarray(dataStart, dataStart + compSize);
     try {
-      const content = compMethod === 0 ? slice : compMethod === 8 ? zlib.inflateRawSync(slice) : null;
+      const content = compMethod === 0 ? slice : compMethod === 8 ? zlib.inflateRawSync(slice, { maxOutputLength: 16 * 1024 * 1024 }) : null;
       if (content) entries.set(name, content);
     } catch {}
   }
@@ -156,7 +157,16 @@ export function extractXlsxText(buf) {
           const vm = /<v[^>]*>([\s\S]*?)<\/v>/i.exec(body);
           if (vm) val = isShared ? (shared[Number(vm[1])] ?? '') : decodeXml(vm[1]);
         }
-        cells.push(val.trim());
+        const refM = /\br="([A-Za-z]{1,3})\d+"/.exec(attrs);
+        if (refM) {
+          let colIdx = 0;
+          for (const ch of refM[1].toUpperCase()) colIdx = colIdx * 26 + (ch.charCodeAt(0) - 64);
+          colIdx = Math.min(200, colIdx - 1);
+          while (cells.length < colIdx) cells.push('');
+          cells[colIdx] = val.trim();
+        } else {
+          cells.push(val.trim());
+        }
       }
       if (cells.some(Boolean)) rows.push(cells.join('\t'));
     }
@@ -198,9 +208,12 @@ export function serializeCsv(rows, sep = ',') {
 export function parseA1(ref) {
   const m = /^([A-Za-z]{1,3})(\d+)$/.exec(String(ref || '').trim());
   if (!m) return null;
+  const row = Number(m[2]) - 1;
   let col = 0;
   for (const ch of m[1].toUpperCase()) col = col * 26 + (ch.charCodeAt(0) - 64);
-  return { row: Number(m[2]) - 1, col: col - 1 };
+  col -= 1;
+  if (row < 0 || row > 50_000 || col < 0 || col > 200) return null;
+  return { row, col };
 }
 
 /**
@@ -270,7 +283,9 @@ export function formatGridForSheetPaste(rows = []) {
 export function copyToClipboardWin(text, { execImpl = execFile } = {}) {
   return new Promise((resolve) => {
     if (process.platform !== 'win32') return resolve(false);
-    const child = execImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::InputEncoding = [System.Text.Encoding]::UTF8; $t = [Console]::In.ReadToEnd(); Set-Clipboard -Value $t'], { timeout: 3000, windowsHide: true }, (err) => resolve(!err));
-    try { child.stdin?.end(String(text ?? '')); } catch { resolve(false); }
+    const payload = String(text ?? '');
+    if (!payload) return resolve(false);
+    const child = execImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::InputEncoding = [System.Text.Encoding]::UTF8; $t = [Console]::In.ReadToEnd(); if ($t.Length -gt 0) { Set-Clipboard -Value $t }'], { timeout: 3000, windowsHide: true }, (err) => resolve(!err));
+    try { child.stdin?.end(payload); } catch { resolve(false); }
   });
 }

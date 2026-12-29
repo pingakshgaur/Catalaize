@@ -2,6 +2,8 @@
 // + Private Time-Machine Recall (0-VRAM local text-diff memory).
 // 100% free, 100% CPU, zero window switching, zero GPU VRAM, skips sensitive apps automatically.
 import { execFile } from 'node:child_process';
+import { readAnyDocument } from './docscanner.mjs';
+import { SAFE, checkRead } from './safety.mjs';
 import fs from 'node:fs/promises';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -215,8 +217,10 @@ export async function locateLocalFile(fileHint, { home = os.homedir(), extraDirs
   return fuzzyHit;
 }
 
-/** Reads a local PDF or text/code document (up to 15 MB) and returns extracted plain text. */
-export async function readDocumentText(filePath) {
+/** Reads a local PDF, DOCX, PPTX, XLSX, or text/code document (up to 15 MB) and returns extracted plain text. */
+export async function readDocumentText(filePath, { home = os.homedir(), canRead = null } = {}) {
+  const allowed = typeof canRead === 'function' ? canRead(filePath) : (checkRead(filePath, home).level === SAFE);
+  if (!allowed) return { ok: false, error: 'Blocked by safety policy.' };
   const st = await fs.stat(filePath);
   if (st.size > 15 * 1024 * 1024) return { ok: false, error: 'Document exceeds 15 MB safety cap.' };
   const ext = path.extname(filePath).toLowerCase();
@@ -224,6 +228,10 @@ export async function readDocumentText(filePath) {
     const buf = await fs.readFile(filePath);
     const text = extractPdfTextFromBuffer(buf);
     return { ok: !!text, text, chars: text.length, kind: 'pdf' };
+  }
+  if (ext === '.docx' || ext === '.pptx' || ext === '.xlsx') {
+    const res = await readAnyDocument(filePath, { maxChars: 60_000 }).catch(() => null);
+    return res?.ok ? { ok: true, text: res.text, chars: res.totalChars, kind: res.kind } : { ok: false, error: res?.error || 'Could not extract document.' };
   }
   const text = await fs.readFile(filePath, 'utf8');
   return { ok: true, text, chars: text.length, kind: ext.slice(1) || 'text' };
@@ -233,7 +241,7 @@ export async function readDocumentText(filePath) {
  * X-Ray Peek: silently inspects background windows & reads matching open PDFs/docs
  * WITHOUT switching windows or burning tokens on unrelated pages.
  */
-export async function xrayPeek({ query = '', appHint = '', fileHint = '', home = os.homedir(), extraDirs = [], windowsOverride = null } = {}) {
+export async function xrayPeek({ query = '', appHint = '', fileHint = '', home = os.homedir(), extraDirs = [], windowsOverride = null, canRead = null } = {}) {
   const windows = windowsOverride ?? await listBackgroundWindows();
   const qLow = `${query} ${appHint} ${fileHint}`.toLowerCase();
 
@@ -261,7 +269,7 @@ export async function xrayPeek({ query = '', appHint = '', fileHint = '', home =
   for (const h of [...new Set(candidateHints)].slice(0, 5)) {
     const found = await locateLocalFile(h, { home, extraDirs });
     if (!found) continue;
-    const read = await readDocumentText(found).catch(() => null);
+    const read = await readDocumentText(found, { home, canRead }).catch(() => null);
     if (read?.ok && read.text) {
       const slices = rankDocumentSlices(read.text, query, { chunkChars: 850, maxChunks: 4 });
       document = {

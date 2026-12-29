@@ -80,8 +80,15 @@ static TYPING: AtomicBool = AtomicBool::new(false);
 static INK_WAIT: AtomicBool = AtomicBool::new(false);
 /// The type-to-ask pair as tap.rs bits (0: none, as on Wayland): a quick tap of it opens the text field by the cursor.
 static WRITE_CHORD: AtomicU8 = AtomicU8::new(0);
-/// The wake-and-talk modifier chord (default Ctrl + Alt) watched natively in pump_cursor, independent of Parakeet.
+/// Recovers from a poisoned mutex rather than panicking the desktop shell.
+pub(crate) fn lock_or_recover<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The wake-and-talk modifier chord (default Ctrl + Alt) watched natively in pump_cursor on Windows.
 static TALK_CHORD_MASK: AtomicU8 = AtomicU8::new(tap::CONTROL | tap::OPTION);
+/// Set when a shortcut sharing Ctrl+Alt fires so the talk watcher spoils the current hold.
+pub(crate) static TALK_CANCELLED: AtomicBool = AtomicBool::new(false);
 /// The cursor is over something clickable in an overlay (a card, its buttons): a click there is on Jarvis, not the app below.
 pub(crate) static OVERLAY_HOT: AtomicBool = AtomicBool::new(false);
 
@@ -90,7 +97,7 @@ fn is_overlay(label: &str) -> bool {
 }
 
 fn to_sidecar(app: &AppHandle, msg: &Value) {
-    if let Some(stdin) = app.state::<Sidecar>().0.lock().unwrap().as_mut() {
+    if let Some(stdin) = lock_or_recover(&app.state::<Sidecar>().0).as_mut() {
         let _ = writeln!(stdin, "{msg}");
     }
 }
@@ -632,6 +639,11 @@ fn drag_window(window: WebviewWindow) {
 /// Screen Recording only takes effect after a relaunch. The guide reopens on the same step after.
 #[tauri::command]
 fn relaunch(app: AppHandle) {
+    sidecar::QUITTING.store(true, Ordering::SeqCst);
+    stop_voice(&app);
+    stop_perm_guide(&app);
+    *lock_or_recover(&app.state::<Sidecar>().0) = None;
+    sidecar::kill_sidecar();
     app.restart();
 }
 
@@ -645,12 +657,12 @@ fn panel_minimize(app: AppHandle) {
 
 /// Clean full shutdown: tears down sidecar, helpers, and every overlay/dashboard window before exiting.
 fn clean_exit(app: &AppHandle) {
-    sidecar::QUITTING.store(true, Ordering::SeqCst);
+    if sidecar::QUITTING.swap(true, Ordering::SeqCst) {
+        return;
+    }
     stop_voice(app);
     stop_perm_guide(app);
-    if let Ok(mut g) = app.state::<Sidecar>().0.lock() {
-        *g = None;
-    }
+    *lock_or_recover(&app.state::<Sidecar>().0) = None;
     sidecar::kill_sidecar();
     for (_, w) in app.webview_windows() {
         let _ = w.destroy();
@@ -660,7 +672,8 @@ fn clean_exit(app: &AppHandle) {
 
 #[tauri::command]
 fn panel_quit(app: AppHandle) {
-    clean_exit(&app);
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || clean_exit(&app2));
 }
 
 /// Hides the Dashboard cleanly to the system tray (the floating AI orb remains active).
@@ -709,24 +722,35 @@ fn onboarding_finish(app: AppHandle, text: String) {
 
 fn intro_at_tray(app: &AppHandle, tray: Option<tauri::Rect>, text: &str) {
     let overlays: Vec<WebviewWindow> = app.webview_windows().into_iter().filter(|(l, _)| is_overlay(l)).map(|(_, w)| w).collect();
-    // Tray icon centre in physical px; without it, aim for the right end of the main screen's menu bar.
-    let point = tray.map(|r| {
-        let s = 1.0;
-        let p = r.position.to_physical::<f64>(s);
-        let z = r.size.to_physical::<f64>(s);
-        (p.x + z.width / 2.0, p.y + z.height / 2.0)
-    });
     for w in &overlays {
         let (Ok(pos), Ok(size), Ok(scale)) = (w.inner_position(), w.inner_size(), w.scale_factor()) else { continue };
+        let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
         let (x0, y0, x1) = (pos.x as f64, pos.y as f64, pos.x as f64 + size.width as f64);
-        let x = match point {
-            Some((px, py)) if px >= x0 && px < x1 && py >= y0 - 50.0 && py < y0 + size.height as f64 => (px - x0) / scale,
-            Some(_) => continue,
+        let x = match tray {
+            Some(r) => {
+                let p = r.position.to_physical::<f64>(scale);
+                let z = r.size.to_physical::<f64>(scale);
+                let (px, py) = (p.x + z.width / 2.0, p.y + z.height / 2.0);
+                if px >= x0 && px < x1 && py >= y0 - 80.0 && py <= y0 + size.height as f64 + 80.0 {
+                    (px - x0) / scale
+                } else {
+                    continue;
+                }
+            }
             None => size.width as f64 / scale - 120.0,
         };
         let msg = json!({ "kind": "intro", "x": x, "text": text });
         let _ = w.eval(format!("window.__jarvisHost&&__jarvisHost({msg})"));
         return;
+    }
+    // Fallback if tray rect didn't land on any monitor bounds: use the first overlay's right edge.
+    if let Some(w) = overlays.first() {
+        if let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) {
+            let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+            let x = (size.width as f64 / scale - 120.0).max(80.0);
+            let msg = json!({ "kind": "intro", "x": x, "text": text });
+            let _ = w.eval(format!("window.__jarvisHost&&__jarvisHost({msg})"));
+        }
     }
 }
 
@@ -777,6 +801,7 @@ const PANEL_ASPECT: f64 = 960.0 / 650.0;
 const PANEL_MIN_W: f64 = 780.0;
 const PANEL_MIN_H: f64 = 528.0;
 static PANEL_RESIZING: AtomicBool = AtomicBool::new(false);
+static PANEL_LAST_BLUR: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Computes an ideal DPI-aware initial window size that preserves PANEL_ASPECT cleanly on any display resolution.
 fn initial_panel_size(app: &AppHandle) -> (f64, f64) {
@@ -820,7 +845,8 @@ fn show_panel(app: &AppHandle, _rect: Option<tauri::Rect>, toggle: bool) {
         let visible = w.is_visible().unwrap_or(false);
         let minimized = w.is_minimized().unwrap_or(false);
         let focused = w.is_focused().unwrap_or(false);
-        if toggle && visible && !minimized && focused {
+        let recently_focused = lock_or_recover(&PANEL_LAST_BLUR).is_some_and(|t| t.elapsed() < Duration::from_millis(350));
+        if toggle && visible && !minimized && (focused || recently_focused) {
             let _ = w.minimize();
             return;
         }
@@ -858,25 +884,30 @@ fn show_panel(app: &AppHandle, _rect: Option<tauri::Rect>, toggle: bool) {
         Ok(w) => {
             let app2 = app.clone();
             let w_ref = w.clone();
-            let last_size = std::sync::Arc::new(Mutex::new((init_w as u32, init_h as u32)));
+            let init_phys = w.inner_size().map(|s| (s.width, s.height)).unwrap_or((init_w as u32, init_h as u32));
+            let last_size = std::sync::Arc::new(Mutex::new(init_phys));
             w.on_window_event(move |e| match e {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     hide_panel(&app2, "close");
                 }
                 tauri::WindowEvent::Focused(true) => {
+                    *lock_or_recover(&PANEL_LAST_BLUR) = None;
                     ensure_overlays_topmost(&app2);
+                }
+                tauri::WindowEvent::Focused(false) => {
+                    *lock_or_recover(&PANEL_LAST_BLUR) = Some(Instant::now());
                 }
                 tauri::WindowEvent::Resized(sz) => {
                     if sz.width == 0 || sz.height == 0 || PANEL_RESIZING.load(Ordering::SeqCst) {
                         return;
                     }
-                    let (pw, ph) = { *last_size.lock().unwrap() };
+                    let (pw, ph) = { *lock_or_recover(&last_size) };
                     let dw = (sz.width as i64 - pw as i64).unsigned_abs();
                     let dh = (sz.height as i64 - ph as i64).unsigned_abs();
                     let expected_h = ((sz.width as f64) / PANEL_ASPECT).round() as u32;
-                    if (sz.height as i64 - expected_h as i64).unsigned_abs() <= 2 {
-                        *last_size.lock().unwrap() = (sz.width, sz.height);
+                    if (sz.height as i64 - expected_h as i64).unsigned_abs() <= 3 {
+                        *lock_or_recover(&last_size) = (sz.width, sz.height);
                         return;
                     }
                     let (tw, th) = if dh > dw {
@@ -889,8 +920,12 @@ fn show_panel(app: &AppHandle, _rect: Option<tauri::Rect>, toggle: bool) {
                     let min_pw = (PANEL_MIN_W * scale).round() as u32;
                     let min_ph = (PANEL_MIN_H * scale).round() as u32;
                     let (fw, fh) = (tw.max(min_pw), th.max(min_ph));
+                    if (fw as i64 - sz.width as i64).unsigned_abs() <= 2 && (fh as i64 - sz.height as i64).unsigned_abs() <= 2 {
+                        *lock_or_recover(&last_size) = (sz.width, sz.height);
+                        return;
+                    }
                     PANEL_RESIZING.store(true, Ordering::SeqCst);
-                    *last_size.lock().unwrap() = (fw, fh);
+                    *lock_or_recover(&last_size) = (fw, fh);
                     let _ = w_ref.set_size(tauri::PhysicalSize::new(fw, fh));
                     PANEL_RESIZING.store(false, Ordering::SeqCst);
                 }
@@ -1157,8 +1192,8 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
     voice::clear_esc(app);
     let gen = GENERATION.fetch_add(1, Ordering::Relaxed);
     let monitors = app.available_monitors()?;
-    *BUILT_FOR.lock().unwrap() = screens(&monitors);
-    let ids = app.state::<Roster>().0.lock().unwrap().clone();
+    *lock_or_recover(&BUILT_FOR) = screens(&monitors);
+    let ids = lock_or_recover(&app.state::<Roster>().0).clone();
     let n = monitors.len().max(1);
     for (i, mon) in monitors.iter().enumerate() {
         let mine: Vec<String> = ids.iter().enumerate().filter(|(j, _)| j % n == i).map(|(_, id)| format!("{id:?}")).collect();
@@ -1178,7 +1213,7 @@ fn build_overlays(app: &AppHandle) -> tauri::Result<()> {
         let size = tauri::LogicalSize::new(size.width, size.height - 1.0);
         let label = format!("overlay-{gen}-{i}");
         if mine.iter().any(|id| id == "\"sidekick\"") {
-            *SIDEKICK_OVERLAY.lock().unwrap() = Some(label.clone());
+            *lock_or_recover(&SIDEKICK_OVERLAY) = Some(label.clone());
         }
         // COSMIC: built hidden, then shown unmanaged (linux.rs set_unmanaged).
         #[cfg(target_os = "linux")]
@@ -1504,8 +1539,8 @@ fn watch_screens(app: AppHandle) {
             let Ok(monitors) = app2.available_monitors() else { return };
             let now = screens(&monitors);
             let have = app2.webview_windows().keys().filter(|l| is_overlay(l)).count();
-            let roster = app2.state::<Roster>().0.lock().unwrap().len();
-            let built = BUILT_FOR.lock().unwrap().clone();
+            let roster = lock_or_recover(&app2.state::<Roster>().0).len();
+            let built = lock_or_recover(&BUILT_FOR).clone();
             if let Some(why) = overlays_stale(&built, &now, have, roster) {
                 eprintln!("[overlays] building them again: {why} ({} screens, {have} overlays)", now.len());
                 if let Err(e) = build_overlays(&app2) {
@@ -1533,8 +1568,12 @@ fn pump_cursor(app: AppHandle) {
     let mut was_down = false;
     let mut was_typing = false;
     let mut last_key_pulse: u64 = 0;
+    #[cfg(target_os = "windows")]
     let mut talk_held = false;
+    #[cfg(target_os = "windows")]
     let mut talk_spoiled = false;
+    #[cfg(target_os = "windows")]
+    let mut talk_armed_at: Option<Instant> = None;
     let mut tap = tap::Tap::new();
     thread::spawn(move || loop {
         // A steady 8 ms beat (sleep alone drifts and bunches samples up).
@@ -1550,32 +1589,56 @@ fn pump_cursor(app: AppHandle) {
         }
         n = n.wrapping_add(1);
         let mods = mods_down();
-        // Native global Talk & Wake chord (default Ctrl + Alt): works even without Parakeet/voice-win so
-        // pressing Ctrl+Alt ALWAYS wakes the resting AI orb onto the cursor and activates voice listening.
-        let talk_mask = TALK_CHORD_MASK.load(Ordering::Relaxed);
-        if talk_mask != 0 && !ONBOARDING.load(Ordering::Relaxed) {
-            let exact = mods == talk_mask;
-            let extra = (mods & !talk_mask) != 0;
-            if !talk_held {
-                if mods == 0 {
-                    talk_spoiled = false;
-                } else if extra {
+        // Windows native global Talk & Wake chord (default Ctrl + Alt): works even without Parakeet/voice-win.
+        // Uses a 180ms arming debounce + spoil state so Ctrl+Alt+S / Ctrl+Alt+A shortcuts never hijack Talk.
+        #[cfg(target_os = "windows")]
+        {
+            let talk_mask = TALK_CHORD_MASK.load(Ordering::Relaxed);
+            if talk_mask != 0 && !ONBOARDING.load(Ordering::Relaxed) {
+                let exact = mods == talk_mask;
+                let extra = (mods & !talk_mask) != 0;
+                if TALK_CANCELLED.swap(false, Ordering::SeqCst) {
                     talk_spoiled = true;
-                } else if exact && !talk_spoiled && !other_input_down() {
-                    talk_held = true;
-                    to_overlays(&app, &json!({ "kind": "dock", "where": "center-bottom", "wave": false }));
-                    to_sidecar(&app, &json!({ "type": "hotkey_talk", "down": true }));
+                    talk_armed_at = None;
+                    if talk_held {
+                        talk_held = false;
+                        to_sidecar(&app, &json!({ "type": "hotkey_talk_cancel" }));
+                    }
                 }
-            } else if !exact {
+                if !talk_held {
+                    if mods == 0 {
+                        talk_spoiled = false;
+                        talk_armed_at = None;
+                    } else if extra || other_input_down() {
+                        talk_spoiled = true;
+                        talk_armed_at = None;
+                    } else if exact && !talk_spoiled {
+                        let t0 = *talk_armed_at.get_or_insert(now);
+                        if now.duration_since(t0) >= Duration::from_millis(180) {
+                            talk_held = true;
+                            talk_armed_at = None;
+                            let app_ov = app.clone();
+                            let _ = app.run_on_main_thread(move || {
+                                to_overlays(&app_ov, &json!({ "kind": "dock", "where": "center-bottom", "wave": false }));
+                            });
+                            to_sidecar(&app, &json!({ "type": "hotkey_talk", "down": true }));
+                        }
+                    } else {
+                        talk_armed_at = None;
+                    }
+                } else if !exact {
+                    talk_held = false;
+                    talk_armed_at = None;
+                    if extra {
+                        talk_spoiled = true;
+                    }
+                    to_sidecar(&app, &json!({ "type": "hotkey_talk", "down": false }));
+                }
+            } else {
                 talk_held = false;
-                if extra {
-                    talk_spoiled = true;
-                }
-                to_sidecar(&app, &json!({ "type": "hotkey_talk", "down": false }));
+                talk_spoiled = false;
+                talk_armed_at = None;
             }
-        } else {
-            talk_held = false;
-            talk_spoiled = false;
         }
         // The type-to-ask shortcut: a quick tap of its two modifier keys. Not while the setup guide is open (its
         // Shortcuts step is where the pair is picked, and its chat has a field of its own).
@@ -1728,7 +1791,9 @@ fn helper_binary(name: &str) -> Option<PathBuf> {
 }
 
 fn log_stdio(name: &str) -> Stdio {
-    std::env::var_os("HOME")
+    std::env::var_os("JARVIS_DATA_DIR")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("HOME"))
         .or_else(|| std::env::var_os("USERPROFILE"))
         .and_then(|h| log_path(std::path::Path::new(&h), name))
         .and_then(|p| {
@@ -1765,6 +1830,9 @@ fn log_path(home: &std::path::Path, name: &str) -> Option<PathBuf> {
     if !data.exists() && (old.join("sidekick").exists() || old.join("sidekick.json").exists()) {
         return Some(old.join(name));
     }
+    if !data.exists() && (home.join("sidekick").exists() || home.join("sidekick.json").exists()) {
+        return Some(home.join(name));
+    }
     let logs = data.join("logs");
     std::fs::create_dir_all(&logs).ok()?;
     Some(logs.join(name))
@@ -1794,7 +1862,7 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
     #[cfg(target_os = "macos")]
     let (supported, on, approval) = {
         use objc2_service_management::{SMAppService, SMAppServiceStatus};
-        let in_apps = exe_s.starts_with("/Applications/") || exe_s.contains("/Applications/Jarvis.app/");
+        let in_apps = exe_s.starts_with("/Applications/") || exe_s.contains("/Applications/Catalaize.app/") || exe_s.contains("/Applications/Jarvis.app/");
         if !objc2::available!(macos = 13.0) || !installed || !in_apps {
             (false, false, false)
         } else {
@@ -1821,19 +1889,20 @@ fn login_item(app: &AppHandle, set: Option<bool>) {
         if !installed {
             (false, false, false)
         } else {
-            let add = || { let v = format!("\"{}\"", exe.display()); reg(&["add", KEY, "/v", "Jarvis", "/t", "REG_SZ", "/d", &v, "/f"]) };
-            // Before the rename the entry was "Roamies", pointing at roamies.exe: it's replaced by "Jarvis" (this exe),
-            // so login never starts the old file.
-            if reg(&["query", KEY, "/v", "Roamies"]) {
-                reg(&["delete", KEY, "/v", "Roamies", "/f"]);
-                if set != Some(false) { add(); }
+            let add = || { let v = format!("\"{}\"", exe.display()); reg(&["add", KEY, "/v", "Catalaize", "/t", "REG_SZ", "/d", &v, "/f"]) };
+            // Migrate legacy "Roamies" and "Jarvis" Run entries cleanly to "Catalaize".
+            for legacy in ["Roamies", "Jarvis"] {
+                if reg(&["query", KEY, "/v", legacy]) {
+                    reg(&["delete", KEY, "/v", legacy, "/f"]);
+                    if set != Some(false) { add(); }
+                }
             }
             match set {
                 Some(true) => { add(); }
-                Some(false) => { reg(&["delete", KEY, "/v", "Jarvis", "/f"]); }
+                Some(false) => { reg(&["delete", KEY, "/v", "Catalaize", "/f"]); }
                 None => {}
             }
-            (true, reg(&["query", KEY, "/v", "Jarvis"]), false)
+            (true, reg(&["query", KEY, "/v", "Catalaize"]), false)
         }
     };
     #[cfg(target_os = "linux")]
@@ -1892,6 +1961,11 @@ fn update(app: &AppHandle, install: bool) {
                     Ok(()) => {
                         status("installed", json!({ "version": u.version }));
                         tokio_sleep(Duration::from_millis(1500)).await;
+                        sidecar::QUITTING.store(true, Ordering::SeqCst);
+                        stop_voice(&app);
+                        stop_perm_guide(&app);
+                        *lock_or_recover(&app.state::<Sidecar>().0) = None;
+                        sidecar::kill_sidecar();
                         app.restart();
                     }
                     Err(e) => status("error", json!({ "error": e.to_string() })),
@@ -1954,17 +2028,19 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
                 }
             }
             if let Some(tk) = msg.get("talkKey").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                TALK_CHORD_MASK.store(0, Ordering::Relaxed);
-                if let Err(e) = set_hotkey(3, tk) {
-                    eprintln!("talk shortcut {tk}: {e}");
-                    to_sidecar(app, &json!({ "type": "keybind_error", "which": "talkKey", "accel": tk, "error": e }));
+                match set_hotkey(3, tk) {
+                    Ok(()) => { TALK_CHORD_MASK.store(0, Ordering::Relaxed); }
+                    Err(e) => {
+                        eprintln!("talk shortcut {tk}: {e}");
+                        to_sidecar(app, &json!({ "type": "keybind_error", "which": "talkKey", "accel": tk, "error": e }));
+                    }
                 }
             } else {
                 clear_hotkey(3);
                 if let Some(mods) = msg.get("talk").and_then(Value::as_array) {
                     let mods: Vec<String> = mods.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
                     if mods.len() == 2 {
-                        *app.state::<TalkChord>().0.lock().unwrap() = mods.clone();
+                        *lock_or_recover(&app.state::<TalkChord>().0) = mods.clone();
                         if let Some(m) = tap::mask(&mods) {
                             TALK_CHORD_MASK.store(m, Ordering::Relaxed);
                         }
@@ -1975,14 +2051,16 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
             // The highlight pair (macOS helper only); none means it's off, so the helper draws with no keys.
             if cfg!(target_os = "macos") {
                 let mods = voice::highlight_mods(&msg);
-                *app.state::<HighlightChord>().0.lock().unwrap() = mods.clone();
+                *lock_or_recover(&app.state::<HighlightChord>().0) = mods.clone();
                 to_voice(app, &json!({ "cmd": "highlight", "mods": mods }));
             }
             if let Some(wk) = msg.get("writeKey").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                WRITE_CHORD.store(0, Ordering::Relaxed);
-                if let Err(e) = set_hotkey(4, wk) {
-                    eprintln!("write shortcut {wk}: {e}");
-                    to_sidecar(app, &json!({ "type": "keybind_error", "which": "writeKey", "accel": wk, "error": e }));
+                match set_hotkey(4, wk) {
+                    Ok(()) => { WRITE_CHORD.store(0, Ordering::Relaxed); }
+                    Err(e) => {
+                        eprintln!("write shortcut {wk}: {e}");
+                        to_sidecar(app, &json!({ "type": "keybind_error", "which": "writeKey", "accel": wk, "error": e }));
+                    }
                 }
             } else {
                 clear_hotkey(4);
@@ -2028,7 +2106,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         Some("voice_mic") => to_voice(app, &json!({ "cmd": "mic", "id": msg.get("id").and_then(Value::as_str).unwrap_or("") })),
         Some("voice_config") => {
             if let Some(dir) = msg.get("model").and_then(Value::as_str) {
-                *app.state::<VoiceModel>().0.lock().unwrap() = Some(dir.to_owned());
+                *lock_or_recover(&app.state::<VoiceModel>().0) = Some(dir.to_owned());
             }
             if msg.get("enabled").and_then(Value::as_bool) == Some(true) {
                 app.state::<Voice>().1.store(0, Ordering::Relaxed);
@@ -2055,7 +2133,7 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
             let ids: Vec<String> = msg.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
             let state = app.state::<Roster>();
             let changed = {
-                let mut roster = state.0.lock().unwrap();
+                let mut roster = lock_or_recover(&state.0);
                 let changed = *roster != ids;
                 *roster = ids;
                 changed

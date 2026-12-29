@@ -56,7 +56,7 @@ export function buildCouncilPrompt(topic, userName = 'User') {
 
 /** Parses structured JSON (or tolerates fenced JSON / labeled lines) into council turns. */
 export function parseCouncilResponse(rawText, topic = '') {
-  const s = String(rawText || '').trim();
+  const s = String(rawText || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   const tryJson = (candidate) => {
     try {
       const obj = JSON.parse(candidate);

@@ -51,8 +51,11 @@
     }
     if (-not (Test-Path $setup) -or (Get-Item $setup).Length -lt 1MB) { throw "download failed: $url" }
 
-    # Close a running copy and its helpers so the installer can replace the files.
-    $dirs = @((Join-Path $env:LOCALAPPDATA 'Catalaize'), (Join-Path $env:ProgramFiles 'Catalaize'), (Join-Path $env:LOCALAPPDATA 'Jarvis'), (Join-Path $env:ProgramFiles 'Jarvis'))
+    # Close a running copy and its helpers so the installer can replace the files (including custom InstallLocation).
+    $regDirs = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Catalaize', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Catalaize') | ForEach-Object {
+      try { (Get-ItemProperty $_ -Name InstallLocation -ErrorAction SilentlyContinue).InstallLocation.Trim('"') } catch { $null }
+    } | Where-Object { $_ }
+    $dirs = @($regDirs + @((Join-Path $env:LOCALAPPDATA 'Catalaize'), (Join-Path $env:ProgramFiles 'Catalaize'), (Join-Path $env:LOCALAPPDATA 'Jarvis'), (Join-Path $env:ProgramFiles 'Jarvis'))) | Select-Object -Unique
     $under = $dirs | ForEach-Object { $_.TrimEnd('\') + '\' }
     Get-Process -Name catalaize, jarvis, roamies, jarvis-node, jarvis-voice, jarvis-hands -ErrorAction SilentlyContinue | Where-Object {
       $p = $_.Path; $p -and ($under | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) })

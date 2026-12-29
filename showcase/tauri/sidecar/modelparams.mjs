@@ -136,8 +136,8 @@ export function resolveModelRuntime({ params, provider, isOllama = false, thinki
   // 2. Temperature: explicit temperature wins, else balance preset fallback.
   const balanceInfo = BALANCE_MAP.get(p.balance) ?? BALANCE_PRESETS[0];
   const rawTemp = p.temperature != null ? p.temperature : balanceInfo.temp;
-  // Anthropic rejects temperature/top_p when thinking is enabled; gg-ai skips temperature on OpenAI when thinking is set.
-  const allowSampling = !(provider === 'anthropic' && effectiveThinking);
+  // Anthropic, OpenAI reasoning models, Gemini thinking, and fixed-sampling providers reject temperature/top_p when thinking is on.
+  const allowSampling = !((provider === 'anthropic' || provider === 'openai' || provider === 'moonshot') && effectiveThinking);
   const temperature = allowSampling && rawTemp != null ? rawTemp : undefined;
 
   // 3. Max output tokens
@@ -153,7 +153,8 @@ export function resolveModelRuntime({ params, provider, isOllama = false, thinki
   if (isOllama && (p.thinking === 'off' || autoDisableOllama)) {
     providerOptions.reasoning_effort = 'none';
   }
-  if (allowSampling && p.topP != null) {
+  // Never merge top-level top_p into Gemini requests (Google REST API rejects unknown top-level top_p with HTTP 400).
+  if (allowSampling && p.topP != null && provider !== 'gemini') {
     providerOptions.top_p = p.topP;
   }
   if (isOllama) {

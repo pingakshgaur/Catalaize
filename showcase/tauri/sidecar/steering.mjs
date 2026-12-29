@@ -52,9 +52,29 @@ export function runCompactionCascade(messages, { keepRecentMessages = 8, maxOldT
           blk.content = `[Compacted earlier tool output (${before} chars): ${firstLine.slice(0, 180)}…]`;
           savedChars += before - blk.content.length;
           compactedCount++;
+        } else if (blk.type === 'tool_result' && Array.isArray(blk.content)) {
+          for (const part of blk.content) {
+            if (part?.type === 'text' && typeof part.text === 'string' && part.text.length > maxOldToolChars) {
+              const before = part.text.length;
+              const firstLine = part.text.split(/\r?\n/).find((l) => l.trim()) || part.text.slice(0, 140);
+              part.text = `[Compacted earlier tool output (${before} chars): ${firstLine.slice(0, 180)}…]`;
+              savedChars += before - part.text.length;
+              compactedCount++;
+            }
+          }
         }
       }
     }
   }
   return { compactedCount, savedChars };
+}
+
+/** Non-destructive clone wrapper for transformContext: compacts stale tool outputs without mutating saved session history. */
+export function compactMessagesView(messages, opts = {}) {
+  if (!Array.isArray(messages) || messages.length <= (opts.keepRecentMessages ?? 8)) return messages;
+  const cloned = messages.map((m) => (m && Array.isArray(m.content)
+    ? { ...m, content: m.content.map((b) => (b && typeof b === 'object' ? (Array.isArray(b.content) ? { ...b, content: b.content.map((p) => (p && typeof p === 'object' ? { ...p } : p)) } : { ...b }) : b)) }
+    : (m && typeof m === 'object' ? { ...m } : m)));
+  runCompactionCascade(cloned, opts);
+  return cloned;
 }

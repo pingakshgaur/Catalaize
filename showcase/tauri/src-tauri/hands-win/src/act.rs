@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, IsWindow, SetCursorPos};
 
 fn ms(n: u64) {
     sleep(Duration::from_millis(n));
@@ -156,9 +156,11 @@ pub fn give_back() {
     let (Some((p, fg)), Some(w)) = (saved, win) else { return };
     let fg = HWND(fg as *mut std::ffi::c_void);
     let _ = unsafe { SetCursorPos(p.x, p.y) };
-    let pid = pid_of(fg);
-    if !fg.0.is_null() && pid != w.pid && !is_jarvis(pid, &proc_names(pid).1) {
-        force_front(fg);
+    if !fg.0.is_null() && unsafe { IsWindow(Some(fg)) }.as_bool() {
+        let pid = pid_of(fg);
+        if pid != 0 && pid != w.pid && !is_jarvis(pid, &proc_names(pid).1) {
+            force_front(fg);
+        }
     }
     progress(json!({ "ev": "return" }));
 }
@@ -638,6 +640,9 @@ impl Ctx {
                 let password = focus_el.as_ref().is_some_and(|f| unsafe { f.0.CurrentIsPassword() }.is_ok_and(|b| b.as_bool()));
                 let before = focus_el.as_ref().and_then(|f| readable_value(&f.0));
                 let into = focus_el.as_ref().map(|f| empty_node(f.0.clone(), password));
+                if let Some(name) = front_hands_off() {
+                    return Err(format!("Blocked for safety: {name} is in front, and I never type in it."));
+                }
                 self.emit_step("type", into.as_ref(), None, "", Some(text));
                 type_text(text);
                 // Typing the app dropped must stop here: a following Return would submit whatever the field held before.
@@ -844,6 +849,9 @@ impl Ctx {
             }
             "key" => {
                 let key = s_str(s, "key").unwrap_or("");
+                if let Some(name) = front_hands_off() {
+                    return Err(format!("Blocked for safety: {name} is in front, and I never send keys to it."));
+                }
                 self.emit_step("key", None, None, key, None);
                 if !press_key(key) {
                     return Err(format!("Step {n}: unknown key {key}"));

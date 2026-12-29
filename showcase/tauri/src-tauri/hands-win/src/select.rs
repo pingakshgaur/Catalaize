@@ -194,7 +194,18 @@ pub fn select(file: &str) -> Result<Option<[u32; 2]>, String> {
             ..Default::default()
         };
         let mut bits: *mut c_void = std::ptr::null_mut();
-        let bmp = CreateDIBSection(Some(mem), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).map_err(|e| e.to_string())?;
+        let bmp = match CreateDIBSection(Some(mem), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(b) if !bits.is_null() => b,
+            Ok(b) => {
+                let _ = DeleteObject(b.into());
+                let _ = DeleteDC(mem);
+                return Err("Couldn't allocate capture buffer.".into());
+            }
+            Err(e) => {
+                let _ = DeleteDC(mem);
+                return Err(e.to_string());
+            }
+        };
         let old = SelectObject(mem, bmp.into());
         let mut snap = Snap { full, bits: bits as *mut u8, mem, w: vw, h: vh, start: None, prev: None, done: None };
         snap.paint(RECT { left: 0, top: 0, right: vw, bottom: vh }, None);
@@ -234,7 +245,7 @@ pub fn select(file: &str) -> Result<Option<[u32; 2]>, String> {
         let _ = SetFocus(Some(hwnd));
         SetTimer(Some(hwnd), 1, 50, None);
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

@@ -96,7 +96,7 @@ pub fn grab_window(h: HWND) -> Option<(Shot, RECT)> {
     let (wr, fr) = (window_rect_px(h), frame_px(h));
     let full = with_bitmap(wr.right - wr.left, wr.bottom - wr.top, |mem| unsafe { PrintWindow(h, mem, PRINT_WINDOW_FLAGS(2)).as_bool() });
     if let Some(full) = full {
-        let s = crop(&full, (fr.left - wr.left).max(0) as usize, (fr.top - wr.top).max(0) as usize, (fr.right - fr.left) as usize, (fr.bottom - fr.top) as usize);
+        let s = crop(&full, (fr.left - wr.left).max(0) as usize, (fr.top - wr.top).max(0) as usize, (fr.right - fr.left).max(0) as usize, (fr.bottom - fr.top).max(0) as usize);
         let blank = s.rgba.chunks_exact(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0);
         if s.w > 0 && s.h > 0 && !blank {
             return Some((s, fr));

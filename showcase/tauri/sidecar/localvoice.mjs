@@ -214,7 +214,7 @@ export function sanitizeTtsText(raw, lang = 'en-US') {
     // Normalize common Latin diacritics to ASCII and strip remaining non-ASCII/emoji bytes
     s = s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7E]/g, ' ');
   }
-  return s.replace(/\s+/g, ' ').trim();
+  return s.replace(/\s+/g, ' ').replace(/^-+\s*/, '').trim();
 }
 
 // In-memory LRU audio cache for short Kokoro phrases (avatar previews, greetings, quick confirmations -> <5ms replay!).
@@ -374,9 +374,9 @@ export class KokoroLocalVoice {
     // Required by sherpa-onnx >= 1.10 for Kokoro Multi-Lang v1.0 (model version 2)!
     const dictDir = path.join(dir, 'dict');
     if (existsSync(dictDir)) args.push(`--kokoro-dict-dir=${dictDir}`);
-    // Pick ONLY the matching English/Hindi lexicon (2.6x faster, zero foreign-language bleed!).
+    // Pick ONLY the matching English lexicon (skip English lexicon for Hindi voices so phonemization stays clean).
     const vInfo = KOKORO_VOICES.find((v) => v.id === this.voice);
-    const preferredLex = vInfo?.lang === 'en-GB' ? ['lexicon-gb-en.txt'] : ['lexicon-us-en.txt'];
+    const preferredLex = vInfo?.lang === 'hi' ? [] : vInfo?.lang === 'en-GB' ? ['lexicon-gb-en.txt'] : ['lexicon-us-en.txt'];
     const lexicons = preferredLex.map((f) => path.join(dir, f)).filter((p) => existsSync(p));
     if (lexicons.length) args.push(`--kokoro-lexicon=${lexicons.join(',')}`);
     args.push(text);
@@ -385,7 +385,8 @@ export class KokoroLocalVoice {
       await new Promise((resolve, reject) => {
         this.child = this.exec(bin, args, { windowsHide: true, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 }, (err, _stdout, stderr) => {
           this.child = null;
-          if (this.aborted || err?.killed) return resolve();
+          if (this.aborted) return resolve();
+          if (err?.killed) return reject(Object.assign(new Error('Kokoro synthesis timed out.'), { reason: 'timeout' }));
           if (err) {
             const detail = String(stderr || '').split(/\r?\n/).filter((l) => /error|please|exist|invalid|fail/i.test(l) && !/max_num_sentences/i.test(l)).slice(-2).join(' ').trim();
             reject(Object.assign(new Error(detail || 'Kokoro synthesis timed out or failed.'), { reason: 'synth' }));
@@ -432,9 +433,12 @@ export async function prewarmKokoroPhrases({ voice = KOKORO_DEFAULT_VOICE, speed
 // Supports ANY spoken language ('auto' lets Whisper auto-detect, or pass any ISO-639-1 code like 'en', 'hi', 'es', 'fr', etc.).
 const VALID_WHISPER_LANG = /^[a-z]{2,3}$/;
 let sttChain = Promise.resolve();
+let sttPending = 0;
 export function transcribeWhisperSmall(wavPath, { env = process.env, execImpl = execFile, language = 'auto' } = {}) {
   const st = localSpeechStatus(env);
   if (!st.sttReady) return Promise.reject(Object.assign(new Error('sherpa-onnx-whisper-small is not installed.'), { reason: 'missing' }));
+  if (sttPending >= 3) return Promise.resolve(''); // drop backed-up stale chunk on slow CPU
+  sttPending++;
   const dir = stripWinVerbatim(st.sttDir);
   const cpus = os.cpus()?.length || 4;
   const sttThreads = Math.min(3, Math.max(2, Math.floor(cpus / 4)));
@@ -456,13 +460,21 @@ export function transcribeWhisperSmall(wavPath, { env = process.env, execImpl = 
     execImpl(stripWinVerbatim(st.sttBin), args, { windowsHide: true, timeout: 30_000 }, (err, stdout, stderr) => {
       if (err) return reject(err);
       const out = String(stdout || '') + '\n' + String(stderr || '');
-      const m = /"text"\s*:\s*"([^"]*)"/.exec(out);
-      if (m) return resolve(m[1].trim());
+      for (const line of out.split(/\r?\n/)) {
+        const t = line.trim();
+        if (t.startsWith('{') && t.includes('"text"')) {
+          try { const j = JSON.parse(t); if (typeof j.text === 'string') return resolve(j.text.trim()); } catch {}
+        }
+      }
+      const m = /"text"\s*:\s*"((?:\\.|[^"\\])*)"/.exec(out);
+      if (m) {
+        try { return resolve(JSON.parse(`"${m[1]}"`).trim()); } catch { return resolve(m[1].trim()); }
+      }
       const lines = out.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('{') && !l.startsWith('Elapsed') && !l.startsWith('RTF') && !l.startsWith('Creating') && !l.startsWith('Started') && !l.startsWith('Done') && !l.endsWith('.wav'));
       resolve((lines.at(-1) || '').trim());
     });
   });
-  const next = sttChain.then(run, run);
+  const next = sttChain.then(run, run).finally(() => { sttPending = Math.max(0, sttPending - 1); });
   sttChain = next.catch(() => {});
   return next;
 }
@@ -484,8 +496,9 @@ export async function ensureLocalSpeechModels({ dir = userLocalSpeechDir(), fetc
       for await (const chunk of res.body) { await fh.write(chunk); got += chunk.length; onProgress({ model: model.id, phase: 'downloading', done: got }); }
     } finally { await fh.close(); }
     onProgress({ model: model.id, phase: 'extracting' });
+    const tarBin = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
     await new Promise((resolve, reject) => {
-      execFile('tar', ['-xjf', archivePath, '-C', dir], { windowsHide: true }, (err) => (err ? reject(err) : resolve()));
+      execFile(tarBin, ['-xjf', archivePath, '-C', dir], { windowsHide: true }, (err) => (err ? reject(err) : resolve()));
     });
     await fs.rm(archivePath, { force: true }).catch(() => {});
     results[model.id] = { ok: hasAllFiles(target, model.requiredFiles), dir: target };

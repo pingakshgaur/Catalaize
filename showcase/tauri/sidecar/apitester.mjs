@@ -199,6 +199,7 @@ export async function discoverGeminiModels(apiKey, { fetchFn = globalThis.fetch,
         if (!id || nonChatReason(id, m.displayName)) continue;
         const name = String(m.displayName || id).trim();
         const thinks = detectThinkingSupport({ id, name }) || /gemini-2\.5|gemini-3|thinking/i.test(id);
+        const isGemma = /^gemma-/i.test(id);
         all.push({
           id,
           name,
@@ -206,9 +207,9 @@ export async function discoverGeminiModels(apiKey, { fetchFn = globalThis.fetch,
           contextWindow: Number(m.inputTokenLimit) || 1_048_576,
           maxOutputTokens: Number(m.outputTokenLimit) || 8_192,
           supportsThinking: thinks,
-          supportsImages: true,
-          supportsVideo: true,
-          supportsTools: true,
+          supportsImages: !isGemma || /gemma-3/i.test(id),
+          supportsVideo: !isGemma,
+          supportsTools: !isGemma,
           costTier: /pro/i.test(id) ? 'medium' : 'low',
           maxThinkingLevel: thinks ? 'high' : 'low',
           authStorageKeys,

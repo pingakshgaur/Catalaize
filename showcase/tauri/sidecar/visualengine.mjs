@@ -684,14 +684,14 @@ export function createVisualPrecompiler() {
       return scene;
     },
     consume(finalText) {
-      if (cached && Date.now() - cached.at <= 12_000) {
-        const direct = matchInstantVisual(finalText);
-        const hit = direct || cached.scene;
+      const direct = matchInstantVisual(finalText);
+      if (cached && Date.now() - cached.at <= 12_000 && direct && direct.id === cached.scene?.id) {
+        const hit = cached.scene;
         cached = null;
         return hit;
       }
       cached = null;
-      return matchInstantVisual(finalText);
+      return direct;
     },
     clear() { cached = null; },
   };

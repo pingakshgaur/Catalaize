@@ -13,7 +13,7 @@ const LIMIT = /usage.?limit|rate.?limit|\b429\b|too many requests|limit (?:has b
 const BUSY = /overloaded|\b529\b|\b503\b|service unavailable|at capacity|capacity/i;
 // Not a limit, but the platform can't be used right now.
 const AUTH = /\b40[13]\b|unauthori[sz]ed|forbidden|invalid[_ ](?:x-)?api[_ -]?key|authentication|not signed in|signed out|token (?:has )?expired|expired token|permission denied/i;
-const MISSING = /\b404\b|model[_ ]not[_ ]found|does not exist|no such model|unknown model|unsupported model|not (?:available|supported) (?:on|for|with) (?:your|this)|no longer (?:available|supported)/i;
+const MISSING = /\b404\b|model[_ ]not[_ ]found|model\s+[^\s]+\s+does not exist|no such model|unknown model|unsupported model|model is not (?:available|supported)|no longer (?:available|supported)/i;
 const DOWN = /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|EAI_AGAIN|fetch failed|network error|socket hang up|\b50[024]\b|bad gateway|gateway time-?out|internal server error/i;
 
 // Each error in the chain as text, with the fields that carry the news (status, code…).
@@ -32,6 +32,10 @@ const UNIT = (u) => (/^h/i.test(u) ? HOUR : /^m(?!s|illi)/i.test(u) ? MIN : /^(m
 
 /** When the platform says it resets (epoch ms), or null: a retry-after header, "try again in 20 minutes", "resets 3pm". */
 export function resetAt(err, text, now = Date.now()) {
+  if (Number.isFinite(err?.resetsAt) && err.resetsAt > 0) {
+    const ms = err.resetsAt < 1e12 ? err.resetsAt * 1000 : err.resetsAt;
+    if (ms > now) return ms;
+  }
   const h = err?.headers ?? err?.response?.headers;
   const ra = (typeof h?.get === 'function' ? h.get('retry-after') : h?.['retry-after']) ?? err?.retryAfter;
   if (ra != null && ra !== '') {
@@ -40,7 +44,9 @@ export function resetAt(err, text, now = Date.now()) {
     const d = Date.parse(String(ra));
     if (Number.isFinite(d)) return d;
   }
-  let m = /try again in (\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/i.exec(text);
+  let m = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i.exec(text);
+  if (m) return now + Number(m[1]) * 1000;
+  m = /try again in (\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b/i.exec(text);
   if (m) return now + Number(m[1]) * UNIT(m[2]);
   m = /retry[- ]after[:=\s]+(\d+)/i.exec(text);
   if (m) return now + Number(m[1]) * 1000;

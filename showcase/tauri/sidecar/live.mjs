@@ -90,8 +90,9 @@ export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, syste
     const c = m.serverContent;
     if (!c) return;
     if (c.interrupted) {
+      if (heard) { emit({ type: 'caption', who: 'user', text: heard, done: true }); heard = ''; }
       emit({ type: 'interrupted' });
-      audioOut = false; said = ''; turn++;
+      audioOut = false; said = ''; userTurn = true; turn++;
       setState('listening');
     }
     if (c.inputTranscription?.text) {

@@ -99,6 +99,7 @@ html, body { height: 100%; background: var(--bg); }
   margin: 4px 0 0; font: 700 var(--t-body)/1.4 var(--display); letter-spacing: 0.03em; color: var(--accent);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; visibility: hidden;
 }
+@keyframes dissolve-in { 0% { opacity: 0; } 100% { opacity: 1; } }
 .saying.on { visibility: visible; animation: dissolve-in 200ms step-end both; }
 .by.quiet { visibility: hidden; }
 .who { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -186,12 +187,14 @@ html, body { height: 100%; background: var(--bg); }
 .tabpanel { display: flex; flex-direction: column; gap: var(--group); min-width: 0; min-height: 0; }
 .pane.paged .tabpanel { flex: 1; }
 .pagebox { flex: 1; min-height: 0; overflow: hidden; }
+.pagebox:has(.acct.open) { overflow-y: auto; }
 /* An account: its row, and its key field under it while that's open. */
 .acct { display: grid; gap: 6px; padding: 4px 0; }
 .acct .note { white-space: normal; }
 /* A block that opens in place (panel.js grows it in): lays its rows out like the group around it. */
 .reveal { display: grid; gap: var(--step); min-width: 0; }
-.acct-name { display: inline-flex; align-items: center; gap: 10px; }
+.acct-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.acct-name small { flex: 1 0 100%; }
 /* The Add a server form: name and address, then the key and Save, then the images switch. */
 .addserver { display: grid; gap: 6px; }
 .addserver .keyform .field { flex: 1 1 0; min-width: 0; }
@@ -238,6 +241,7 @@ html, body { height: 100%; background: var(--bg); }
 }
 .profile-btn:hover, .profile-btn.active { border-color: var(--accent); background: rgba(var(--accent-rgb), 0.1); color: var(--accent); }
 .profile-dot {
+  flex: none; overflow: hidden;
   width: 22px; height: 22px; display: grid; place-items: center;
   background: var(--accent); color: #141418; font: 900 11px/1 var(--display); text-transform: uppercase;
 }
@@ -375,6 +379,8 @@ html, body { height: 100%; background: var(--bg); }
 .wn-kind.k-removed { background: #2c2c35; color: var(--ink-2); }
 .wn-date { font-size: var(--t-small); line-height: 1.3; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .wn-text { margin: 0; min-height: 2.8em; font-size: var(--t-small); line-height: 1.4; color: var(--ink-2); } /* two lines kept, so every row is one height */
+.upd-items { display: grid; gap: 4px; margin-top: 4px; }
+.upd-items .wn-text { min-height: 0; }
 /* This update's changes: lit like the current page in the sidebar, the rest as they were. */
 .item.wn.fresh { padding-inline: 10px; background: #26262e; color: var(--ink); border-bottom-color: var(--bg); }
 .item.did .mark { background: var(--accent-lo); }
@@ -484,7 +490,7 @@ html, body { height: 100%; background: var(--bg); }
   transition: transform .14s ease, border-color .14s ease, box-shadow .14s ease;
 }
 .avatar-tile:hover { transform: translateY(-2px) scale(1.03); border-color: rgba(255, 255, 255, 0.45); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); z-index: 2; }
-.avatar-tile.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 16px rgba(255, 214, 68, 0.35); }
+.avatar-tile.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 16px rgba(var(--accent-rgb), 0.35); }
 .avatar-tile img { display: block; width: 100%; height: 100%; border-radius: 8px; object-fit: cover; }
 .avatar-tile .avatar-cap {
   position: absolute; left: 3px; right: 3px; bottom: 3px; padding: 10px 4px 3px;
@@ -552,7 +558,7 @@ html, body { height: 100%; background: var(--bg); }
 
 /* Tooltip: a small LED-framed card against its control, dissolving in like the rows. */
 .tip {
-  position: fixed; z-index: 20; width: max-content; padding: 6px 10px; --bc: var(--line-hi); --fill: #222228;
+  position: fixed; z-index: 20; width: max-content; margin: 0; padding: 6px 10px; --bc: var(--line-hi); --fill: #222228;
   font-size: var(--t-small); line-height: 1.45; color: var(--ink);
 }
 .tip[hidden] { display: none; }

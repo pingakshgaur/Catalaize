@@ -70,8 +70,8 @@ install_macos() {
     die "the disk image has no app inside."
   fi
 
-  dest="${JARVIS_APP_DIR:-/Applications}"
-  if [ -z "${JARVIS_APP_DIR:-}" ] && [ ! -w "$dest" ]; then
+  dest="${CATALAIZE_APP_DIR:-${JARVIS_APP_DIR:-/Applications}}"
+  if [ -z "${CATALAIZE_APP_DIR:-${JARVIS_APP_DIR:-}}" ] && [ ! -w "$dest" ]; then
     dest="$HOME/Applications"
     mkdir -p "$dest"
     warn "/Applications isn't writable for this user, so Jarvis goes in $dest."
@@ -84,7 +84,7 @@ install_macos() {
   for _ in 1 2 3 4 5; do pgrep -f '/(Catalaize|Jarvis)\.app/Contents/MacOS/' >/dev/null 2>&1 || break; sleep 1; done
 
   say "-> installing to $dest/Catalaize.app"
-  rm -rf "$dest/Catalaize.app"
+  rm -rf "$dest/Catalaize.app" "$dest/Jarvis.app"
   ditto "$app" "$dest/Catalaize.app" || { hdiutil detach -quiet "$mnt" || true; die "couldn't copy Catalaize.app to $dest."; }
   hdiutil detach -quiet "$mnt" || true
   xattr -dr com.apple.quarantine "$dest/Catalaize.app" 2>/dev/null || true
@@ -95,7 +95,7 @@ install_macos() {
 
 install_linux() {
   local file="$1" open="$2" dir bin apps
-  dir="${JARVIS_APP_DIR:-$HOME/Applications}"
+  dir="${CATALAIZE_APP_DIR:-${JARVIS_APP_DIR:-$HOME/Applications}}"
   mkdir -p "$dir"
   bin="$dir/Catalaize.AppImage"
   apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
@@ -137,7 +137,7 @@ EOF
 }
 
 main() {
-  local version="${JARVIS_VERSION:-}" open=1
+  local version="${CATALAIZE_VERSION:-${JARVIS_VERSION:-}}" open=1
   local repo="${CATALAIZE_REPO:-${JARVIS_REPO:-pingakshgaur/Catalaize}}"
 
   while [ $# -gt 0 ]; do
@@ -166,7 +166,7 @@ main() {
   name="$(asset_for "$os-$arch")" || die "there's no Jarvis build for $os $arch yet. Builds exist for macOS (Apple silicon and Intel) and Linux x86_64; Windows uses get.ps1." 1
   if [ "$os" = Darwin ] && ! { have hdiutil && have ditto; }; then die "hdiutil and ditto are missing; is this really macOS?" 69; fi
 
-  local url="${JARVIS_URL:-}"
+  local url="${CATALAIZE_URL:-${JARVIS_URL:-}}"
   if [ -z "$url" ]; then
     if [ -n "$version" ]; then url="https://github.com/$repo/releases/download/$version/$name"
     else url="https://github.com/$repo/releases/latest/download/$name"

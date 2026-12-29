@@ -248,6 +248,8 @@
     close() {
       clearTimeout(closeTimer);
       if (openRaf) { cancelAnimationFrame(openRaf); openRaf = 0; }
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      streaming = false;
       drag = null;
       hovered = false;
       if (!el || !el.classList.contains('on')) return;

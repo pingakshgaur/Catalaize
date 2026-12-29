@@ -441,12 +441,12 @@ function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
   if (name === 'diskutil' && /\b(erase\w*|partition\w*|zero\w*|secureErase|reformat|apfs\s+(delete|erase)\w*|unmount\w*|eject)\b/i.test(joined)) return verdict(BLOCK, '`diskutil` would erase or change a disk.');
   if (name === 'dd' && /\bof=/.test(joined)) return verdict(BLOCK, '`dd` writing to a file or disk can wipe it.');
   if (name === 'security' && /\b(find-(generic|internet)-password|dump-keychain|export|delete-keychain|unlock-keychain|set-keychain|add-trusted-cert|authorizationdb)\b/.test(joined)) return verdict(BLOCK, '`security` would read or change your saved passwords and certificates.');
-  if (name === 'reg' && /^(delete|add|import|restore|load|copy)\b/i.test(joined)) return verdict(BLOCK, '`reg` would change the Windows registry.');
+  if (name === 'reg' && /^(delete|add|import|restore|load|copy|save|export)\b/i.test(joined)) return verdict(BLOCK, '`reg` would read or change the Windows registry.');
   // Linux: the desktop's keyring, background services and the D-Bus calls that reach either.
   if (name === 'secret-tool') return verdict(BLOCK, '`secret-tool` reads or changes your saved passwords.');
   if (name === 'systemctl' && /\b(enable|disable|reenable|preset|start|stop|restart|reload|try-restart|kill|mask|unmask|link|edit|revert|set-default|isolate|daemon-reload|reboot|poweroff|halt|suspend|hibernate|set-environment|import-environment)\b/.test(joined)) return verdict(BLOCK, '`systemctl` here installs, starts or stops background services.');
   if (['gdbus', 'dbus-send', 'busctl', 'qdbus', 'qdbus6'].includes(name) && /org\.freedesktop\.(secrets|impl\.portal\.Secret)|org\.kde\.kwalletd|org\.gnome\.keyring|org\.freedesktop\.systemd1/i.test(joined)) return verdict(BLOCK, `\`${name}\` here would reach your saved passwords or background services.`);
-  if ((name === 'powershell' || name === 'pwsh') && /(-e(c|n|nc|ncoded(command)?)?\b|iex\b|invoke-expression|downloadstring|downloadfile|invoke-webrequest|\biwr\b|\birm\b|\bcurl\b|\bwget\b|start-bitstransfer|set-executionpolicy|(remove-item|\bri\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b)\b.*-(r|rec|recurse)\b)/i.test(joined)) return verdict(BLOCK, 'that PowerShell command downloads and runs code, or deletes whole folders.');
+  if ((name === 'powershell' || name === 'pwsh') && /(-e(c|n|nc|ncoded(command)?)?\b|iex\b|invoke-expression|downloadstring|downloadfile|invoke-webrequest|invoke-restmethod|\biwr\b|\birm\b|\bcurl\b|\bwget\b|start-bitstransfer|set-executionpolicy|(remove-item|\bri\b|\brm\b|\bdel\b|\berase\b|\brd\b|\brmdir\b)\b.*-(r|rec|recurse)\b)/i.test(joined)) return verdict(BLOCK, 'that PowerShell command downloads and runs code, or deletes whole folders.');
   if (['rd', 'rmdir', 'del', 'erase'].includes(name) && /\/s\b/i.test(joined)) {
     const t = pathArgs.filter((a) => !a.startsWith('/'));
     if (!t.length || t.some((x) => { const a = norm(x.replace(/[\\/]\*(\.\*)?$/, ''), home); return a.toLowerCase() === home.toLowerCase() || /^[a-z]:\/?$/i.test(a) || path.dirname(a).toLowerCase() === path.dirname(home).toLowerCase() || /\/(Desktop|Documents|Downloads)$/i.test(a); })) return verdict(BLOCK, 'that would delete a whole folder like your home, Desktop or Documents.');
@@ -525,7 +525,12 @@ function checkSimple(text, pipeIn, home, cwd = home, opts = {}) {
   if (name === 'mkdir') {
     for (const a of pathArgs.filter((x) => !x.startsWith('-'))) {
       const w = checkWrite(a, home, { own: opts.own, readOnly: opts.readOnly });
-      if (w.level === BLOCK) return w.path.startsWith(slash(home) + '/') || /^\/(private\/)?tmp\//.test(w.path) ? verdict(BLOCK, w.reason) : verdict(ASK, w.reason);
+      if (w.level === BLOCK) {
+        const inHome = opts.platform === 'win32'
+          ? w.path.toLowerCase().startsWith(slash(home).toLowerCase() + '/')
+          : w.path.startsWith(slash(home) + '/');
+        return inHome || /^\/(private\/)?tmp\//.test(w.path) ? verdict(BLOCK, w.reason) : verdict(ASK, w.reason);
+      }
     }
     return verdict(SAFE);
   }

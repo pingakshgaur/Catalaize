@@ -262,8 +262,10 @@
     } catch { /* no audio device or blocked */ }
   };
   if (window.JARVIS_AUTOSOUND || window.__TAURI__) start();
-  addEventListener('pointerdown', start, { capture: true });
-  addEventListener('keydown', start, { capture: true });
+  if (!unlocked) {
+    addEventListener('pointerdown', start, { capture: true });
+    addEventListener('keydown', start, { capture: true });
+  }
 
   R.sfx = {
     names: Object.keys(SOUNDS),

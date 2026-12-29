@@ -59,6 +59,7 @@
       // Anchored: idle shuffles around a home spot instead of roaming the screen.
       if (this.anchor) {
         const a = this.anchor, r = a.r ?? 20;
+        if (r <= 0) { this.rest = 9999; return; }
         this.goTo(a.x + rand(-r, r), a.y + rand(-r * 0.45, r * 0.45));
         return;
       }
@@ -642,7 +643,9 @@
           c.dblclick?.(e.clientX, e.clientY);
         } else {
           lastTap = { o, x: e.clientX, y: e.clientY, t: nowMs };
-          c.face?.set('happy', 1.6); c.boop?.(e.clientX, e.clientY); m.mode = 'rest'; m.rest = 1.4;
+          if (!c.agent?.parked) {
+            c.face?.set('happy', 1.6); c.boop?.(e.clientX, e.clientY); m.mode = 'rest'; m.rest = 1.4;
+          }
         }
       } else {
         lastTap = null;
@@ -698,7 +701,7 @@
         env.mouse.active = pointer.active && idle < 6;
         env.mouse.x = pointer.x; env.mouse.y = pointer.y; env.mouse.vx = pointer.vx; env.mouse.vy = pointer.vy;
         env.mouse.inside = env.mouse.active && pointer.x >= 0 && pointer.y >= 0 && pointer.x <= W && pointer.y <= H;
-        if (env.mouse.inside && !m.dragging && !m.drive && idle < 0.05 && Math.hypot(pointer.vx, pointer.vy) > 2600 && Math.hypot(pointer.x - m.x, pointer.y - m.y) < m.radius * 2.2) {
+        if (env.mouse.inside && !c.agent?.parked && !m.dragging && !m.drive && idle < 0.05 && Math.hypot(pointer.vx, pointer.vy) > 2600 && Math.hypot(pointer.x - m.x, pointer.y - m.y) < m.radius * 2.2) {
           c.face?.set('surprised', 0.7);
           // Anchored jarvis (the sidekick) only flinch: a shove would dodge the click you were aiming.
           if (!m.anchor) {

@@ -146,7 +146,8 @@ export function createMacroStore({ filePath, now = () => Date.now() } = {}) {
   }
 
   async function executeMacro(macroOrId, { openUrl, sendMediaKey, runPrompt } = {}) {
-    const macro = typeof macroOrId === 'string' ? macros.find((m) => m.id === macroOrId) : macroOrId;
+    const id = typeof macroOrId === 'string' ? macroOrId : macroOrId?.id;
+    const macro = macros.find((m) => m.id === id) || (typeof macroOrId === 'object' ? macroOrId : null);
     if (!macro) return { ok: false, error: 'Macro not found.' };
     let ran = 0;
     for (const s of macro.steps) {

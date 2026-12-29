@@ -191,6 +191,21 @@ export function fitContext(messages, { budgetTokens, force = false }) {
     total -= rest.slice(0, cut).reduce((n, m) => n + approxChars(m), 0);
     rest = rest.slice(cut);
   }
+  // Single-turn overflow guard (force: true): if a single request accumulated huge tool outputs, shrink older tool results.
+  if (force && total > budget) {
+    const lastToolIdx = rest.findLastIndex((m) => m.role === 'tool');
+    rest = rest.map((m, i) => {
+      if (total <= budget || m.role !== 'tool' || i === lastToolIdx) return m;
+      const before = approxChars(m);
+      const slim = Array.isArray(m.content)
+        ? { ...m, content: m.content.map((r) => ({ ...r, content: `${textOfResult(r.content).slice(0, 240)}\n[Trimmed earlier tool result to fit context.]` })) }
+        : typeof m.content === 'string' && m.content.length > 280
+          ? { ...m, content: `${m.content.slice(0, 240)}\n[Trimmed earlier tool result to fit context.]` }
+          : m;
+      total -= Math.max(0, before - approxChars(slim));
+      return slim;
+    });
+  }
   const first = rest[0];
   const note = '[Older parts of this conversation were trimmed to save space.]\n';
   if (first?.role === 'user' && typeof first.content === 'string' && !first.content.startsWith(note)) rest[0] = { ...first, content: note + first.content };

@@ -49,11 +49,16 @@ pub(crate) fn kill_sidecar() {
     }
     #[cfg(windows)]
     {
-        let mut cmd = Command::new("taskkill");
+        let mut cmd = Command::new(win_system_exe(r"System32\taskkill.exe"));
         hide_console(&mut cmd);
         let _ = cmd.args(["/PID", &pid.to_string(), "/T", "/F"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("/bin/kill").args(["-TERM", "--", &format!("-{pid}")]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let _ = Command::new("/bin/kill").args(["-TERM", &pid.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         let _ = Command::new("/bin/kill").args(["-TERM", &pid.to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
     }
@@ -69,8 +74,9 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
         return;
     };
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    // Drop the previous sidecar's stdin so an old instance exits cleanly on manual restart.
-    *app.state::<Sidecar>().0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    // Drop the previous sidecar's stdin and terminate any lingering old process before spawning a replacement.
+    *lock_or_recover(&app.state::<Sidecar>().0) = None;
+    kill_sidecar();
     let stderr = log_stdio("sidekick.log");
     let mut cmd = Command::new(node);
     hide_console(&mut cmd);
@@ -108,7 +114,7 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
             return;
         }
     };
-    *app.state::<Sidecar>().0.lock().unwrap() = child.stdin.take();
+    *lock_or_recover(&app.state::<Sidecar>().0) = child.stdin.take();
     let stdout = child.stdout.take().expect("piped stdout");
     let pid = child.id();
     SIDECAR_PID.store(pid, Ordering::SeqCst);
@@ -129,7 +135,7 @@ pub(crate) fn spawn_sidecar(app: &AppHandle) {
             return;
         }
         let attempt = {
-            let mut crashes = CRASHES.lock().unwrap();
+            let mut crashes = lock_or_recover(&CRASHES);
             crashes.retain(|t| t.elapsed() < Duration::from_secs(300));
             crashes.push(Instant::now());
             crashes.len()

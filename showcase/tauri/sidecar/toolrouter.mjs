@@ -31,12 +31,12 @@ const TOOL_GROUPS = [
   {
     name: 'memory_jobs',
     re: /\b(remind|reminder|todo|to-do|task|list|schedule|commit|snooze|done|forget|remember|focus|distract|routine|every\s+day|every\s+morning|alarm|timer|earlier|around\s+\d|yesterday|this\s+morning|what\s+was\s+(?:that|i)|time\s*machine|recall|history|ghost|draft|approve)\b/i,
-    tools: ['time_machine_recall', 'ghost_stage', 'remember_commitment', 'update_commitment', 'snooze_reminder', 'forget_fact', 'start_focus', 'stop_focus', 'schedule_job', 'update_job'],
+    tools: ['time_machine_recall', 'ghost_stage', 'show_list', 'list_commitments', 'remember_commitment', 'update_commitment', 'snooze_reminder', 'forget_fact', 'start_focus', 'stop_focus', 'list_jobs', 'schedule_job', 'update_job'],
   },
   {
     name: 'agents_mcp_skills',
-    re: /\b(agent|background|subagent|connect|mcp|notion|linear|slack|figma|zapier|skill|install|privacy|mute|hide\s+screen|rest|sleep|go\s+away|come\s+back|jarvis|catalaize|settings|panel|shortcut|hotkey|update)\b/i,
-    tools: ['send_agent', 'answer_agent', 'tell_agent', 'agent_report', 'add_connection', 'connection_tools', 'use_connection', 'use_skill', 'install_skill', 'save_skill', 'set_privacy_control', 'about_jarvis'],
+    re: /\b(agent|background|subagent|connect|disconnect|mcp|notion|linear|slack|figma|zapier|skill|install|privacy|mute|hide\s+screen|rest|sleep|go\s+away|come\s+back|jarvis|catalaize|settings|panel|shortcut|hotkey|update)\b/i,
+    tools: ['send_agent', 'answer_agent', 'tell_agent', 'stop_agent', 'agent_report', 'add_connection', 'remove_connection', 'connection_tools', 'use_connection', 'use_skill', 'install_skill', 'save_skill', 'forget_skill', 'set_privacy_control', 'about_jarvis'],
   },
 ];
 
@@ -71,9 +71,10 @@ export function selectToolsForTurn(allTools, text, { hasImage = false, lite = fa
     if (/\band\b|\bthen\b|1\.|2\./i.test(raw)) wanted.add('plan_steps');
   }
   const filtered = allTools.filter((t) => wanted.has(t.name));
+  const cap = lite ? Math.min(8, maxTools) : maxTools;
   // Safety net: never drop all tools if custom MCP tools are matched
-  if (!filtered.length) return allTools.slice(0, lite ? 8 : maxTools);
-  return filtered;
+  if (!filtered.length) return allTools.slice(0, cap);
+  return filtered.length > cap ? filtered.slice(0, cap) : filtered;
 }
 
 const DEEP_THINKING_RE = /\b(why|explain|debug|fix\s+this|refactor|architect|design|plan|compare|trade-?off|pros?\s+and\s+cons?|calculat|solve|prove|math|equation|algorithm|optimiz|analy[sz]e|summariz|review|write\s+(?:a|an|me)?\s*(?:code|script|program|function|essay|report|email|letter)|step\s+by\s+step|critical|research|investigate|complex)\b/i;

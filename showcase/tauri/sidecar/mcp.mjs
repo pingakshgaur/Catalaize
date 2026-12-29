@@ -175,6 +175,11 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     if (entry.enabled === false) { live.delete(name); return null; }
     const { cfg, missing } = await resolved(name, entry);
     if (missing.length) { live.set(name, { ok: false, tools: [], needsKey: missing, error: `needs ${missing.join(', ')}` }); return live.get(name); }
+    const v = checkMcpServer({ name, command: cfg.command, args: cfg.args, url: cfg.url, env: cfg.env });
+    if (v.level === BLOCK) { live.set(name, { ok: false, tools: [], error: `Blocked: ${v.reason}` }); return live.get(name); }
+    if (cfg.url) {
+      try { await checkRemoteUrl(cfg.url); } catch (e) { live.set(name, { ok: false, tools: [], error: String(e?.message ?? e) }); return live.get(name); }
+    }
     const [r] = await m.connectAllDetailed([cfg]);
     live.set(name, { ok: !!r?.ok, tools: r?.tools ?? [], error: r?.error ?? null, requiresAuth: !!r?.requiresAuth });
     log('mcp_connect', { name, ok: !!r?.ok, tools: r?.toolCount ?? 0, error: r?.error ? String(r.error).slice(0, 160) : null });
@@ -297,7 +302,7 @@ export function createMcp({ file = path.join(DIR, 'mcp.json'), secrets, manager 
     if (e.enabled === false) { e.enabled = true; await write(j); }
     const wasStarted = !!started;
     await ready();
-    return wasStarted ? connect(name, e) : connect(name, e);
+    return wasStarted ? connect(name, e) : (live.get(name) ?? connect(name, e));
   }
 
   /** Store or update encrypted env/header secrets for an existing server and immediately reconnect it. */
@@ -439,7 +444,7 @@ export function createMcpTools({ mcp, ask, isYes, allowActions = () => true, ski
           if (!name) return list.length ? `Servers in ${SOURCES[from]}:\n${list.map((s) => `- ${s.name}: ${s.where}${s.env.length + s.headers.length ? ` (keys: ${[...s.env, ...s.headers].join(', ')})` : ''}`).join('\n')}\nAdd one with add_connection, import_from and its name.` : `${SOURCES[from]} has no servers saved.`;
           const s = list.find((x) => x.name === name);
           if (!s) throw new Error(`${SOURCES[from]} has no server called ${name}.`);
-          ({ url, command, type: transport, oauth } = s.entry); args = s.entry.args ?? [];
+          ({ url, command, oauth } = s.entry); transport = s.entry.type ?? s.entry.transport; args = s.entry.args ?? [];
           // What the other app kept in env or headers is copied into the secret store, never into Jarvis' file.
           for (const [k, v] of Object.entries(s.entry.env ?? {})) secretEnv[k] = String(v);
           for (const [k, v] of Object.entries(s.entry.headers ?? {})) secretHeaders[k] = String(v);

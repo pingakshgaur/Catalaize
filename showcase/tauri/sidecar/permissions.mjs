@@ -34,7 +34,7 @@ function normPattern(kind, raw) {
   return s.replace(/\.exe$/i, '').slice(0, 80);
 }
 
-function wildcardMatch(pattern, target) {
+function wildcardMatch(kind, pattern, target) {
   const p = String(pattern || '').toLowerCase();
   const t = String(target || '').toLowerCase();
   if (!p || !t) return false;
@@ -42,7 +42,8 @@ function wildcardMatch(pattern, target) {
     const re = new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`, 'i');
     return re.test(t);
   }
-  return t === p || t.endsWith(`.${p}`) || t.includes(p);
+  if (kind === 'site') return t === p || t.endsWith(`.${p}`);
+  return t === p;
 }
 
 export function createPermissionManager({ filePath } = {}) {
@@ -126,17 +127,31 @@ export function createPermissionManager({ filePath } = {}) {
    */
   function evaluate({ kind = 'app', target = '', actionKind = 'act' } = {}) {
     const t = normPattern(kind, target);
-    if (!t) return { allowed: true, needAsk: false, level: 'full', matchedRule: null, reason: '' };
+    if (!t) {
+      if (state.mode === 'whitelist') {
+        return { allowed: false, needAsk: false, level: 'block', matchedRule: null, reason: 'Strict Whitelist Mode is ON — target could not be verified.' };
+      }
+      return { allowed: true, needAsk: false, level: 'full', matchedRule: null, reason: '' };
+    }
 
     const candidates = state.rules.filter((r) => r.kind === kind);
-    const match = candidates.find((r) => {
+    const matches = candidates.filter((r) => {
       if (kind === 'folder') {
         const normT = t.replace(/\\/g, '/');
         const normP = r.pattern.replace(/\\/g, '/');
         return normT === normP || normT.startsWith(`${normP}/`);
       }
-      return wildcardMatch(r.pattern, t);
+      return wildcardMatch(kind, r.pattern, t);
     });
+    // Most specific rule wins (longest non-wildcard pattern first); on tie, stricter trust level ('block') wins!
+    const rank = { block: 4, read: 3, ask: 2, full: 1 };
+    matches.sort((a, b) => {
+      const aSpec = a.pattern.replace(/\*/g, '').length;
+      const bSpec = b.pattern.replace(/\*/g, '').length;
+      if (bSpec !== aSpec) return bSpec - aSpec;
+      return (rank[b.level] || 0) - (rank[a.level] || 0);
+    });
+    const match = matches[0];
 
     if (match) {
       if (match.level === 'block') {

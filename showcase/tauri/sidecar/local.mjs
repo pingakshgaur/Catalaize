@@ -176,6 +176,7 @@ export async function connectLocal(auth, server, { save = false, apiKey, windows
   if (probe === probeEndpoint && server.custom && (p.reachable || (key && !isLoopbackUrl(server.baseUrl)))) {
     const extra = await fetchOpenAICompatModels(server.baseUrl, key).catch(() => []);
     const seenIds = new Set(models.map((m) => m.id));
+    const TEXT_ONLY_RE = /(?:^|\/)(?:llama-3\.[013]|deepseek-(?:chat|reasoner|r1)|sarvam-|sonar(?:-|$)|qwen2\.5-coder|codellama|starcoder|mixtral|phi-3(?:\b|-mini))/i;
     for (const em of extra) {
       if (!em.isChat) continue;
       const fullId = `local/${server.id}/${em.rawId}`;
@@ -187,7 +188,7 @@ export async function connectLocal(auth, server, { save = false, apiKey, windows
         name: em.name || em.rawId,
         contextWindow: Math.max(em.contextWindow || 0, 131_072),
         contextWindowKnown: true,
-        supportsImages: true,
+        supportsImages: !TEXT_ONLY_RE.test(em.rawId),
         supportsTools: true,
         supportsThinking: em.supportsThinking,
       }, server));
@@ -201,12 +202,12 @@ export async function connectLocal(auth, server, { save = false, apiKey, windows
     manualIds.push(...preset.fallbackModels);
   }
   if (manualIds.length) {
-    for (const rawId of manualIds) {
-      models.unshift(toModelInfo({
-        endpointId: server.id, rawId, contextWindow: 131_072, contextWindowKnown: true,
-        supportsImages: true, supportsTools: true, supportsThinking: detectThinkingSupport({ rawId }),
-      }, server));
-    }
+    const TEXT_ONLY_MANUAL_RE = /(?:^|\/)(?:llama-3\.[013]|deepseek-(?:chat|reasoner|r1)|sarvam-|sonar(?:-|$)|qwen2\.5-coder)/i;
+    const manualModels = manualIds.map((rawId) => toModelInfo({
+      endpointId: server.id, rawId, contextWindow: 131_072, contextWindowKnown: true,
+      supportsImages: !TEXT_ONLY_MANUAL_RE.test(rawId), supportsTools: true, supportsThinking: detectThinkingSupport({ rawId }),
+    }, server));
+    models.unshift(...manualModels);
   }
   if (!p.reachable && !models.length) return { ok: false, reason: p.reason ?? 'not running', models: [], all: 0, rejected: [] };
   clearRuntimeModels(onServer(server.id));

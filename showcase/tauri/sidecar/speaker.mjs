@@ -377,28 +377,27 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
 
   function startSapi() {
     stopAll();
-    const id = `s${++seq}`, buf = [];
-    let done = false;
-    const flush = () => {
-      const text = buf.join(' ').replace(/\[[^\]]*\]\s*/g, '').trim();
-      buf.length = 0;
-      if (text) emit({ kind: 'sapi_speak', id, text, voice: sapiVoice });
-    };
+    const id = `s${++seq}`;
+    let done = false, sentAny = false;
     const me = {
       id,
-      say(s) { if (!done && s) buf.push(String(s)); },
+      say(s) {
+        if (done || !s) return;
+        const clean = String(s).replace(/\[[^\]]*\]\s*/g, '').trim();
+        if (!clean) return;
+        emit({ kind: 'sapi_speak', id, text: clean, voice: sapiVoice, append: sentAny });
+        sentAny = true;
+      },
       beat() { return false; },
       end() {
         if (done) return;
         done = true;
-        flush();
-        emit({ kind: 'speech', id, end: true });
+        if (!sentAny) emit({ kind: 'speech', id, end: true });
         if (current === me) current = null;
       },
       abort() {
         if (done) return;
         done = true;
-        buf.length = 0;
         emit({ kind: 'sapi_stop' });
         if (current === me) current = null;
       },
@@ -508,6 +507,15 @@ export function createSpeaker({ emit, onProblem = () => {}, log = () => {}, Fish
     // the key is real, not that the service will speak with it (Gemini refuses some regions; free allowances run out).
     // { ok: true } or { ok: false, status, message }.
     probe(text = 'Hi.') {
+      if (sapiOn) return Promise.resolve({ ok: true });
+      if (kokoroOn) { const st = checkKokoro(); return Promise.resolve(st.ok ? { ok: true } : { ok: false, status: null, message: st.message || 'Kokoro not installed' }); }
+      if (customOn) {
+        if (!customApi) return Promise.resolve({ ok: false, status: null, message: 'No custom voice API configured' });
+        return new Promise((done) => {
+          const v = new CustomVoiceImpl({ api: customApi, key: customKey, onAudio: () => { v.abort(); done({ ok: true }); }, onEnd: () => done({ ok: true }), onError: (e) => done({ ok: false, status: e.status ?? null, message: e.message }) });
+          v.say(text); v.end();
+        });
+      }
       if (localOn || !key) return Promise.resolve(localOn ? { ok: true } : { ok: false, status: null, message: 'no key' });
       return new Promise((done) => {
         const v = new P.Voice({ key, voice, model, onAudio: () => { v.abort(); done({ ok: true }); }, onEnd: () => done({ ok: true }), onError: (e) => done({ ok: false, status: e.status ?? null, message: e.message }) }).open();

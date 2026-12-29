@@ -103,9 +103,9 @@ export function createUserDossier({ filePath, now = () => Date.now() } = {}) {
       if (data.identity.name !== nameM[1]) { data.identity.name = nameM[1]; changed = true; }
     }
 
-    const ageM = /\b(?:i\s+am|i'?m|my\s+age\s+is)\s+(\d{2})(?:\s*(?:years?\s+old|yrs?\s+old))?\b/i.exec(text);
+    const ageM = /\b(?:(?:i\s+am|i'?m)\s+(\d{2})(?:\s*(?:years?\s+old|yrs?\s+old|y\/o))(?:\b|$)|my\s+age\s+is\s+(\d{2})\b)/i.exec(text);
     if (ageM) {
-      const n = Number(ageM[1]);
+      const n = Number(ageM[1] || ageM[2]);
       if (n >= 10 && n <= 99 && data.identity.age !== String(n)) { data.identity.age = String(n); changed = true; }
     }
 
@@ -115,8 +115,8 @@ export function createUserDossier({ filePath, now = () => Date.now() } = {}) {
       if (data.identity.profession !== prof) { data.identity.profession = prof; changed = true; }
     }
 
-    const cityM = /\b(?:[Ii]\s+live\s+in|[Ii]'?m\s+(?:from|in|based\s+in|staying\s+in)|[Ll]iving\s+in)\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)\b/.exec(text);
-    if (cityM && !/^(?:India|The|This|My|A)$/i.test(cityM[1])) {
+    const cityM = /\b(?:[Ii]\s+live\s+in|[Ii]'?m\s+(?:from|based\s+in|staying\s+in)|[Ll]iving\s+in)\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)\b/.exec(text);
+    if (cityM && !/^(?:India|The|This|My|A|Chrome|Edge|Brave|Firefox|Windows|Visual Studio|VS Code|Word|Excel|Spotify|Discord|Notion|Gmail|YouTube|Slack|Zoom|Teams)$/i.test(cityM[1])) {
       if (data.identity.city !== cityM[1]) { data.identity.city = cityM[1]; changed = true; }
     }
 

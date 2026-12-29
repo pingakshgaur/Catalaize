@@ -8,7 +8,7 @@ import { CONFIG_PATH, DATA_DIR, JARVIS_DIR } from './datadir.mjs';
 import { Agent } from '@kenkaiiii/gg-agent';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
 import { codexModels, probeCodex, resolveCodex } from './codex.mjs';
-import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, toolLog } from './safety.mjs';
+import { ASK, SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, toolLog } from './safety.mjs';
 import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
 import { agentEvents, stallWatch } from './agentstream.mjs';
 import { CATALOG_PROVIDERS, createCatalogs } from './catalogs.mjs';
@@ -55,7 +55,7 @@ import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES } from './fish.mjs';
 import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_VOICES } from './gemini.mjs';
-import { KOKORO_DEFAULT_VOICE, KOKORO_LOOK_VOICES, KOKORO_SPEEDS, KOKORO_VOICES, ensureLocalSpeechModels, localSpeechStatus, prewarmKokoroPhrases, transcribeWhisperSmall, warmKokoroCache } from './localvoice.mjs';
+import { KOKORO_DEFAULT_VOICE, KOKORO_LOOK_VOICES, KOKORO_SPEEDS, KOKORO_VOICES, KokoroLocalVoice, ensureLocalSpeechModels, localSpeechStatus, prewarmKokoroPhrases, transcribeWhisperSmall, warmKokoroCache } from './localvoice.mjs';
 import { customVoiceList, customVoiceSecretKey, newCustomVoiceApi } from './customvoice.mjs';
 import { DEFAULT_PRIVACY_COMMANDS, PRIVACY_ACTIONS, PRIVACY_LABELS, matchPrivacyCommand, parseCommandList, privacyCommandsOf, screenHiddenError } from './privacy.mjs';
 import { DEFAULT_PERSONAS, EMOTION_PRESETS, TONE_PRESETS, VERBOSITY_LEVELS, VOCAB_LEVELS, VOICE_SPEEDS, personaOf, personaPromptBlock, sanitizePersonaPatch } from './personas.mjs';
@@ -71,13 +71,13 @@ import { createGhostHands, createMacroStore } from './macros.mjs';
 import { AI_MEMORY_EXPORT_PROMPT, createProfileVault, discoverLocalEnvironment } from './profilevault.mjs';
 import { createPermissionManager } from './permissions.mjs';
 import { createUserDossier } from './userdossier.mjs';
-import { detectMidTurnSteer, runCompactionCascade } from './steering.mjs';
+import { compactMessagesView, detectMidTurnSteer, runCompactionCascade } from './steering.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, highlightChord, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
-import { CLOUD_PRESETS, OLLAMA, connectLocal, contextNote, detectKeyProvider, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, upsertServer, withWindow } from './local.mjs';
+import { CLOUD_PRESETS, OLLAMA, connectLocal, contextNote, detectKeyProvider, downNote, forgetLocal, isLoopbackUrl, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, upsertServer, withWindow } from './local.mjs';
 import { detectThinkingSupport, evaluateModel, nonChatReason, sortUsableModels } from './modelcompat.mjs';
 import { BALANCE_PRESETS, CONTEXT_CHOICES, MAX_TOKEN_CHOICES, THINKING_MODES, applyOllamaContext, getModelParams, patchModelParams, resolveModelRuntime } from './modelparams.mjs';
 import { discoverGeminiModels, testApiKey } from './apitester.mjs';
@@ -86,7 +86,7 @@ import { detailsText, explain } from './errors.mjs';
 import { aboutJarvis } from './about.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { APP_CATALOG, IMPORT_LABELS, createMcp, createMcpTools, isSecretKeyName, slugifyMcpName } from './mcp.mjs';
-import { NATIVE_APPS, NATIVE_APP_MAP, isNativeAppId, nativeAppDetails, nativeAppsLiveText, createNativeAppTools } from './nativeapps.mjs';
+import { NATIVE_APPS, NATIVE_APP_MAP, isNativeAppId, nativeAppDetails, nativeAppsLiveText, createNativeAppTools, sendMediaKey } from './nativeapps.mjs';
 import { matchFastPath, executeFastPath } from './fastpath.mjs';
 import { needsDeepThinking, selectToolsForTurn } from './toolrouter.mjs';
 import { createLiveBrain } from './livebrain.mjs';
@@ -171,6 +171,7 @@ const DEFAULT_KEYS = process.platform === 'win32'
   : { talk: ['control', 'option'], summon: 'Control+Alt+KeyS', snap: 'Control+Alt+KeyA', list: 'Control+Alt+KeyL', ...(process.platform === 'darwin' ? { highlight: ['control', 'command'] } : {}) };
 // The look a fresh install starts with (sidekick LOOKS below).
 const DEFAULT_LOOK = 'jarvis';
+const SETUP_VERSION = 3;
 const DEFAULTS = {
   provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true, thinkingModelsOnly: true, forceAllModels: false, forceModels: [],
   secondBrain: null, // the user's second brain (secondbrain.mjs): { root, raw, context, research, projects, agents }, '' = found in root; null = off
@@ -193,7 +194,7 @@ const DEFAULTS = {
   speakLang: 'en', // streamlined AI speaking & reply language: 'en' (English), 'hi' (Hindi), or 'en-hi' (English + Hindi)
   roamMode: 'autonomous', // 'autonomous' (roams freely across the desktop on its own curiosity) | 'cursor' (classic cursor follower)
   orbActions: { rightClick: 'menu', middleClick: 'mute' }, // customizable mouse actions on the hovering orb
-  profile: { name: '', handle: '', role: '', bio: '', color: '#ffd644', avatarId: 'cyber-core', avatarImage: '', createdAt: null }, // local user account & profile
+  profile: { name: '', handle: '', role: '', bio: '', color: '#ffd644', avatarId: 'apex-catalyst', avatarImage: '', createdAt: null }, // local user account & profile
   voiceMode: DEFAULT_VOICE_MODE, // how I talk: 'classic' (speech to text, the brain, text to speech) or 'live' (a Gemini Live call)
   liveVoice: null, // the Gemini Live voice (a prebuilt one); null follows the look's Gemini voice
   liveModel: DEFAULT_LIVE_MODEL, // the Gemini Live model
@@ -707,14 +708,16 @@ let geminiSyncAt = 0;
 async function refreshGeminiModels({ force = false } = {}) {
   if (!signedIn.get('gemini')) return;
   if (!force && Date.now() - geminiSyncAt < 10 * 60_000) return;
-  geminiSyncAt = Date.now();
   try {
     const creds = await credsFor('gemini', getDefaultModel('gemini')?.id ?? 'gemini-2.5-flash').catch(() => null);
     if (!creds?.accessToken) return;
     const keys = getAuthStorageKeys('gemini', getDefaultModel('gemini')?.id ?? 'gemini-2.5-flash');
     const found = await discoverGeminiModels(creds.accessToken, { authStorageKeys: keys?.length ? keys : ['gemini-api'] });
     if (found.length) {
-      registerRuntimeModels(found);
+      geminiSyncAt = Date.now();
+      const existingIds = new Set(getModelsForProvider('gemini').map((m) => m.id));
+      const fresh = found.filter((m) => !existingIds.has(m.id));
+      if (fresh.length) registerRuntimeModels(fresh);
       invalidateCompat();
       ensureModel();
       menu();
@@ -979,7 +982,7 @@ const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn 
   watchClicks: (on) => send({ type: 'watch_clicks', on: !!on }),
   screenAllowed: () => !config.screenHidden,
   screenBlockedMsg: () => screenHiddenError(config.privacyCommands),
-  privacy: (action) => applyPrivacyAction(action),
+  privacy: (action, opts) => applyPrivacyAction(action, opts),
   onInkGone: (why) => logLine('ink_gone', { why }),
   askShell: (msg) => shellCall(msg),
   workdir: WORKDIR, fileDir: brainDir, readOnly: rawDirs,
@@ -1071,7 +1074,7 @@ tools.push(...createMcpTools({
 }));
 tools.push(...createNativeAppTools({
   openUrl: (u) => openUrl(u),
-  enabledApps: nativeEnabled,
+  getEnabled: nativeEnabled,
   log: (kind, data) => logLine(kind, data),
 }));
 // Catalaize v3.2.1 — Universal Format-Agnostic Document & Spreadsheet Tools (PDF, DOCX, PPTX, XLSX, CSV, MD, Sheets)
@@ -1116,7 +1119,7 @@ tools.push(
         for (let p = 1; p <= total; p++) {
           if (ctl.signal.aborted) { chunks.push(`[Stopped by user at page ${p}]`); break; }
           ui({ kind: 'doc_scan', phase: 'page', bounds, page: p, totalPages: total, finding: `Reading page ${p}/${total} of ${String(appLabel).slice(0, 32)}…`, title: appLabel });
-          const read = await hands('read', target === 'front' ? 'front' : `app:${target}`).catch(() => null);
+          const read = await hands('ui', target === 'front' ? 'front' : `app:${target}`).catch(() => null);
           const words = (read?.controls ?? [])
             .map((c) => String(c.value || c.label || c.text || '').trim())
             .filter((t) => t.length >= 2)
@@ -1130,14 +1133,14 @@ tools.push(
           }
           prevSig = sig;
           chunks.push(`--- Page/Screen ${p} ---\n${words || '(Visual/canvas page — use take_screenshot if figures or charts need deeper inspection)'}`);
-          if (p < total && !ctl.signal.aborted) {
+          if (p < total && !ctl.signal.aborted && config.allowActions) {
             // Visually differentiable real cursor movement + smooth mouse wheel scroll inside the document window!
             const cx = Array.isArray(bounds) ? Math.round(bounds[0] + bounds[2] * 0.5) : 640;
             const cy = Array.isArray(bounds) ? Math.round(bounds[1] + bounds[3] * (p % 2 === 0 ? 0.55 : 0.45)) : 400;
             await hands('act', JSON.stringify({
               ...(target !== 'front' ? { app: target } : {}),
               steps: [
-                { do: 'scroll', x: cx, y: cy, global: true, dir: 'down', amount: 6 },
+                { do: 'scroll', x: cx, y: cy, global: true, direction: 'down', amount: 6 },
                 { do: 'key', key: 'pagedown' },
               ],
             })).catch(() => {});
@@ -1178,8 +1181,14 @@ tools.push(
       }
       if (filePath) {
         const full = expand(filePath);
-        const v = checkWrite(full, HOME, { readOnly: rawDirs() });
-        if (v.level !== SAFE) throw new Error(`Blocked for safety: ${v.reason}`);
+        if (!/\.(?:csv|tsv)$/i.test(full)) throw new Error('fill_sheet_cells only edits local .csv or .tsv files.');
+        const v = checkWrite(full, HOME, { readOnly: rawDirs(), exists: existsSync(full) });
+        if (v.level === ASK) {
+          const ans = await ask({ placeholder: `Overwrite ${path.basename(full)}?`, choices: ['Allow', "Don't allow"] });
+          if (!isYes(ans)) throw new Error(`User declined overwriting ${path.basename(full)}.`);
+        } else if (v.level !== SAFE) {
+          throw new Error(`Blocked for safety: ${v.reason}`);
+        }
         const res = await updateCsvDataset(full, { cells, appendRows: rows });
         return `Updated ${res.file}: ${res.updated} change(s) written (${res.totalRows} total rows).`;
       }
@@ -1190,7 +1199,7 @@ tools.push(
           : await copyText(tsv, shellCall).catch(() => false);
         if (!copied) throw new Error('Could not copy dataset grid to clipboard.');
         if (pasteIntoFrontSheet && HANDS_OK) {
-          await hands('act', JSON.stringify({ steps: [{ do: 'hotkey', keys: [MAC ? 'cmd' : 'ctrl', 'v'] }] }));
+          await hands('act', JSON.stringify({ steps: [{ do: 'key', key: MAC ? 'cmd+v' : 'ctrl+v' }] }));
           return `Pasted ${rows.length} row(s) (${rows[0]?.length ?? 0} columns) directly into the active spreadsheet.`;
         }
         return `Prepared ${rows.length} row(s) as a spreadsheet grid on your clipboard — click the top-left target cell in Google Sheets or Excel and press Ctrl+V.`;
@@ -1209,7 +1218,8 @@ tools.push(
     }),
     execute: async ({ query, appHint = '', fileHint = '' }) => {
       if (config.screenHidden) throw new Error(screenHiddenError(config.privacyCommands));
-      const res = await xrayPeek({ query, appHint, fileHint, home: HOME });
+      if (config.xrayPeek === false) throw new Error('X-Ray Peek is switched off in Reflex-Cortex settings.');
+      const res = await xrayPeek({ query, appHint, fileHint, home: HOME, canRead: (p) => checkRead(p, HOME).level === SAFE });
       const lines = [];
       if (res.document) {
         lines.push(`Background document read silently (zero focus switch): ${res.document.file} (${res.document.totalChars} chars)`);
@@ -1244,27 +1254,38 @@ tools.push(
       prompt: z.string().max(500).optional(),
     }),
     execute: async ({ title, summary, url, prompt: p }) => {
+      if (url) {
+        const lv = checkLink(url);
+        if (lv.level !== SAFE) throw new Error(`Blocked unsafe URL for Ghost Hands: ${lv.reason}`);
+      }
       const item = ghostHands.stage({ title, summary, kind: url ? 'url' : 'prompt', payload: url ? { url } : { prompt: p || '' } });
       return `Staged Ghost Hands pill "${item.title}" beside the orb for user approval.`;
     },
   },
 );
 // Deterministic PreToolUse Granular Permission Gate (Claude Code harness — enforced OUTSIDE the LLM!)
-const PERM_READ_TOOLS = new Set(['read_window', 'take_screenshot', 'web_fetch', 'read_file', 'read_any_document', 'scan_document', 'xray_peek']);
-const PERM_ACT_TOOLS = new Set(['act_in_app', 'write_file', 'fill_sheet_cells', 'open']);
+const PERM_READ_TOOLS = new Set(['read_window', 'take_screenshot', 'web_fetch', 'read_file', 'read_any_document', 'list_files', 'search_files', 'xray_peek']);
+const PERM_ACT_TOOLS = new Set(['act_in_app', 'write_file', 'fill_sheet_cells', 'scan_document', 'open', 'run_command', 'google_app', 'music_play', 'music_control', 'use_connection', 'ghost_stage']);
 for (const tool of tools) {
   if (!PERM_READ_TOOLS.has(tool.name) && !PERM_ACT_TOOLS.has(tool.name)) continue;
   const origExec = tool.execute;
   tool.execute = async (args, ctx) => {
     const actionKind = PERM_ACT_TOOLS.has(tool.name) ? 'act' : 'read';
-    const rawTarget = String(args?.target || args?.url || args?.path || args?.filePath || args?.appHint || '');
-    const kind = /^https?:\/\//i.test(rawTarget) ? 'site' : (args?.path || args?.filePath) ? 'folder' : 'app';
-    if (rawTarget && rawTarget !== 'front' && rawTarget !== 'screen') {
-      const ev = permissions.evaluate({ kind, target: rawTarget, actionKind });
+    let rawTarget = String(args?.target || args?.url || args?.path || args?.filePath || args?.fileHint || args?.appHint || args?.app || args?.service || args?.server || '').trim();
+    if (!rawTarget || rawTarget === 'front' || rawTarget === 'screen') {
+      const fr = await frontData().catch(() => null);
+      if (fr?.app) rawTarget = String(fr.app);
+    }
+    const isUrl = /^https?:\/\//i.test(rawTarget) || (/^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/|$)/i.test(rawTarget) && !/\.(?:exe|pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|json|js|mjs|py)$/i.test(rawTarget));
+    const isPath = !isUrl && (Boolean(args?.path || args?.filePath) || /^(?:~[\\/]|[a-zA-Z]:[\\/]|\/|\.\.?[\\/])/.test(rawTarget));
+    const kind = isUrl ? 'site' : isPath ? 'folder' : 'app';
+    const evalTarget = isPath ? expand(rawTarget) : rawTarget;
+    if (evalTarget || permissions.snapshot().mode === 'whitelist') {
+      const ev = permissions.evaluate({ kind, target: evalTarget, actionKind });
       if (!ev.allowed) throw new Error(ev.reason);
       if (ev.needAsk) {
-        const ans = await ask({ prompt: ev.reason, choices: ['Allow', "Don't allow"] });
-        if (!isYes(ans)) throw new Error(`User declined action on ${rawTarget}.`);
+        const ans = await ask({ placeholder: ev.reason, choices: ['Allow', "Don't allow"] }, ctx?.signal);
+        if (!isYes(ans)) throw new Error(`User declined action on ${rawTarget || kind}.`);
       }
     }
     return origExec(args, ctx);
@@ -1416,7 +1437,11 @@ const crewLine = () => { const t = crewText(crewNow(), (sp) => modelName(sp.mode
 // live: for a Live call, with its own Voice line, and the facts the last Classic request used are left alone.
 // Other apps in a call: one-shot actions stay here; a long task goes to an operator agent on Classic's model (agents.mjs).
 const LIVE_VOICE_LINE = () => `- Voice: this is a Live call: ${userName} just talks, with nothing to hold, and you hear when they stop${HOTKEYS_OK ? `; a tap of ${talkWords()} hangs up` : ''}${MAC && keys().highlight ? `; holding ${highlightWords()} and circling something shows it to you` : ''}.${HANDS_OK ? `\n- Other apps in this call: do one click, one scroll or opening a link yourself, then take_screenshot after each step to check it worked before the next (nothing changed: try a different step, never the same one again). Filling in a few fields from what you know about them is the exception: do it yourself, as the fill-in rule says, since an operator doesn't know the values. A task with many steps across apps or windows (filling a long form, copying things from one app into another, several clicks in a row) is too long for a call: call send_agent with type operator and a complete brief (every app, page, name and value), and only once it has started say one short line ("My operator's on it, I'll tell you when it's done"); if it fails, say plainly that it didn't start and why. Then keep talking with ${userName}. While an operator works, don't use act_in_app yourself; when its news comes, tell them briefly.` : ''}`;
-const isLocalLowVram = () => config.lowVram !== false && config.provider === 'local';
+const isLocalLowVram = () => {
+  if (config.lowVram === false || config.provider !== 'local') return false;
+  const srv = serverFor(servers(), config.model);
+  return !srv || isLoopbackUrl(srv.baseUrl);
+};
 const livePrompt = (context = '', { live = false } = {}) => {
   const facts = pickFacts(context, isLocalLowVram() ? 12 : 40), total = listFacts().length;
   if (!live) lastFactIds = facts.map((f) => f.id);
@@ -1520,7 +1545,7 @@ let session = null;
 // Requests (and reminders due at launch) wait for it, so they continue it instead of starting a new one.
 const resumed = loadLatestSession().then((s) => { if (s && !session) session = s; }).catch((e) => console.error('resume', e));
 const BUDGET_CAP = 14_000;
-const LOW_VRAM_BUDGET = 4_096; // Lean KV cache for 4–6 GB GPUs (RTX 3050) + 10x token savings; overridable in Model Parameters.
+const LOW_VRAM_BUDGET = 6_144; // Fits stablePrompt (~5.3k) + multi-turn history on 4–6 GB GPUs without wiping conversation; overridable in Model Parameters.
 // Tokens per request: kept tight for a quick reply out loud. The ChatGPT plan has its own windows (accountId).
 let credsAccountId;
 const baseRequestBudget = () => Math.min(config.lite ? LITE_BUDGET : isLocalLowVram() ? LOW_VRAM_BUDGET : BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
@@ -1607,7 +1632,8 @@ function makeAgent(cc) {
     tools: activeTools,
     maxTurns: config.lite ? LITE_TURNS : 24,
     transformContext: (msgs, o) => {
-      const fitted = fitContext(msgs, { budgetTokens: requestBudget(), force: o?.force });
+      const compacted = compactMessagesView(msgs, { keepRecentMessages: 8, maxOldToolChars: 300 });
+      const fitted = fitContext(compacted, { budgetTokens: requestBudget(), force: o?.force });
       // Fresh live block every call, on the newest user message; older copies are dropped.
       const out = withLive(fitted);
       touchFacts(lastFactIds);
@@ -1625,9 +1651,11 @@ function makeAgent(cc) {
     });
     return;
   }
+  const boundProvider = config.provider, boundModel = config.model;
   agent = new Agent({
     ...common,
-    provider: config.provider,
+    provider: boundProvider,
+    supportsImages: seesImages(boundProvider, boundModel),
     ...(rt.temperature != null ? { temperature: rt.temperature } : {}),
     ...(rt.maxTokens ? { maxTokens: rt.maxTokens } : {}),
     ...(rt.providerOptions ? { providerOptions: rt.providerOptions } : {}),
@@ -1637,7 +1665,7 @@ function makeAgent(cc) {
     transportSessionId: session?.id ? `jarvis-${session.id}` : undefined, // OpenCode Go routes and caches by it
     // No native search: the web_search tool works on every provider, and its results don't fill the context.
     resolveCredentials: async () => {
-      const c = await credsFor();
+      const c = await credsFor(boundProvider, boundModel);
       return { apiKey: c.accessToken, ...(c.accountId !== undefined ? { accountId: c.accountId } : {}) };
     },
     baseUrl: credsBaseUrl,
@@ -1800,7 +1828,8 @@ function applyPendingFold() {
 // ---------- the memory pass ----------
 // Facts come only from here: what the fold call returns, and a pass over a conversation as it ends.
 async function sideRoute() {
-  return { provider: config.provider, model: config.model, cc: await claudeCodeRoute(), credsFor: (m) => credsFor(config.provider, m), cwd: WORKDIR, chatThinking: CHAT_THINKING };
+  const bp = config.provider, bm = config.model;
+  return { provider: bp, model: bm, cc: await claudeCodeRoute(bp), credsFor: (m) => credsFor(bp, m), cwd: WORKDIR, chatThinking: CHAT_THINKING };
 }
 async function learnFacts(facts) {
   const added = [];
@@ -1905,13 +1934,7 @@ async function pruneLogs() {
 }
 const consoleError = console.error.bind(console);
 console.error = (...a) => { consoleError(...a); if (!String(a[0]).startsWith('[')) logLine('error', redact(a.map((x) => (x instanceof Error ? x.stack : String(x))).join(' ')).slice(0, 2000)); };
-// Node exits on an unhandled rejection by default; one stray promise shouldn't take the agent down.
-process.on('unhandledRejection', (e) => console.error('unhandled rejection:', e));
-process.on('uncaughtException', (e, origin) => {
-  console.error(`uncaught exception (${origin}):`, e);
-  // A sync throw leaves state unknown; exit after the log line lands so the app restarts us cleanly.
-  setTimeout(() => process.exit(1), 200);
-});
+// Global uncaughtException / unhandledRejection handlers are registered once at top of sidekick.mjs (lines 143-150).
 // One line per request in ~/Jarvis/Data/usage.jsonl: token counts and timings only, never what was said.
 const USAGE_FILE = path.join(DATA_DIR, 'usage.jsonl');
 const usageToday = { day: '', requests: 0, tokens: 0 };
@@ -1948,6 +1971,7 @@ async function readyAgent({ quiet = false } = {}) {
   await resumed;
   await voiceKeysLoaded;
   await refreshAuth({ cached: true });
+  if (config.provider === 'local' && !getModel(config.model)) await syncLocal();
   if (!ensureModel()) { if (!quiet) openPanel('model'); return 'Sign in to an AI provider first: I opened the Model page for you. Then ask me again!'; }
   if (config.provider === 'local') {
     if (!getModel(config.model)) await syncLocal();
@@ -2049,6 +2073,16 @@ const ghostHands = createGhostHands({
   emit: (msg) => ui(msg),
   onExecute: async (item) => {
     if (item.kind === 'url' && item.payload?.url) {
+      const lv = checkLink(item.payload.url);
+      if (lv.level !== SAFE) {
+        say(`Blocked unsafe link: ${lv.reason}`, 'concerned');
+        return { ok: false, error: lv.reason };
+      }
+      const ev = permissions.evaluate({ kind: 'site', target: item.payload.url, actionKind: 'act' });
+      if (!ev.allowed) {
+        say(ev.reason, 'concerned');
+        return { ok: false, error: ev.reason };
+      }
       openUrl(item.payload.url);
       say(`Approved: ${item.title}.`, 'happy');
       return { ok: true };
@@ -2061,21 +2095,29 @@ const ghostHands = createGhostHands({
   },
 });
 
-// Gentle 0-VRAM Time-Machine diff watcher (logs window title diffs every 25s, skips sensitive apps).
+// Gentle 0-VRAM Time-Machine diff watcher (logs actual foreground window title diffs every 25s, skips sensitive apps).
 const tmInterval = setInterval(async () => {
   if (config.timeMachine === false || config.screenHidden) return;
   try {
-    const wins = await listBackgroundWindows();
-    if (wins[0]) timeMachine.record({ app: wins[0].app, title: wins[0].title, kind: 'window' });
+    const fr = await frontData().catch(() => null);
+    if (fr?.app && fr?.title) {
+      timeMachine.record({ app: fr.app, title: fr.title, kind: 'window' });
+    } else {
+      const wins = await listBackgroundWindows();
+      if (wins[0]) timeMachine.record({ app: wins[0].app, title: wins[0].title, kind: 'window' });
+    }
   } catch {}
 }, 25_000);
 tmInterval.unref?.();
 
-// Gentle 0-VRAM Clipboard Alchemist watcher (Windows CPU-only, auto-scrubs secrets/keys/cards, pauses when sleeping).
+// Gentle 0-VRAM Clipboard Alchemist watcher (Windows CPU-only, UTF-8 safe, inflight guarded, pauses when sleeping).
 let lastClipText = '';
+let clipInflight = false;
 const clipInterval = setInterval(() => {
-  if (process.platform !== 'win32' || config.clipboardAlchemist === false || orbParked || busy || onboarding) return;
-  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Clipboard -Format Text -ErrorAction SilentlyContinue'], { timeout: 1500, windowsHide: true, maxBuffer: 64 * 1024 }, (err, stdout) => {
+  if (process.platform !== 'win32' || config.clipboardAlchemist === false || orbParked || busy || onboarding || clipInflight) return;
+  clipInflight = true;
+  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-Clipboard -Format Text -ErrorAction SilentlyContinue'], { timeout: 1500, windowsHide: true, maxBuffer: 64 * 1024 }, (err, stdout) => {
+    clipInflight = false;
     if (err || !stdout) return;
     const txt = String(stdout).trim();
     if (!txt || txt === lastClipText) return;
@@ -2093,6 +2135,8 @@ async function runCouncilDebate(topic) {
   const cId = activity.asked(`Council: ${cleanTopic}`, { model: 'Multi-Avatar Council', look: 'Council' });
   ui({ kind: 'council_event', phase: 'start', topic: cleanTopic });
   try {
+    const notReady = await readyAgent({ quiet: true });
+    if (notReady) throw new Error(notReady);
     const { system: cSys, text: cTxt } = buildCouncilPrompt(cleanTopic, userName);
     const { text: raw } = await oneShot({ ...(await sideRoute()), system: cSys, text: cTxt });
     const parsed = parseCouncilResponse(raw, cleanTopic);
@@ -2112,15 +2156,15 @@ async function runCouncilDebate(topic) {
 const vision = createVisionBuffer({
   capture: async () => {
     if (!HANDS_OK || config.screenHidden) return null;
-    const f = path.join(os.tmpdir(), `catalaize-v1-${process.pid}.jpg`);
+    const f = path.join(os.tmpdir(), `catalaize-v1-${process.pid}-${randomBytes(2).toString('hex')}.jpg`);
     try {
-      await hands('screenshot', 'front', f);
-      await fitImage(f);
+      const cap = await hands('capture', f, 'front', '1568');
+      if (MAC && !cap?.pixels) await fitImage(f);
       const data = await fs.readFile(f);
       return { data, mediaType: 'image/jpeg' };
     } catch { return null; } finally { fs.unlink(f).catch(() => {}); }
   },
-  frontWindow: () => frontNow().catch(() => null),
+  frontWindow: () => frontData().catch(() => null),
   isAllowed: () => !!config.liveVision && !config.screenHidden,
   intervalMs: 1000,
 });
@@ -2160,9 +2204,17 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         return;
       }
       if (mac.kind === 'run_macro') {
+        const safeOpenUrl = (u) => {
+          const isWeb = /^https?:\/\//i.test(u);
+          if (isWeb && checkLink(u).level !== SAFE) throw new Error(`Blocked unsafe macro URL: ${u}`);
+          const ev = permissions.evaluate({ kind: isWeb ? 'site' : 'app', target: u, actionKind: 'act' });
+          if (!ev.allowed) throw new Error(ev.reason);
+          openUrl(u);
+        };
         const mRes = await macroStore.executeMacro(mac.macro, {
-          openUrl: (u) => openUrl(u),
-          runPrompt: (p) => enqueue(p),
+          openUrl: safeOpenUrl,
+          sendMediaKey,
+          runPrompt: (p) => { void enqueue(p); }, // non-blocking so prompt() queue never self-deadlocks!
         });
         speakLine(mRes.reply || 'Macro complete.', mRes.ok ? 'happy' : 'concerned');
         panel();
@@ -2186,18 +2238,27 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (fp) {
       const t0 = Date.now();
       const fpId = activity.asked(turnWords, { model: 'Instant Local', look: lookName() });
-      const res = await executeFastPath(fp, { openUrl: (u) => openUrl(u) }).catch((e) => ({ ok: false, reply: e?.message || 'Could not complete that action.' }));
+      const fpOpen = (u) => {
+        const isWeb = /^https?:\/\//i.test(u);
+        if (isWeb && checkLink(u).level !== SAFE) throw new Error(`Blocked unsafe link: ${u}`);
+        const ev = permissions.evaluate({ kind: isWeb ? 'site' : 'app', target: u, actionKind: 'act' });
+        if (!ev.allowed) throw new Error(ev.reason);
+        openUrl(u);
+      };
+      const res = await executeFastPath(fp, { openUrl: fpOpen }).catch((e) => ({ ok: false, reply: e?.message || 'Could not complete that action.' }));
       // If Macro Recording is active, record executed URL/media actions automatically!
+      const fpItems = fp.kind === 'multi' ? fp.steps : [fp];
       if (macroStore.isRecording()) {
-        const items = fp.kind === 'multi' ? fp.steps : [fp];
-        for (const st of items) {
+        for (const st of fpItems) {
           if (st.kind === 'url' && st.url) macroStore.recordStep({ kind: 'url', target: st.url, label: st.tool || st.url });
           else if (st.kind === 'media' && st.action) macroStore.recordStep({ kind: 'media', target: st.action, label: st.tool || st.action });
         }
       }
-      // Also log opened URLs to local Time-Machine Recall!
-      if (config.timeMachine !== false && fp.url) {
-        timeMachine.record({ app: 'Catalaize', title: fp.tool || turnWords, url: fp.url, kind: 'action' });
+      // Also log opened URLs (single & compound) to local Time-Machine Recall!
+      if (config.timeMachine !== false) {
+        for (const st of fpItems) {
+          if (st.url) timeMachine.record({ app: 'Catalaize', title: st.tool || turnWords, url: st.url, kind: 'action' });
+        }
       }
       const ms = Date.now() - t0;
       if (res.tool) activity.noteTool(fpId, res.tool, !res.ok);
@@ -2230,6 +2291,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       holdWake(true);
       const v = VOICE_ON() ? speech.start() : (speech.stop(), null);
       turnVoice = v;
+      let visOk = false;
       try {
         await drawTool.execute({ target: 'front', beats: vis.beats }, { toolCallId: `vis-${visTurn}` });
         if (v) { v.end(); } else { say(vis.narration, 'happy'); }
@@ -2244,8 +2306,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (flow.stay && config.voice !== false && !config.micMuted) {
           ui({ kind: 'convo_listen', windowSecs: flow.windowSecs, topic: 'visual_lesson', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', lang: config.voiceLang || 'auto' });
         }
+        visOk = true;
       } catch (e) {
         logLine('instant_visual_fallback', { id: vis.id, error: String(e?.message || e) });
+        activity.answered(visId, '', { ms: Date.now() - t0, error: String(e?.message || e) });
         v?.abort?.();
       } finally {
         busy = false;
@@ -2253,7 +2317,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         setTimeout(() => { if (!busy) holdWake(false); }, 1200);
         panel();
       }
-      return;
+      if (visOk) return;
     }
   }
   nextMessageLearn(turnWords);
@@ -2270,12 +2334,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (!image && !config.screenHidden && wantsScreenLook) {
       const latest = config.liveVision ? vision.latest({ maxAgeMs: 4000 }) : null;
       if (latest) {
-        image = { type: 'image', data: latest.data, mimeType: latest.mediaType };
+        image = { type: 'image', data: latest.data, mediaType: latest.mediaType || 'image/jpeg' };
       } else if (HANDS_OK) {
-        const snapFile = path.join(os.tmpdir(), `catalaize-frame-${Date.now()}-${process.pid}.jpg`);
+        const snapFile = path.join(os.tmpdir(), `catalaize-frame-${Date.now()}-${process.pid}-${randomBytes(2).toString('hex')}.jpg`);
         try {
-          await hands('screenshot', 'front', snapFile);
-          await fitImage(snapFile);
+          const cap = await hands('capture', snapFile, 'front', '1568');
+          if (MAC && !cap?.pixels) await fitImage(snapFile);
           image = await imageBlock(snapFile, 'image/jpeg');
         } catch {} finally { fs.unlink(snapFile).catch(() => {}); }
       }
@@ -2316,7 +2380,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
   desk.started(news);
   if (notReady) return say(notReady, 'concerned');
-  const runAgent = agent, runProvider = config.provider, runModel = config.model;
+  const runAgent = agent, runProvider = config.provider, runModel = config.model, runSession = session;
   let retryNext = null;
   busy = true; quiet = false; autoTurn = null;
   saidPending = true; clearTimeout(saidCap); stir();
@@ -2338,7 +2402,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
-  let stalled = false, watch = null, learnAfter = false;
+  let stalled = false, watch = null, learnAfter = false, doneWriting = () => {};
   try {
     // Voice: a short first line before a tool ("On it, checking Paris.") is a beat: it's spoken, but not
     // shown, so the card or bubble starts with the answer. It shows after all if no tool follows.
@@ -2392,7 +2456,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because })}` : toAgent;
     const visualDir = turnWords && wantsVisualExplanation(turnWords) ? `\n${visualDirectorPrompt(lookName())}` : '';
     const wbNote = turnWords && isWhiteboardRequest(turnWords) ? `\n(${whiteboardSystemNote(lookName(), '#ffd644')})` : '';
-    const hotCtx = turnWords && config.speculativeOn !== false ? await speculative.consumeHotContext(turnWords).catch(() => null) : null;
+    const hotCtx = turnWords && config.speculativeOn !== false && config.xrayPeek !== false && !config.screenHidden ? await speculative.consumeHotContext(turnWords).catch(() => null) : null;
     const hotBlock = hotCtx?.summary ? `\n${hotCtx.summary}` : '';
     const deepVault = turnWords ? profileVault.queryDeepSlice(turnWords) : '';
     const vaultBlock = deepVault ? `\n${deepVault}` : '';
@@ -2404,7 +2468,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     lastReply = ''; lastFailed = false; lastInput = null;
     let fresh = false; // the reply that matters is the last turn's text (after any tool calls)
     let writing = null; // the beat timer while a tool call is being written
-    const doneWriting = () => { clearTimeout(writing); writing = null; };
+    doneWriting = () => { clearTimeout(writing); writing = null; };
     // Nothing back from the model for a long while (a hung connection, Claude Code retrying out of sight): give up
     // and say so, instead of waiting silently forever with every later request queued behind it.
     // An agent request's words wait until it's clear whether an agent launched: then they're dropped (the launch is
@@ -2526,10 +2590,13 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (controller.signal.aborted) voice?.abort(); else { spoken?.flush(); voice?.end(); }
     // A usage limit: note when it resets, and carry the request on with the next model that's free. The next model
     // opens its reply by saying so (the handoff note), so they're told in its own voice.
-    const lim = controller.signal.aborted || stalled || runProvider === 'local' || !(config.hybrid || config.backups) ? null : limitFrom(err);
+    const isLoopbackRun = runProvider === 'local' && isLoopbackUrl(serverFor(servers(), runModel)?.baseUrl);
+    const lim = controller.signal.aborted || stalled || isLoopbackRun || !(config.hybrid || config.backups) ? null : limitFrom(err);
     if (lim) {
       // A model that's gone from the account is skipped on its own; anything else takes its whole platform out for a while.
-      limits.mark(lim.kind === 'missing' ? `${runProvider}:${runModel}` : runProvider, lim.until, lim.kind);
+      const localSrvId = runProvider === 'local' ? parseLocalModelId(runModel ?? '')?.endpointId : null;
+      const limitKey = lim.kind === 'missing' ? `${runProvider}:${runModel}` : localSrvId ? `local:${localSrvId}` : runProvider;
+      limits.mark(limitKey, lim.until, lim.kind);
       logLine('limit', { provider: runProvider, model: runModel, kind: lim.kind, until: lim.until });
       if (retryCount < 2 && firstFree(chainOrder(), limits).pick) {
         retryNext = { text, image, note, byVoice, listenAfter, news, info: { text, from: modelName(runModel), untilText: untilWords(lim.until), kind: lim.kind, count: retryCount + 1 } };
@@ -2543,14 +2610,18 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (actId) activity.answered(actId, lastReply, { error: msg });
       ui({ kind: 'agent', e: { type: 'error', message: msg, speech: voice?.id ?? null } });
     }
+    if (!voice || controller.signal.aborted) holdWake(false);
   } finally {
+    doneWriting?.();
+    trail.end();
+    ink.endRequest();
     watch?.stop();
     busy = false; turnVoice = null; turnImage = null;
     stir(); saidCap = setTimeout(() => { saidPending = false; stir(); }, 90_000);
     // A tool cut off by Stop never reports back: end its tag too, or the Sidekick kept showing it ("looking at
     // CapCut") on every later request, with their own tags queued behind it.
     for (const id of activity.stopped()) ui({ kind: 'agent', e: { type: 'tool_end', id, isError: true } });
-    syncSession(runAgent);
+    if (session === runSession) syncSession(runAgent);
     // This request's turns, once they're in the session: the skill pass may learn from them (after their next message).
     if (learnAfter && session) { const from = session.messages.findLastIndex((m) => m.role === 'user'); if (from >= 0) queueLearn(session.messages.slice(from), [...skillsUsed]); }
     if (stalled && agent === runAgent) agent = null; // the next request starts on a fresh connection, from the saved conversation
@@ -2766,13 +2837,16 @@ function previewLookVoice(lookId) {
     const sp = speech.start();
     if (sp) { sp.say(sample); sp.end(); played = true; }
   } else if (speech.checkKokoro().ok) {
-    // Active cloud provider has no key yet: temporarily preview via built-in free Offline Kokoro!
+    // Active cloud provider has no key yet: preview with a one-shot Kokoro instance without mutating speech.provider or keys!
     const v = config.kokoroVoices?.[lookId] ?? KOKORO_LOOK_VOICES[lookId] ?? KOKORO_DEFAULT_VOICE;
-    speech.setProvider('kokoro');
-    speech.setKokoroVoice(v);
-    speech.setKokoroSpeed?.(kokoroSpeed());
-    const sp = speech.start();
-    if (sp) { sp.say(sample); sp.end(); played = true; }
+    const pid = `prev-${Date.now()}`;
+    const kv = new KokoroLocalVoice({
+      voice: v, speed: kokoroSpeed(),
+      onAudio: (pcm, rate) => ui({ kind: 'speech', id: pid, rate, pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64') }),
+      onEnd: () => ui({ kind: 'speech', id: pid, end: true }),
+      onError: () => ui({ kind: 'speech', id: pid, end: true }),
+    });
+    kv.say(sample); kv.end(); played = true;
   }
   panelNote(played ? `Playing ${name}: “${sample}”` : `Voice preview unavailable — check Voice & Speech settings.`, !played);
 }
@@ -2796,7 +2870,7 @@ async function setReplies(mode) {
 // A line from the app itself (not the model), shown and spoken.
 function speakLine(text, mood = 'happy') {
   say(text, mood);
-  const v = config.replies === 'voice' ? speech.start() : null;
+  const v = VOICE_ON() ? speech.start() : null;
   if (v && onboarding) guideVoices.add(v.id); // heard in the setup guide, where it was switched on
   if (v) { v.say(text); v.end(); }
 }
@@ -2831,12 +2905,22 @@ async function setTts(id) {
 function testKokoroVoice(sample = `Hello! I'm ${lookName()}, speaking offline with Kokoro.`) {
   const st = speech.checkKokoro();
   if (!st.ok) { panelNote(st.message || 'Offline Kokoro is not ready yet.', true); return; }
-  const prevProv = speech.provider;
-  if (prevProv !== 'kokoro') aimSpeaker('kokoro');
-  else { speech.setKokoroVoice(kokoroVoice()); speech.setKokoroSpeed?.(kokoroSpeed()); }
   panelNote(`Playing Kokoro voice (${KOKORO_VOICES.find((x) => x.id === kokoroVoice())?.name ?? kokoroVoice()} · ${kokoroSpeed()}x)…`);
-  const sp = speech.start();
-  if (sp) { sp.say(sample); sp.end(); }
+  if (speech.provider === 'kokoro') {
+    speech.setKokoroVoice(kokoroVoice()); speech.setKokoroSpeed?.(kokoroSpeed());
+    const sp = speech.start();
+    if (sp) { sp.say(sample); sp.end(); }
+    return;
+  }
+  // Preview via standalone KokoroLocalVoice so active Fish/Gemini/SAPI/Custom provider & keys stay untouched!
+  const pid = `ktest-${Date.now()}`;
+  const kv = new KokoroLocalVoice({
+    voice: kokoroVoice(), speed: kokoroSpeed(),
+    onAudio: (pcm, rate) => ui({ kind: 'speech', id: pid, rate, pcm: Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64') }),
+    onEnd: () => ui({ kind: 'speech', id: pid, end: true }),
+    onError: (e) => { ui({ kind: 'speech', id: pid, end: true }); panelNote(`Kokoro voice error: ${e?.message || 'synthesis failed'}`, true); },
+  });
+  kv.say(sample); kv.end();
 }
 
 function setKokoroVoice(v) {
@@ -3102,7 +3186,8 @@ async function checkUpdates(manual = false) {
       const assets = Array.isArray(r.assets) ? r.assets : [];
       const winUpd = assets.find((a) => /windows.*update\.exe$/i.test(a.name));
       const winSetup = assets.find((a) => /windows.*setup\.exe$/i.test(a.name));
-      const macDmg = assets.find((a) => /macos.*\.dmg$/i.test(a.name));
+      const macDmg = assets.find((a) => (process.arch === 'arm64' ? /macos-arm64\.dmg$/i : /macos-x64\.dmg$/i).test(a.name))
+        || assets.find((a) => /macos.*\.dmg$/i.test(a.name));
       const linApp = assets.find((a) => /linux.*\.AppImage$/i.test(a.name));
       const pick = process.platform === 'win32' ? (winUpd || winSetup) : process.platform === 'darwin' ? macDmg : linApp;
       return {
@@ -3611,7 +3696,7 @@ function panelState() {
       role: (config.profile?.role || '').trim(),
       bio: (config.profile?.bio || '').trim(),
       color: config.profile?.color || '#ffd644',
-      avatarId: config.profile?.avatarId || 'cyber-core',
+      avatarId: config.profile?.avatarId || 'apex-catalyst',
       avatarImage: config.profile?.avatarImage || '',
       createdAt: config.profile?.createdAt || null,
     },
@@ -3674,10 +3759,9 @@ let langInfo = null; // what the voice helper settled on for it: { id, engine, o
 // speech model (in Live the helper has no takes; its wake word opens a call, live_wake).
 const liveTalk = () => MAC && voiceModeOf(config) === 'live';
 const voiceConfig = () => {
-  // On Windows, Catalaize uses its built-in Offline Whisper Small + live Web Speech wake-word watcher directly
-  // via host.js (zero 670 MB legacy Parakeet download!). Keep legacy voice helper disabled on win32.
+  // On Windows, Classic STT uses bundled Whisper Small + Web Speech via host.js; keep native helper enabled for Gemini Live capture.
   const payload = { type: 'voice_config', enabled: VOICE_OK && (liveTalk() || (config.voice && voiceReady())), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !config.micMuted && !!config.wakeWord, wakeName: wakeName(config), lang: MAC ? speechLangId() : 'auto', live: voiceModeOf(config) === 'live' };
-  if (process.platform === 'win32' || config.micMuted) payload.enabled = false;
+  if ((process.platform === 'win32' && voiceModeOf(config) !== 'live') || config.micMuted) payload.enabled = false;
   send(payload);
   // Push real hands-free Wake Word config to the desktop overlay (host.js) so "Hey Jarvis" / "Hello Sarah" works on Windows!
   ui({
@@ -3965,7 +4049,7 @@ async function onMenu(id, via) {
   else if (id.startsWith('local:remove:')) removeServer(id.slice(13));
   else if (id.startsWith('size:') && SIZES.some(([s]) => s === id.slice(5))) { config.size = id.slice(5); saveConfig(); ui({ kind: 'size', size: config.size }); menu(); }
   else if (id.startsWith('pixelstyle:')) { config.pixelStyle = id.slice(11) === 'dots' ? 'dots' : 'squares'; saveConfig(); ui({ kind: 'pixel_style', style: config.pixelStyle }); menu(); }
-  else if (id === 'restspot:bottom-left' || id === 'restspot:top-center') { config.restSpot = id.slice(9); saveConfig(); menu(); }
+  else if (id === 'restspot:bottom-left' || id === 'restspot:top-center') { config.restSpot = id.slice(9); saveConfig(); ui({ kind: 'rest_spot', spot: config.restSpot }); menu(); }
   else if (id === 'dock:rest') applyPrivacyAction('restCorner');
   else if (id === 'dock:cursor') applyPrivacyAction('comeBack');
   else if (id === 'livevision') {
@@ -4147,6 +4231,7 @@ async function onMenu(id, via) {
     panelNote(config.forceAllModels ? 'Force-unlocked all models across every connected API key!' : 'Restored compatibility filtering for Default models.');
   }
   else if (id.startsWith('force_model:')) {
+    routeBack();
     const spec = id.slice(12);
     const sep = spec.indexOf(':');
     if (sep > 0) {
@@ -4187,7 +4272,14 @@ async function onMenu(id, via) {
   else if (id === 'macro:record') { const r = macroStore.startRecording(''); panelNote(`Recording macro "${r.name}" — perform actions or say Stop recording.`); panel(); }
   else if (id === 'macro:stop') { const s = macroStore.stopRecording(''); panelNote(s?.saved ? `Saved macro "${s.macro.name}" (${s.macro.steps.length} steps).` : 'Recording stopped (no steps captured).'); panel(); }
   else if (id.startsWith('macro:run:')) {
-    const res = await macroStore.executeMacro(id.slice(10), { openUrl: (u) => openUrl(u), runPrompt: (p) => enqueue(p) });
+    const safeOpenUrl = (u) => {
+      const isWeb = /^https?:\/\//i.test(u);
+      if (isWeb && checkLink(u).level !== SAFE) throw new Error(`Blocked unsafe macro URL: ${u}`);
+      const ev = permissions.evaluate({ kind: isWeb ? 'site' : 'app', target: u, actionKind: 'act' });
+      if (!ev.allowed) throw new Error(ev.reason);
+      openUrl(u);
+    };
+    const res = await macroStore.executeMacro(id.slice(10), { openUrl: safeOpenUrl, sendMediaKey, runPrompt: (p) => { void enqueue(p); } });
     panelNote(res.reply || 'Macro complete.', !res.ok); panel();
   }
   else if (id.startsWith('macro:del:')) { macroStore.remove(id.slice(10)); panelNote('Macro removed.'); panel(); }
@@ -4506,7 +4598,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       role: String(p.role ?? prev.role ?? '').trim().slice(0, 80),
       bio: String(p.bio ?? prev.bio ?? '').trim().slice(0, 400),
       color: /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? '')) ? p.color : (prev.color || '#ffd644'),
-      avatarId: typeof p.avatarId === 'string' && /^[a-z0-9-]{2,32}$/.test(p.avatarId) ? p.avatarId : (prev.avatarId || 'cyber-core'),
+      avatarId: typeof p.avatarId === 'string' && /^[a-z0-9-]{2,32}$/.test(p.avatarId) ? p.avatarId : (prev.avatarId || 'apex-catalyst'),
       avatarImage: safeAvatarImg,
       createdAt: prev.createdAt || Date.now(),
     };
@@ -4520,18 +4612,21 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     config.onboarded = true; config.setupVersion = SETUP_VERSION;
     if (m.profile && typeof m.profile === 'object') {
       const p = m.profile;
+      const prev = config.profile || {};
       config.profile = {
-        name: String(p.name ?? '').trim().slice(0, 60),
-        handle: String(p.handle ?? '').trim().slice(0, 40),
-        role: String(p.role ?? '').trim().slice(0, 80),
-        bio: String(p.bio ?? '').trim().slice(0, 400),
-        color: /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? '')) ? p.color : '#ffd644',
-        createdAt: config.profile?.createdAt || Date.now(),
+        name: String(p.name ?? prev.name ?? '').trim().slice(0, 60),
+        handle: String(p.handle ?? prev.handle ?? '').trim().slice(0, 40),
+        role: String(p.role ?? prev.role ?? '').trim().slice(0, 80),
+        bio: String(p.bio ?? prev.bio ?? '').trim().slice(0, 400),
+        color: /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? '')) ? p.color : (prev.color || '#ffd644'),
+        avatarId: prev.avatarId || 'apex-catalyst',
+        avatarImage: prev.avatarImage || '',
+        createdAt: prev.createdAt || Date.now(),
       };
     }
     saveConfig(); agentStale = true; menu();
     ui({ kind: 'dock', where: 'cursor', wave: true });
-    panelNote(`Welcome to Catalaize 2.0, ${config.profile?.name || userName}!`);
+    panelNote(`Welcome to Catalaize, ${config.profile?.name || userName}!`);
   } else if (m.type === 'panel_open_win_settings') {
     const target = m.page === 'mic' ? 'ms-settings:privacy-microphone' : 'ms-settings:appsfeatures';
     if (process.platform === 'win32') winOpen(target).catch(() => {});
@@ -4552,7 +4647,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       saveConfig(); syncOrbHud(); menu();
       ui({ kind: 'orb_feedback', kindTag: next === 'voice' ? 'live' : 'text' });
     } else if (m.action === 'sleep') {
-      orbParked = true; ui({ kind: 'dock', where: 'bottom-left' }); syncOrbHud(); panel();
+      orbParked = true; ui({ kind: 'dock', where: restSpotNow() }); syncOrbHud(); panel();
     } else if (m.action === 'wake') {
       orbParked = false; ui({ kind: 'dock', where: 'center-bottom', wave: true }); syncOrbHud(); panel();
     } else if (m.action === 'toggle_screen') {
@@ -4769,7 +4864,15 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (m.type === 'panel_ask' && typeof m.text === 'string' && m.text.trim()) {
     const q = m.text.trim().slice(0, 4000);
     if (!maybePrivacyCommand(q, { spoken: false })) enqueue(q, { interrupt: true });
+  } else if (m.type === 'speech_stop') {
+    speech.stop();
+  } else if (m.type === 'hotkey_talk_cancel') {
+    if (voiceBusy) { voiceBusy = false; hotkeyDownAt = 0; ui({ kind: 'local_listen_stop' }); }
   } else if (m.type === 'hotkey_talk') {
+    if (config.micMuted || config.voice === false) {
+      if (voiceBusy) { voiceBusy = false; hotkeyDownAt = 0; ui({ kind: 'local_listen_stop' }); }
+      return;
+    }
     // Quick tap toggles continuous LIVE streaming voice (acts on every phrase side-by-side as you speak!);
     // holding >= 450ms and releasing works as classic push-to-talk.
     const nowMs = Date.now();
@@ -4782,10 +4885,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         ui({ kind: 'dock', where: 'center-bottom', label: 'LISTENING LIVE…', wave: false });
         syncOrbHud();
         if (panelOpen) panel();
-        if (config.voice !== false && !config.micMuted) {
-          interruptQuietly('listening'); speech.stop();
-          ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', continuous: true, lang: config.voiceLang && config.voiceLang !== 'auto' ? config.voiceLang : '' });
-        }
+        interruptQuietly('listening'); speech.stop();
+        ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', continuous: true, lang: config.voiceLang || 'auto' });
       }
     } else if (m.down) {
       if (voiceBusy && !hotkeyDownAt) {
@@ -4797,10 +4898,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         ui({ kind: 'dock', where: 'center-bottom', label: 'LISTENING LIVE…', wave: false });
         syncOrbHud();
         if (panelOpen) panel();
-        if (config.voice !== false && !config.micMuted) {
-          interruptQuietly('listening'); speech.stop();
-          ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', continuous: true, lang: config.voiceLang && config.voiceLang !== 'auto' ? config.voiceLang : '' });
-        }
+        interruptQuietly('listening'); speech.stop();
+        ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', continuous: true, lang: config.voiceLang || 'auto' });
       }
     } else {
       // Key released: if it was a quick tap (<450ms), STAY in continuous LIVE streaming mode!
@@ -4815,7 +4914,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (m.type === 'local_stt_interim' && typeof m.text === 'string' && m.text.trim()) {
     // Parallel Speculative Pre-Compilers: compile visual diagrams + X-Ray background docs WHILE the user is still speaking!
     visualPrecompiler.feedInterim(m.text.trim());
-    if (config.speculativeOn !== false) speculative.feedInterim(m.text.trim());
+    if (config.speculativeOn !== false && config.xrayPeek !== false && !config.screenHidden) speculative.feedInterim(m.text.trim());
   } else if (m.type === 'doc_scan_stop') {
     docScanAbort?.abort();
   } else if (m.type === 'ghost_decision' && m.id) {
@@ -4846,20 +4945,36 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     agentStale = true;
     panel();
   } else if (m.type === 'local_stt_text' && typeof m.text === 'string' && m.text.trim()) {
+    if (config.micMuted) return;
     const spoken = m.text.trim();
     const steer = detectMidTurnSteer(spoken, { isBusy: busy });
-    if (!maybePrivacyCommand(spoken, { spoken: true })) enqueue(steer ? `${steer.directive}\n${steer.note}` : spoken, { byVoice: true, interrupt: true });
+    if (!maybePrivacyCommand(spoken, { spoken: true })) {
+      if (steer && busy && agent?.running && agentRoute === 'api' && typeof agent.steer === 'function') {
+        agent.steer({ role: 'user', content: steer.directive });
+      } else {
+        enqueue(steer ? steer.directive : spoken, { byVoice: true, interrupt: true });
+      }
+    }
   } else if (m.type === 'local_stt_audio' && typeof m.wav === 'string' && m.wav.length > 64) {
+    if (config.micMuted) return;
     const keepLive = !!m.streaming;
     (async () => {
-      const tmpWav = path.join(os.tmpdir(), `catalaize-stt-${Date.now()}-${process.pid}.wav`);
+      const tmpWav = path.join(os.tmpdir(), `catalaize-stt-${Date.now()}-${process.pid}-${randomBytes(3).toString('hex')}.wav`);
       try {
         await fs.writeFile(tmpWav, Buffer.from(m.wav, 'base64'));
         const text = await transcribeWhisperSmall(tmpWav, { language: config.voiceLang || 'auto' });
         if (text && text.trim()) {
-          ui({ kind: 'voice', type: 'final', text: text.trim() });
+          const spoken = text.trim();
+          ui({ kind: 'voice', type: 'final', text: spoken });
           if (!keepLive) ui({ kind: 'voice', type: 'state', state: 'idle' });
-          if (!maybePrivacyCommand(text.trim(), { spoken: true })) enqueue(text.trim(), { byVoice: true, interrupt: true });
+          const steer = detectMidTurnSteer(spoken, { isBusy: busy });
+          if (!maybePrivacyCommand(spoken, { spoken: true })) {
+            if (steer && busy && agent?.running && agentRoute === 'api' && typeof agent.steer === 'function') {
+              agent.steer({ role: 'user', content: steer.directive });
+            } else {
+              enqueue(steer ? steer.directive : spoken, { byVoice: true, interrupt: true });
+            }
+          }
         } else if (!keepLive) {
           ui({ kind: 'voice', type: 'state', state: 'idle', cancelled: true });
         }
@@ -5091,9 +5206,14 @@ setInterval(() => checkUpdates(), 6 * 3600_000);
 voiceConfig();
 refreshCodex(); // async probe so the crew's Codex slots count without blocking startup
 setTimeout(() => { if (tts().kokoro) warmKokoroCache(); }, 2500).unref?.();
-// First run (or Catalaize 2.0 setup never finished): the main Dashboard opens directly into the built-in
+// Clean up stale Catalaize-update-*.exe temp installers left from earlier silent updates
+fs.readdir(os.tmpdir()).then((files) => {
+  for (const f of files) {
+    if (/^Catalaize-update-.*\.exe$/i.test(f)) fs.unlink(path.join(os.tmpdir(), f)).catch(() => {});
+  }
+}).catch(() => {});
+// First run (or setup never finished): the main Dashboard opens directly into the built-in
 // interactive Onboarding Experience (zero duplicate windows).
-const SETUP_VERSION = 3;
 if (config.onboarded && (config.setupVersion ?? 0) < SETUP_VERSION) {
   config.onboarded = false; config.onboardStep = 0; saveConfig();
 }

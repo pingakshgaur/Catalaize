@@ -30,21 +30,22 @@ pub(crate) fn voice_binary() -> Option<PathBuf> {
 
 pub(crate) fn start_voice(app: &AppHandle) {
     let state = app.state::<Voice>();
-    if state.0.lock().unwrap().is_some() {
+    if lock_or_recover(&state.0).is_some() {
         return;
     }
     let Some(bin) = voice_binary() else {
         eprintln!("voice helper not found next to the app binary");
         return;
     };
-    let chord = app.state::<TalkChord>().0.lock().unwrap().join(",");
+    let voice_gen = VOICE_GEN.load(Ordering::SeqCst);
+    let chord = lock_or_recover(&app.state::<TalkChord>().0).join(",");
     let mut cmd = Command::new(bin);
     cmd.arg("--chord").arg(chord);
     if cfg!(target_os = "macos") {
-        let highlight = app.state::<HighlightChord>().0.lock().unwrap().join(",");
+        let highlight = lock_or_recover(&app.state::<HighlightChord>().0).join(",");
         cmd.arg("--highlight").arg(if highlight.is_empty() { "off".to_owned() } else { highlight });
     }
-    if let Some(dir) = app.state::<VoiceModel>().0.lock().unwrap().clone() {
+    if let Some(dir) = lock_or_recover(&app.state::<VoiceModel>().0).clone() {
         cmd.arg("--model").arg(dir);
     }
     // Debug builds: JARVIS_TEST_AUDIO=<wav> stands in for the microphone, to test talking with no mic (CI, Docker).
@@ -61,8 +62,15 @@ pub(crate) fn start_voice(app: &AppHandle) {
     };
     let stdout = child.stdout.take().expect("piped stdout");
     let pid = child.id();
-    let voice_gen = VOICE_GEN.load(Ordering::SeqCst);
-    *state.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+    {
+        let mut slot = lock_or_recover(&state.0);
+        if crate::sidecar::QUITTING.load(Ordering::SeqCst) || VOICE_GEN.load(Ordering::SeqCst) != voice_gen || slot.is_some() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        }
+        *slot = Some(child);
+    }
     let app = app.clone();
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -118,20 +126,24 @@ pub(crate) fn stop_voice(app: &AppHandle) {
         let _ = c.kill();
         let _ = c.wait();
     }
-    to_overlays(app, &json!({ "kind": "voice", "type": "state", "state": "idle" }));
+    if !crate::sidecar::QUITTING.load(Ordering::SeqCst) {
+        to_overlays(app, &json!({ "kind": "voice", "type": "state", "state": "idle" }));
+    }
 }
 
 pub(crate) fn to_voice(app: &AppHandle, msg: &Value) {
-    if let Some(child) = app.state::<Voice>().0.lock().unwrap().as_mut() {
+    if let Some(child) = lock_or_recover(&app.state::<Voice>().0).as_mut() {
         if let Some(stdin) = child.stdin.as_mut() {
             let _ = writeln!(stdin, "{msg}");
         }
     }
 }
 
-/// Tell the voice helper to drop a talk-chord press that turned out to be the show/hide shortcut.
+/// Tell the voice helper (and native talk watcher) to drop a talk-chord press that turned out to be a shortcut.
 fn cancel_voice(app: &AppHandle) {
+    crate::TALK_CANCELLED.store(true, Ordering::SeqCst);
     to_voice(app, &json!({ "cmd": "cancel" }));
+    to_sidecar(app, &json!({ "type": "hotkey_talk_cancel" }));
 }
 
 /// Show/hide shortcut (default ⌃⌥S): brings the sidekick forward, or sends it away if it's out.
@@ -158,8 +170,9 @@ pub(crate) fn init_hotkeys(app: &AppHandle) {
             let app2 = app.clone();
             let _ = app.run_on_main_thread(move || {
                 let panel = app2.get_webview_window(PANEL_LABEL).filter(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
-                if panel.is_some() {
-                    hide_panel(&app2, "esc");
+                if let Some(pw) = panel {
+                    // Delegate Escape to the panel page so tooltips, key inputs, shortcut recording, and armed confirms close first.
+                    let _ = pw.eval("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
                 } else {
                     to_overlays(&app2, &json!({ "kind": "esc" }));
                 }

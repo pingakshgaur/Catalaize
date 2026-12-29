@@ -3,7 +3,23 @@
 // so context is hot in RAM before the user even finishes their sentence.
 import { xrayPeek } from './xray.mjs';
 
-const SECRET_CLIP_RE = /(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|nvapi-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{12,}\.eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{10,}|\b(?:\d[ -]*?){13,16}\b)/;
+const SECRET_CLIP_RE = /(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{30,}|nvapi-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{12,}\.eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{10,})/;
+function hasCreditCard(text) {
+  const matches = String(text || '').match(/\b(?:\d[ -]?){13,19}\b/g);
+  if (!matches) return false;
+  for (const m of matches) {
+    const digits = m.replace(/\D/g, '');
+    if (digits.length < 13 || digits.length > 19) continue;
+    let sum = 0, alt = false;
+    for (let i = digits.length - 1; i >= 0; i--) {
+      let n = digits.charCodeAt(i) - 48;
+      if (alt) { n *= 2; if (n > 9) n -= 9; }
+      sum += n; alt = !alt;
+    }
+    if (sum % 10 === 0) return true;
+  }
+  return false;
+}
 
 const CODE_ERR_RE = /\b(Traceback \(most recent call last\)|SyntaxError|TypeError|ReferenceError|NullPointerException|UnhandledPromiseRejection|ERR_[A-Z0-9_]+|Exception in thread|panic:|Segmentation fault|at\s+\S+\.(?:js|mjs|ts|py|rs|java|cpp):\d+|EXIT=-?\d+)\b/;
 const MATH_RE = /(?:^|\s)(?:solve|integral|derivative|d\/dx|lim|∑|√|\d+\s*[\^*/+-]\s*\d+\s*=|\b[a-z]\s*\^\s*\d+\s*[+-])/i;
@@ -16,7 +32,7 @@ const FOREIGN_RE = /[\u0900-\u097F\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-
 export function classifyClipboard(rawText) {
   const text = String(rawText ?? '').trim();
   if (text.length < 14 || text.length > 16_000) return null;
-  if (SECRET_CLIP_RE.test(text)) return null;
+  if (SECRET_CLIP_RE.test(text) || hasCreditCard(text)) return null;
 
   const preview = text.replace(/\s+/g, ' ').slice(0, 72) + (text.length > 72 ? '…' : '');
 
@@ -167,7 +183,8 @@ export function createSpeculativeEngine({ timeMachine = null, home, onPreheat = 
     lastRaw = t;
     clearTimeout(timer);
     timer = setTimeout(() => {
-      inflight = runSpeculation(t).finally(() => { inflight = null; });
+      const p = runSpeculation(t).finally(() => { if (inflight === p) inflight = null; });
+      inflight = p;
     }, 160);
     timer.unref?.();
   }
@@ -176,13 +193,14 @@ export function createSpeculativeEngine({ timeMachine = null, home, onPreheat = 
   async function consumeHotContext(finalText) {
     clearTimeout(timer);
     if (inflight) await Promise.race([inflight, new Promise((r) => setTimeout(r, 250))]);
+    const t = String(finalText || '').trim();
     if (hot && Date.now() - hot.at <= 15_000) {
-      const out = hot;
+      const stillMatches = hot.kind === 'xray' ? DOC_TRIGGER_RE.test(t) : RECALL_TRIGGER_RE.test(t);
+      const out = stillMatches ? hot : null;
       hot = null;
-      return out;
+      if (out) return out;
     }
     // Quick on-demand check if user typed instead of speaking interim words
-    const t = String(finalText || '').trim();
     if (DOC_TRIGGER_RE.test(t) && /\b(background|edge|chrome|brave|pdf|open\s+window|without\s+switching|read\s+(?:out|my|the))\b/i.test(t)) {
       return await runSpeculation(t);
     }
