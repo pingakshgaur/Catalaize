@@ -57,7 +57,7 @@ function mountPanel(search = '') {
   $('#profile-btn').dispatchEvent(new page.Event('click'));
   await tick(30);
   const profText = $('#pane-profile').textContent;
-  assert.ok(profText.includes('Profile ·') && profText.includes('Master Feature Controls') && profText.includes('Re-run Onboarding Wizard'), 'Profile center renders account, feature controls & onboarding trigger');
+  assert.ok(profText.includes('Account & Avatar') && profText.includes('Living Dossier') && profText.includes('Quick Controls') && profText.includes('Re-run Onboarding'), 'Profile center renders account, dossier, feature controls & onboarding trigger');
 
   // 2b. Avatars & Style renders all 4 Orb Sizes (Small, Default, Large, Cursor-shaped) + Design & LED Style.
   $('#nav-appearance').dispatchEvent(new page.Event('click'));
