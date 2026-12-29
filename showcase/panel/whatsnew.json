@@ -7,7 +7,9 @@
         { "kind": "new", "title": "Beginner & Advanced Parameters", "text": "Plain-English presets by default plus Advanced sliders with hover tooltips on every one." },
         { "kind": "new", "title": "Live Test API Key Button", "text": "Test any Gemini, AIMLAPI, NVIDIA, Sarvam, or custom key before saving with live count." },
         { "kind": "new", "title": "Full Model Discovery & Force-Use", "text": "Extracts every live model from Gemini and AIMLAPI keys with 1-click Force-Use unlock." },
-        { "kind": "new", "title": "AIMLAPI & Sarvam AI Presets", "text": "Added 1-click AIMLAPI and Sarvam AI presets to Custom APIs for instant cloud setup." }
+        { "kind": "new", "title": "AIMLAPI & Sarvam AI Presets", "text": "Added 1-click AIMLAPI and Sarvam AI presets to Custom APIs for instant cloud setup." },
+        { "kind": "new", "title": "Orb Restart Update Button", "text": "Shows a clickable Restart button right above the hovering orb once an update is ready." },
+        { "kind": "fixed", "title": "Kokoro Multi-Sentence Crash Fix", "text": "Fixed Windows Kokoro TTS native crash (0xC0000409) by setting max-num-sentences=1." }
       ]
     },
     {

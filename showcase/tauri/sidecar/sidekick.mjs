@@ -177,7 +177,8 @@ const DEFAULTS = {
   restSpot: 'bottom-left', // calm resting perch: 'bottom-left' (hovering over taskbar) or 'top-center' (upper-center edge)
   restTimeoutMin: 5, // minutes of inactivity before gliding down to hover over bottom-left taskbar (default 5 min; 0 = Never)
   sttEngine: 'whisper', // 'whisper' (bundled offline Sherpa-ONNX Whisper Small) | 'webspeech' (Windows Web Speech / SAPI)
-  voiceLang: 'en', // strictly 'en' (English) or 'hi' (Hindi) — prevents Whisper/LLM Spanish/foreign drift
+  voiceLang: 'auto', // spoken input language: 'auto' (any language) or ISO-639-1 code ('en', 'hi', 'es', 'fr', ...)
+  speakLang: 'en', // streamlined AI speaking & reply language: 'en' (English), 'hi' (Hindi), or 'en-hi' (English + Hindi)
   roamMode: 'autonomous', // 'autonomous' (roams freely across the desktop on its own curiosity) | 'cursor' (classic cursor follower)
   orbActions: { rightClick: 'menu', middleClick: 'mute' }, // customizable mouse actions on the hovering orb
   profile: { name: '', handle: '', role: '', bio: '', color: '#ffd644', createdAt: null }, // local user account & profile
@@ -1175,7 +1176,7 @@ Filling something in from what you know about ${userName} ("fill this in", "base
 Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done.
 A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.
 Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} ${personaPromptBlock(config.look, config.personas)} In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments). All AI avatars inside Catalaize share the exact same unified brain, memory, skills, and context — switching avatars only changes the outer appearance, color, voice, and persona style.
-Language rule: ALWAYS reply strictly in English (or Hindi only if ${userName} speaks or writes in Hindi). NEVER reply in Spanish, Italian, French, Chinese, or any other language.
+Language rule: ${config.speakLang === 'hi' ? `ALWAYS reply and speak strictly in Hindi (Devanagari or Hinglish), even if ${userName} speaks another language.` : config.speakLang === 'en-hi' ? `ALWAYS reply strictly in English (or Hindi if ${userName} speaks or writes in Hindi). NEVER reply in Spanish, Italian, French, Chinese, or any other language.` : `ALWAYS reply and speak strictly in English, even if ${userName} speaks another language. NEVER reply in Spanish, Italian, French, Chinese, or any other language.`}
 Name apps and things the way ${userName} knows them (Gmail, the Downloads folder, "that button"), never your tools or steps (no "read_window", "act_in_app", "I'll take a screenshot").
 When you write as ${userName} (an email, a message, a post, a form answer), sound like them, plain and in their words, never like you: no cheekiness, emoji or tags in it.
 Their facts are theirs: never invent ${userName}'s details (a name, address, account, date, link, number, or who someone is) or fill in dummy data where theirs belongs. Use what they told you, what you remember and what's on screen; if something only they know is still missing, do the part that doesn't need it, then ask one short, bundled question for the rest. On a small ambiguity, take the likeliest reading and go.
@@ -2717,6 +2718,8 @@ async function installUpdate() {
       update.stagedPath = out;
       update.progress = 100;
       menu();
+      syncOrbHud();
+      ui({ kind: 'orb_update_ready', ready: true, version: update.available || '' });
       panelNote(`Catalaize v${update.available || 'latest'} downloaded & ready! Click "Restart to Apply" — no installer window will pop up.`);
       say(`Catalaize ${update.available || 'update'} is ready. Click Restart to Apply whenever you're ready.`, 'happy');
       return;
@@ -3139,7 +3142,8 @@ function panelState() {
     restTimeoutMin: Number.isFinite(Number(config.restTimeoutMin)) ? Number(config.restTimeoutMin) : 5,
     orbParked,
     sttEngine: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper',
-    voiceLang: config.voiceLang === 'hi' ? 'hi' : 'en',
+    voiceLang: typeof config.voiceLang === 'string' && /^(auto|[a-z]{2,3})$/i.test(config.voiceLang) ? config.voiceLang.toLowerCase() : 'auto',
+    speakLang: ['en', 'hi', 'en-hi'].includes(config.speakLang) ? config.speakLang : 'en',
     roamMode: config.roamMode === 'cursor' ? 'cursor' : 'autonomous',
     orbActions: { rightClick: config.orbActions?.rightClick || 'menu', middleClick: config.orbActions?.middleClick || 'mute' },
     onboarded: !!config.onboarded,
@@ -3214,6 +3218,8 @@ const syncOrbHud = () => ui({
   micMuted: !!config.micMuted,
   screenHidden: !!config.screenHidden,
   liveVoice: config.replies === 'voice',
+  updateReady: !!update.readyToRestart,
+  updateVersion: update.available || '',
 });
 
 // Progress goes to the setup guide often and to the tray menu now and then.
@@ -3349,9 +3355,16 @@ async function onMenu(id, via) {
     config.sttEngine = id.slice(4); saveConfig(); menu();
     panelNote(config.sttEngine === 'whisper' ? 'Speech recognition: Offline Whisper Small (bundled).' : 'Speech recognition: Windows Built-in Web Speech / SAPI.');
   }
-  else if (id === 'voicelang:en' || id === 'voicelang:hi') {
-    config.voiceLang = id.slice(10); saveConfig(); menu();
-    panelNote(config.voiceLang === 'hi' ? 'Voice language locked to Hindi (and English).' : 'Voice language locked to English (zero foreign drift).');
+  else if (id.startsWith('voicelang:')) {
+    const code = id.slice(10).toLowerCase();
+    if (code === 'auto' || /^[a-z]{2,3}$/.test(code)) {
+      config.voiceLang = code; saveConfig(); menu();
+      panelNote(code === 'auto' ? 'Spoken input set to Auto (any language).' : `Spoken input language set to ${code.toUpperCase()}.`);
+    }
+  }
+  else if (id === 'speaklang:en' || id === 'speaklang:hi' || id === 'speaklang:en-hi') {
+    config.speakLang = id.slice(10); saveConfig(); agentStale = true; menu();
+    panelNote(config.speakLang === 'hi' ? 'AI speaking language streamlined to Hindi.' : config.speakLang === 'en-hi' ? 'AI speaking language streamlined to English + Hindi.' : 'AI speaking language streamlined to English.');
   }
   else if (id === 'roam:autonomous' || id === 'roam:cursor') {
     config.roamMode = id.slice(5); saveConfig();
@@ -4024,6 +4037,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       config.size = nextId; saveConfig(); ui({ kind: 'size', size: nextId }); syncOrbHud();
       ui({ kind: 'orb_feedback', text: `SIZE: ${nextLabel.toUpperCase()}` });
       menu();
+    } else if (m.action === 'restart_update') {
+      ui({ kind: 'orb_update_ready', ready: false });
+      restartToApplyUpdate();
     } else if (m.action === 'open_dashboard') {
       send({ type: 'panel_show' });
     } else if (m.action === 'open_profile') {
@@ -4237,7 +4253,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         if (panelOpen) panel();
         if (config.voice !== false && !config.micMuted) {
           interruptQuietly('listening'); speech.stop();
-          ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', continuous: true, lang: config.voiceLang === 'hi' ? 'hi-IN' : 'en-US' });
+          ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', continuous: true, lang: config.voiceLang && config.voiceLang !== 'auto' ? config.voiceLang : '' });
         }
       }
     } else if (m.down) {
@@ -4252,7 +4268,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         if (panelOpen) panel();
         if (config.voice !== false && !config.micMuted) {
           interruptQuietly('listening'); speech.stop();
-          ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', continuous: true, lang: config.voiceLang === 'hi' ? 'hi-IN' : 'en-US' });
+          ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', continuous: true, lang: config.voiceLang && config.voiceLang !== 'auto' ? config.voiceLang : '' });
         }
       }
     } else {
@@ -4274,7 +4290,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       const tmpWav = path.join(os.tmpdir(), `catalaize-stt-${Date.now()}-${process.pid}.wav`);
       try {
         await fs.writeFile(tmpWav, Buffer.from(m.wav, 'base64'));
-        const text = await transcribeWhisperSmall(tmpWav, { language: config.voiceLang === 'hi' ? 'hi' : 'en' });
+        const text = await transcribeWhisperSmall(tmpWav, { language: config.voiceLang || 'auto' });
         if (text && text.trim()) {
           ui({ kind: 'voice', type: 'final', text: text.trim() });
           if (!keepLive) ui({ kind: 'voice', type: 'state', state: 'idle' });

@@ -350,7 +350,7 @@ export class KokoroLocalVoice {
       `--kokoro-tokens=${path.join(dir, 'tokens.txt')}`,
       `--sid=${kokoroSid(this.voice)}`,
       `--kokoro-length-scale=${kokoroLengthScale(this.speed)}`,
-      '--tts-max-num-sentences=-1',
+      '--tts-max-num-sentences=1',
       '--provider=cpu',
       `--num-threads=${threads}`,
       `--output-filename=${outWav}`,
@@ -371,9 +371,10 @@ export class KokoroLocalVoice {
       await new Promise((resolve, reject) => {
         this.child = this.exec(bin, args, { windowsHide: true, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 }, (err, _stdout, stderr) => {
           this.child = null;
+          if (this.aborted || err?.killed) return resolve();
           if (err) {
-            const detail = String(stderr || err.message || '').split(/\r?\n/).filter((l) => /error|please|exist|invalid|fail/i.test(l)).slice(-2).join(' ').trim();
-            reject(Object.assign(new Error(detail || err.message || 'Kokoro synthesis failed'), { reason: 'synth' }));
+            const detail = String(stderr || '').split(/\r?\n/).filter((l) => /error|please|exist|invalid|fail/i.test(l) && !/max_num_sentences/i.test(l)).slice(-2).join(' ').trim();
+            reject(Object.assign(new Error(detail || 'Kokoro synthesis timed out or failed.'), { reason: 'synth' }));
           } else resolve();
         });
       });
@@ -396,21 +397,23 @@ export class KokoroLocalVoice {
  * Accepts a 16 kHz mono WAV file path and returns the recognized transcript string.
  */
 // Single-flight queue for live continuous Whisper STT chunks so overlapping utterances never pile up or spike CPU/GPU.
-// Strictly locked to English ('en') or Hindi ('hi') + --model-type=whisper (2x faster init, never loads model twice!).
+// Supports ANY spoken language ('auto' lets Whisper auto-detect, or pass any ISO-639-1 code like 'en', 'hi', 'es', 'fr', etc.).
+const VALID_WHISPER_LANG = /^[a-z]{2,3}$/;
 let sttChain = Promise.resolve();
-export function transcribeWhisperSmall(wavPath, { env = process.env, execImpl = execFile, language = 'en' } = {}) {
+export function transcribeWhisperSmall(wavPath, { env = process.env, execImpl = execFile, language = 'auto' } = {}) {
   const st = localSpeechStatus(env);
   if (!st.sttReady) return Promise.reject(Object.assign(new Error('sherpa-onnx-whisper-small is not installed.'), { reason: 'missing' }));
   const dir = stripWinVerbatim(st.sttDir);
   const cpus = os.cpus()?.length || 4;
   const sttThreads = Math.min(3, Math.max(2, Math.floor(cpus / 4)));
-  const langCode = String(language || 'en').toLowerCase().startsWith('hi') ? 'hi' : 'en';
+  const rawLang = String(language || 'auto').toLowerCase().split(/[-_]/)[0];
+  const langCode = rawLang && rawLang !== 'auto' && VALID_WHISPER_LANG.test(rawLang) ? rawLang : '';
   const args = [
     '--model-type=whisper',
     `--whisper-encoder=${path.join(dir, 'small-encoder.int8.onnx')}`,
     `--whisper-decoder=${path.join(dir, 'small-decoder.int8.onnx')}`,
     `--tokens=${path.join(dir, 'small-tokens.txt')}`,
-    `--whisper-language=${langCode}`,
+    ...(langCode ? [`--whisper-language=${langCode}`] : []),
     '--whisper-task=transcribe',
     '--whisper-tail-paddings=150',
     '--provider=cpu',

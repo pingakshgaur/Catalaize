@@ -44,6 +44,7 @@
     else if (id.startsWith('rest_timeout:')) state.restTimeoutMin = Number(id.slice(13)) || 0;
     else if (id.startsWith('stt:')) state.sttEngine = id.slice(4);
     else if (id.startsWith('voicelang:')) state.voiceLang = id.slice(10);
+    else if (id.startsWith('speaklang:')) state.speakLang = id.slice(10);
     else if (id.startsWith('replies:')) state.replies = id.slice(8);
     else if (id.startsWith('tts:')) state.tts = id.slice(4);
     else if (id.startsWith('kokorospeed:') && state.kokoro) state.kokoro.speed = Number(id.slice(12)) || 1.0;
@@ -1426,8 +1427,11 @@
           toggle('Voice control', '', v.on, () => act('voice'), 'voice'),
           el('p', { className: 'sub', textContent: 'Speech Recognition (STT)' }),
           picks('STT Engine', [['whisper', 'Offline Whisper (Free)'], ['webspeech', 'Windows Web Speech']], state.sttEngine ?? 'whisper', (x) => act(`stt:${x}`), 'stt-engine'),
-          el('p', { className: 'sub', textContent: 'Spoken Language (English & Hindi Only)' }),
-          picks('Spoken Language', [['en', 'English'], ['hi', 'Hindi']], state.voiceLang === 'hi' ? 'hi' : 'en', (x) => act(`voicelang:${x}`), 'voicelang'),
+          el('p', { className: 'sub', textContent: 'Spoken Language (What you speak)' }),
+          el('span', { className: 'px field select' },
+            el('select', { 'aria-label': 'Spoken Language', 'data-k': 'voicelang', on: { change: (e) => act(`voicelang:${e.target.value}`) } },
+              [['auto', 'Auto (Any language)'], ['en', 'English'], ['hi', 'Hindi'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['ja', 'Japanese'], ['ko', 'Korean'], ['ar', 'Arabic'], ['pt', 'Portuguese'], ['zh', 'Chinese']]
+                .map(([code, lbl]) => el('option', { value: code, textContent: lbl, selected: (state.voiceLang || 'auto') === code })))),
           micPicker(v),
           v.mac ? toggle('Mute Mac while talking', '', v.mute, () => act('mutetalk'), 'mutetalk') : null,
           v.mac && v.on ? speakPicker(v) : null),
@@ -1460,6 +1464,8 @@
             }
             act(`replies:${x}`);
           }, 'replies'),
+          el('p', { className: 'sub', textContent: 'Speaking Language (AI voice & replies)' }),
+          picks('Speaking Language', [['en', 'English'], ['hi', 'Hindi'], ['en-hi', 'English + Hindi']], state.speakLang || 'en', (x) => act(`speaklang:${x}`), 'speaklang'),
           el('p', { className: 'sub', textContent: 'Voice provider' }),
           picks('Voice provider', Object.entries(TTS_NAMES), tts, (x) => {
             if ((x === 'fish' || x === 'gemini') && !state[`${x}Key`]) { ui.key = x; note(`Add a ${TTS_NAMES[x]} key to hear me talk.`); }

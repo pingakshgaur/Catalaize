@@ -40,7 +40,7 @@
     cursor = [x, y];
     Jarvis.ink?.ptr(x, y);
     Jarvis.askBar?.ptr(x, y);
-    const h = inOrbMenu(x, y) || Jarvis.ptr(x, y, t);
+    const h = inOrbMenu(x, y) || inOrbRestart(x, y) || Jarvis.ptr(x, y, t);
     setHot(h && !handsBusy && !Jarvis.game);
   };
   // The shell only sends the cursor when it moves, but what's under a resting cursor can change (an Allow button
@@ -65,6 +65,7 @@
       if (card) grown(card);
       const bar = Jarvis.askBarRect?.();
       if (bar) grown(bar);
+      if (orbRestartRect) grown(orbRestartRect);
       for (const r of Jarvis.homeRects?.() ?? []) grown(r);
       const capsule = Jarvis.notchTakes?.() ? Jarvis.notchRect?.() : null;
       if (capsule) grown(capsule);
@@ -608,6 +609,16 @@
     if (m.kind === 'orb_hud_state') {
       Object.assign(orbHud, m);
       if (orbMenuEl) renderOrbMenu();
+      if (m.updateReady) showOrbRestart(m.updateVersion || '');
+      else if (m.updateReady === false) hideOrbRestart();
+      return;
+    }
+    if (m.kind === 'orb_update_ready') {
+      orbHud.updateReady = !!m.ready;
+      orbHud.updateVersion = m.version || '';
+      if (m.ready) showOrbRestart(m.version || '');
+      else hideOrbRestart();
+      if (orbMenuEl) renderOrbMenu();
       return;
     }
     if (m.kind === 'dock') {
@@ -886,8 +897,64 @@
 
   // ---------- Orb Mouse Actions & Compact Pixel Icon-Switch Quick Menu ----------
   const orbActions = { rightClick: 'menu', middleClick: 'mute' };
-  const orbHud = { parked: false, size: 'default', sfxOn: true, micMuted: false, screenHidden: false, liveVoice: true };
+  const orbHud = { parked: false, size: 'default', sfxOn: true, micMuted: false, screenHidden: false, liveVoice: true, updateReady: false, updateVersion: '' };
   let orbMenuEl = null, orbMenuRect = null;
+  let orbRestartEl = null, orbRestartRect = null, orbRestartTimer = 0;
+
+  function positionOrbRestart() {
+    if (!orbRestartEl) return;
+    const a = getAgent();
+    const pos = a?.pos ?? { x: innerWidth / 2, y: innerHeight - 96, r: 34 };
+    const pw = orbRestartEl.offsetWidth || 196;
+    const ph = orbRestartEl.offsetHeight || 34;
+    const rad = Math.max(24, Number(pos.r) || 34);
+    const rx = Math.max(12, Math.min(pos.x - pw / 2, innerWidth - pw - 12));
+    // Sit right above the hovering orb (or below if orb is pinned at the very top edge).
+    const above = pos.y - rad - ph - 14;
+    const ry = above >= 12 ? above : Math.min(innerHeight - ph - 12, pos.y + rad + 14);
+    orbRestartEl.style.transform = `translate(${Math.round(rx)}px, ${Math.round(ry)}px)`;
+    orbRestartRect = [rx, ry, pw, ph];
+  }
+  function hideOrbRestart() {
+    clearInterval(orbRestartTimer); orbRestartTimer = 0;
+    if (orbRestartEl) { orbRestartEl.remove(); orbRestartEl = null; }
+    orbRestartRect = null;
+  }
+  function showOrbRestart(version = '') {
+    hideOrbRestart();
+    const wrap = document.createElement('div');
+    wrap.className = 'orb-restart-pill';
+    const verLabel = version ? ` v${String(version).replace(/^v/i, '')}` : '';
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'orb-restart-btn';
+    go.textContent = `↻ Restart to Apply${verLabel}`;
+    go.title = `Restart Catalaize to apply update${verLabel}`;
+    go.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      Jarvis.sfx?.play('menu_pick');
+      hideOrbRestart();
+      send({ type: 'orb_action', action: 'restart_update' });
+    });
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'orb-restart-x';
+    dismiss.textContent = '×';
+    dismiss.title = 'Hide from orb (you can still restart from Past Updates)';
+    dismiss.setAttribute('aria-label', 'Dismiss update button');
+    dismiss.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      Jarvis.sfx?.play('menu_close');
+      hideOrbRestart();
+    });
+    wrap.append(go, dismiss);
+    document.body.appendChild(wrap);
+    orbRestartEl = wrap;
+    positionOrbRestart();
+    orbRestartTimer = setInterval(positionOrbRestart, 34);
+    Jarvis.sfx?.play('menu_open');
+  }
+  function inOrbRestart(x, y) { return !!(orbRestartRect && x >= orbRestartRect[0] && x <= orbRestartRect[0] + orbRestartRect[2] && y >= orbRestartRect[1] && y <= orbRestartRect[1] + orbRestartRect[3]); }
   const SVG_ICONS = {
     wake: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><circle cx="8" cy="8" r="3.5"/><path d="M7.2 1h1.6v2.4H7.2zm0 11.6h1.6V15H7.2zM1 7.2h2.4v1.6H1zm11.6 0H15v1.6h-2.4zM2.8 3.9l1.1-1.1 1.7 1.7-1.1 1.1zm7.6 7.6l1.1-1.1 1.7 1.7-1.1 1.1zM12.1 2.8l1.1 1.1-1.7 1.7-1.1-1.1zm-7.6 7.6l1.1 1.1-1.7 1.7-1.1-1.1z"/></svg>',
     sleep: '<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor"><path d="M8 1.5A6.5 6.5 0 1 0 14.5 8 6.5 6.5 0 0 0 8 1.5zm0 1.6a4.9 4.9 0 0 1 4.7 3.6H9.9a2.1 2.1 0 0 0-3.8 0H3.3A4.9 4.9 0 0 1 8 3.1zm0 6.1a1.2 1.2 0 1 1 1.2-1.2A1.2 1.2 0 0 1 8 9.2zm0 3.7a4.9 4.9 0 0 1-4.7-3.6h2.8a2.1 2.1 0 0 0 3.8 0h2.8A4.9 4.9 0 0 1 8 12.9z"/></svg>',
@@ -938,6 +1005,7 @@
       row.appendChild(b);
     }
     const actions = [
+      ...(orbHud.updateReady ? [[`↻ Restart to Apply${orbHud.updateVersion ? ` v${String(orbHud.updateVersion).replace(/^v/i, '')}` : ''}`, 'restart_update', true]] : []),
       [orbHud.liveVoice ? 'Mode: Live Voice  ⇄  Text' : 'Mode: Text Only  ⇄  Voice', 'toggle_mode', false],
       ['Open Dashboard', 'open_dashboard', true],
       ['Open User Profile', 'open_profile', true],
@@ -977,7 +1045,7 @@
   }, true);
   const origIsHot = Jarvis.isHot;
   function inOrbMenu(x, y) { return !!(orbMenuRect && x >= orbMenuRect[0] && x <= orbMenuRect[0] + orbMenuRect[2] && y >= orbMenuRect[1] && y <= orbMenuRect[1] + orbMenuRect[3]); }
-  Jarvis.isHot = (x, y) => inOrbMenu(x, y) || !!(origIsHot ? origIsHot(x, y) : Jarvis.ptr?.(x, y));
+  Jarvis.isHot = (x, y) => inOrbMenu(x, y) || inOrbRestart(x, y) || !!(origIsHot ? origIsHot(x, y) : Jarvis.ptr?.(x, y));
   Jarvis.onOrbMouse = (btn, x, y) => {
     if (btn === 'middle') {
       const act = orbActions.middleClick === 'sleep' ? 'sleep' : orbActions.middleClick === 'toggle_mode' ? 'toggle_mode' : 'toggle_mute';

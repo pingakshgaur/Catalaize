@@ -164,6 +164,48 @@
   border-color: rgba(var(--accent-rgb, 255, 214, 68), 0.45);
   color: var(--accent, #ffd644);
 }
+/* Floating Restart-to-Apply button directly above the hovering orb when an update finishes downloading */
+.orb-restart-pill {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 3px 2px 2px;
+  background: rgba(16, 16, 22, 0.97);
+  border: 2px solid var(--accent, #ffd644);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72), 0 0 14px rgba(var(--accent-rgb, 255, 214, 68), 0.35);
+  pointer-events: auto;
+  animation: orb-upd-glow 1.8s ease-in-out infinite;
+}
+.orb-restart-btn {
+  appearance: none;
+  border: 0;
+  background: var(--accent, #ffd644);
+  color: #101016;
+  padding: 5px 10px;
+  font: 700 11px/1.2 "Martian Mono", ui-monospace, monospace;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.orb-restart-btn:hover { filter: brightness(1.1); }
+.orb-restart-x {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #a8a8b6;
+  padding: 4px 7px;
+  font: 700 13px/1 ui-monospace, monospace;
+  cursor: pointer;
+}
+.orb-restart-x:hover { color: #ffffff; }
+@keyframes orb-upd-glow {
+  0%, 100% { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72), 0 0 10px rgba(var(--accent-rgb, 255, 214, 68), 0.28); }
+  50% { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72), 0 0 20px rgba(var(--accent-rgb, 255, 214, 68), 0.62); }
+}
 @media (prefers-reduced-motion: reduce) { .ab, .ab.on { transition: none; } }
 @media (forced-colors: active) {
   .ab { clip-path: none; padding: 0; border: 2px solid CanvasText; }

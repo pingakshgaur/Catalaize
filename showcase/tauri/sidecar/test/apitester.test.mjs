@@ -107,4 +107,17 @@ test('v3.1.9 UI & backend wiring: Beginner/Advanced params, slider tooltips, API
   assert.match(panel, /Test API Key/);
   assert.match(panel, /Force-use all models from API keys/);
   assert.match(panel, /link\('Force use'/);
+
+  const host = fs.readFileSync(path.join(ROOT, 'showcase/jarvis/host.js'), 'utf8');
+  const overlayCss = fs.readFileSync(path.join(ROOT, 'showcase/jarvis/overlay.css'), 'utf8');
+  assert.match(sidekick, /orb_update_ready/);
+  assert.match(sidekick, /m\.action === 'restart_update'/);
+  assert.match(host, /function showOrbRestart\(/);
+  assert.match(host, /inOrbRestart\(x, y\)/);
+  assert.match(host, /orb-restart-pill/);
+  assert.match(overlayCss, /\.orb-restart-pill/);
+
+  const lv = fs.readFileSync(path.join(ROOT, 'showcase/tauri/sidecar/localvoice.mjs'), 'utf8');
+  assert.match(lv, /--tts-max-num-sentences=1/);
+  assert.doesNotMatch(lv, /--tts-max-num-sentences=-1/);
 });
