@@ -615,6 +615,17 @@
       else if (m.updateReady === false) hideOrbRestart();
       return;
     }
+    if (m.kind === 'wake_config') {
+      Object.assign(wakeCfg, {
+        on: !!m.on,
+        wakeName: String(m.wakeName || 'Jarvis'),
+        allNames: Array.isArray(m.allNames) && m.allNames.length ? m.allNames : ['Jarvis'],
+        sttMode: m.sttMode === 'webspeech' ? 'webspeech' : 'whisper',
+        lang: String(m.lang || 'auto'),
+      });
+      syncWakeWatcher();
+      return;
+    }
     if (m.kind === 'orb_update_ready') {
       orbHud.updateReady = !!m.ready;
       orbHud.updateVersion = m.version || '';
@@ -724,22 +735,119 @@
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return btoa(bin);
   }
-  async function startLocalMic(mode = 'whisper', { continuous = true, lang = 'en-US' } = {}) {
+  // ---------- Hands-Free Real-Time Wake Word ("Hey Jarvis" / "Hello Sarah" / "Good morning Jarvis") ----------
+  const wakeCfg = { on: false, wakeName: 'Jarvis', allNames: ['Jarvis'], sttMode: 'whisper', lang: 'auto' };
+  let wakeRec = null, wakeRestartTimer = 0, lastWakeAt = 0;
+  const BCP47 = { en: 'en-US', hi: 'hi-IN', es: 'es-ES', fr: 'fr-FR', de: 'de-DE', ja: 'ja-JP', ko: 'ko-KR', ar: 'ar-SA', pt: 'pt-BR', zh: 'zh-CN' };
+  const resolveSrLang = (code) => {
+    const c = String(code || 'auto').toLowerCase().trim();
+    if (!c || c === 'auto') return navigator.language || 'en-US';
+    if (c.includes('-')) return c;
+    return BCP47[c] || 'en-US';
+  };
+  const WAKE_PHONETICS = {
+    jarvis: 'jarvis|jarves|jarvish',
+    sarah: 'sarah|sara',
+    ultren: 'ultren|ultron',
+    adrian: 'adrian',
+    glayos: 'glayos|glados',
+    'rita x': 'rita(?:\\s*x)?',
+    rita: 'rita(?:\\s*x)?',
+  };
+  function matchWakePhrase(transcript) {
+    const raw = String(transcript || '').trim();
+    if (!raw) return null;
+    const baseName = String(wakeCfg.wakeName || 'Jarvis').toLowerCase().trim();
+    const alt = WAKE_PHONETICS[baseName] || baseName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Match "Hey Jarvis ...", "Hello Jarvis ...", "Good morning Jarvis ...", "Hi Sarah ...", or bare "Jarvis ..."
+    const re = new RegExp(`(?:^|\\b)(?:(?:hey|hi|hello|ok(?:ay)?|yo|good\\s+(?:morning|afternoon|evening))\\s+)?(?:${alt})\\b[,:.!?\\s]*(.*)$`, 'i');
+    const m = re.exec(raw);
+    if (!m) return null;
+    return { command: String(m[1] || '').trim() };
+  }
+  function stopWakeWatcher() {
+    clearTimeout(wakeRestartTimer); wakeRestartTimer = 0;
+    if (wakeRec) { const r = wakeRec; wakeRec = null; try { r.onend = null; r.stop(); } catch {} }
+  }
+  function syncWakeWatcher() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR || !wakeCfg.on || micRec) { stopWakeWatcher(); return; }
+    if (wakeRec) return;
+    const sr = new SR();
+    sr.continuous = true;
+    sr.interimResults = true;
+    sr.lang = resolveSrLang(wakeCfg.lang);
+    wakeRec = sr;
+    sr.onresult = (ev) => {
+      if (micRec || Jarvis.voiceOut?.playing?.()) return;
+      let latest = '', isFin = false;
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        latest += ev.results[i][0]?.transcript || '';
+        if (ev.results[i].isFinal) isFin = true;
+      }
+      const hit = matchWakePhrase(latest);
+      if (!hit) return;
+      const nowMs = Date.now();
+      // Same-breath command: wait for isFinal (or >= 4 words after wake word) so the whole command lands cleanly!
+      if (hit.command && (isFin || hit.command.split(/\s+/).length >= 4)) {
+        if (nowMs - lastWakeAt < 1400) return;
+        lastWakeAt = nowMs;
+        stopWakeWatcher();
+        const a = getAgent();
+        if (a?.parked) a.wakeToCenter('ON IT…');
+        else if (a && !a.visible) a.show({ summoned: true });
+        Jarvis.sfx?.play('listen');
+        onVoice({ type: 'final', text: hit.command });
+        send({ type: 'local_stt_text', text: hit.command, wake: true });
+        wakeRestartTimer = setTimeout(syncWakeWatcher, 1200);
+        return;
+      }
+      if (isFin && !hit.command) {
+        if (nowMs - lastWakeAt < 1400) return;
+        lastWakeAt = nowMs;
+        stopWakeWatcher();
+        const a = getAgent();
+        if (a?.parked) a.wakeToCenter('LISTENING…');
+        else if (a && !a.visible) a.show({ summoned: true });
+        Jarvis.sfx?.play('listen');
+        // Hands-free single-turn auto-send capture (no second keypress needed!)
+        startLocalMic(wakeCfg.sttMode, { continuous: false, autoSend: true, lang: wakeCfg.lang });
+      }
+    };
+    sr.onerror = (ev) => {
+      if (wakeRec === sr) wakeRec = null;
+      if (wakeCfg.on && !micRec && ev?.error !== 'not-allowed' && ev?.error !== 'service-not-allowed') {
+        clearTimeout(wakeRestartTimer);
+        wakeRestartTimer = setTimeout(syncWakeWatcher, 900);
+      }
+    };
+    sr.onend = () => {
+      if (wakeRec === sr) wakeRec = null;
+      if (wakeCfg.on && !micRec) {
+        clearTimeout(wakeRestartTimer);
+        wakeRestartTimer = setTimeout(syncWakeWatcher, 350);
+      }
+    };
+    try { sr.start(); } catch { wakeRec = null; }
+  }
+
+  async function startLocalMic(mode = 'whisper', { continuous = true, autoSend = false, lang = 'auto' } = {}) {
     if (micRec) return;
+    stopWakeWatcher();
     const a = getAgent();
     if (a?.parked) a.wakeToCursor();
     else if (a && !a.visible) a.show({ summoned: true });
     onVoice({ type: 'state', state: 'listening', mode: continuous ? 'live' : 'hold' });
-    // Option A: Windows Web Speech API — true continuous streaming mode locked strictly to English or Hindi!
+    // Option A: Live Streaming Web Speech API (instant interimResults while you speak + auto-send on pause!).
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (mode === 'webspeech' && SR) {
+    if ((mode === 'webspeech' || autoSend) && SR) {
       let stopped = false;
       const launchSr = () => {
         if (stopped) return;
         const sr = new SR();
         sr.continuous = !!continuous;
         sr.interimResults = true;
-        sr.lang = lang === 'hi-IN' ? 'hi-IN' : 'en-US';
+        sr.lang = resolveSrLang(lang);
         let finalBuf = '';
         sr.onresult = (ev) => {
           let interim = '', newlyFinal = '';
@@ -765,6 +873,7 @@
           micRec = null;
           if (!continuous && text) { onVoice({ type: 'final', text }); send({ type: 'local_stt_text', text }); }
           onVoice({ type: 'state', state: 'idle', cancelled: !text && !continuous });
+          setTimeout(syncWakeWatcher, 450);
         };
         sr.onerror = (ev) => {
           if (continuous && !stopped && (ev?.error === 'no-speech' || ev?.error === 'aborted')) {
@@ -773,6 +882,7 @@
           }
           stopped = true; micRec = null;
           onVoice({ type: 'state', state: 'idle', cancelled: true });
+          setTimeout(syncWakeWatcher, 650);
         };
         micRec = {
           continuous: !!continuous,
@@ -781,6 +891,7 @@
             micRec = null;
             try { sr.stop(); } catch {}
             onVoice({ type: 'state', state: 'idle', cancelled: false });
+            setTimeout(syncWakeWatcher, 450);
           },
         };
         try { sr.start(); } catch { stopped = true; micRec = null; }
@@ -847,9 +958,10 @@
           noiseFloor = noiseFloor * 0.94 + rms * 0.06;
           if (inSpeech) {
             phraseChunks.push(copy);
-            if (continuous && t - lastVoiceAt >= 480) {
-              // Ultra-snappy 480ms pause after spoken command -> dispatch immediately & stay live!
-              flushPhrase(false);
+            if ((continuous || autoSend) && t - lastVoiceAt >= 480) {
+              // Ultra-snappy 480ms pause after spoken command -> dispatch immediately!
+              flushPhrase(!continuous);
+              if (autoSend && !continuous) stopLocalMic();
             }
           } else {
             preroll.push(copy);
@@ -881,6 +993,7 @@
   }
   function stopLocalMic() {
     if (micRec) micRec.stop();
+    setTimeout(syncWakeWatcher, 450);
   }
   function speakBrowserSapi(text, rate = 1, pitch = 1, voiceName = '') {
     try {

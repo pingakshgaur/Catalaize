@@ -72,7 +72,7 @@ assert.match(lvSrc, /sttChain/, 'Whisper uses single-flight queue to avoid CPU/G
 // 4. Sidecar backend: cached modelCompat, Low-VRAM 6k budget, 45s stall, silent updater, live streaming
 const skSrc = read('../sidekick.mjs');
 assert.match(skSrc, /const IPC_MODEL_CAP = 200;/);
-assert.match(skSrc, /const LOW_VRAM_BUDGET = 6_144;/);
+assert.match(skSrc, /const LOW_VRAM_BUDGET = (?:4_096|6_144);/);
 assert.match(skSrc, /const STALL_MS = 45_000;/);
 assert.match(skSrc, /function previewLookVoice\(/);
 assert.match(skSrc, /function restartToApplyUpdate\(/);

@@ -55,7 +55,7 @@ import { SLOTS, isSetting, resolveEffort } from './effort.mjs';
 import { pickNotch } from './notch.mjs';
 import { DEFAULT_VOICE, FISH_CHOICES } from './fish.mjs';
 import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_VOICES } from './gemini.mjs';
-import { KOKORO_DEFAULT_VOICE, KOKORO_LOOK_VOICES, KOKORO_SPEEDS, KOKORO_VOICES, ensureLocalSpeechModels, localSpeechStatus, transcribeWhisperSmall, warmKokoroCache } from './localvoice.mjs';
+import { KOKORO_DEFAULT_VOICE, KOKORO_LOOK_VOICES, KOKORO_SPEEDS, KOKORO_VOICES, ensureLocalSpeechModels, localSpeechStatus, prewarmKokoroPhrases, transcribeWhisperSmall, warmKokoroCache } from './localvoice.mjs';
 import { customVoiceList, customVoiceSecretKey, newCustomVoiceApi } from './customvoice.mjs';
 import { DEFAULT_PRIVACY_COMMANDS, PRIVACY_ACTIONS, PRIVACY_LABELS, matchPrivacyCommand, parseCommandList, privacyCommandsOf, screenHiddenError } from './privacy.mjs';
 import { DEFAULT_PERSONAS, EMOTION_PRESETS, TONE_PRESETS, VERBOSITY_LEVELS, VOCAB_LEVELS, VOICE_SPEEDS, personaOf, personaPromptBlock, sanitizePersonaPatch } from './personas.mjs';
@@ -77,6 +77,7 @@ import { whatsNewOnStart } from './whatsnew.mjs';
 import { APP_CATALOG, IMPORT_LABELS, createMcp, createMcpTools, isSecretKeyName, slugifyMcpName } from './mcp.mjs';
 import { NATIVE_APPS, NATIVE_APP_MAP, isNativeAppId, nativeAppDetails, nativeAppsLiveText, createNativeAppTools } from './nativeapps.mjs';
 import { matchFastPath, executeFastPath } from './fastpath.mjs';
+import { needsDeepThinking, selectToolsForTurn } from './toolrouter.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
@@ -172,7 +173,7 @@ const DEFAULTS = {
   efforts: {}, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   modelParams: {}, // per-model runtime tuning (`provider:model` → { thinking, contextWindow, balance, temperature, topP, maxTokens, repeatPenalty })
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
-  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, lowVram: true, wakeWord: false, setupVersion: 0, size: 'default', look: DEFAULT_LOOK, introDone: false,
+  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, lowVram: true, wakeWord: true, setupVersion: 0, size: 'default', look: DEFAULT_LOOK, introDone: false,
   pixelStyle: 'squares', // 'squares' (pixelated squares) or 'dots' (pixelated LED dots)
   restSpot: 'bottom-left', // calm resting perch: 'bottom-left' (hovering over taskbar) or 'top-center' (upper-center edge)
   restTimeoutMin: 5, // minutes of inactivity before gliding down to hover over bottom-left taskbar (default 5 min; 0 = Never)
@@ -1305,8 +1306,8 @@ let session = null;
 // The last conversation: it carries on until New conversation (old turns are folded into a summary, not cut off).
 // Requests (and reminders due at launch) wait for it, so they continue it instead of starting a new one.
 const resumed = loadLatestSession().then((s) => { if (s && !session) session = s; }).catch((e) => console.error('resume', e));
-const BUDGET_CAP = 120_000;
-const LOW_VRAM_BUDGET = 6_144; // Keeps Ollama/Gemma KV cache comfortably inside 4 GB–6 GB VRAM (e.g. RTX 3050).
+const BUDGET_CAP = 14_000;
+const LOW_VRAM_BUDGET = 4_096; // Lean KV cache for 4–6 GB GPUs (RTX 3050) + 10x token savings; overridable in Model Parameters.
 // Tokens per request: kept tight for a quick reply out loud. The ChatGPT plan has its own windows (accountId).
 let credsAccountId;
 const baseRequestBudget = () => Math.min(config.lite ? LITE_BUDGET : isLocalLowVram() ? LOW_VRAM_BUDGET : BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
@@ -1373,6 +1374,7 @@ function thinkingFor(slot, provider, model) {
   if (!supported.length) return setting === 'off' ? undefined : (setting || CHAT_THINKING) ?? undefined;
   return resolveEffort(setting, supported, CHAT_THINKING) ?? undefined;
 }
+let agentToolSig = '', agentDeepThink = null, turnTools = null, turnDeepThink = null;
 function makeAgent(cc) {
   const m = getModel(config.model);
   controller = new AbortController();
@@ -1380,12 +1382,16 @@ function makeAgent(cc) {
   if (session) { session.provider = config.provider; session.model = config.model; }
   agentRoute = cc ? 'claude-code' : 'api';
   const slotThinking = thinkingFor(routed?.slot ?? 'default', config.provider, config.model);
-  const rt = resolveModelRuntime({ params: activeModelParams(), provider: config.provider, isOllama: isOllamaModel(), thinking: slotThinking, baseBudget: baseRequestBudget() });
+  const rt = resolveModelRuntime({ params: activeModelParams(), provider: config.provider, isOllama: isOllamaModel(), thinking: slotThinking, baseBudget: baseRequestBudget(), deepThinking: turnDeepThink });
+  const baseTools = config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools;
+  const activeTools = turnTools ?? baseTools;
+  agentToolSig = activeTools.map((t) => t.name).join(',');
+  agentDeepThink = turnDeepThink;
   const common = {
     model: config.model,
     system: system(),
     priorMessages: prior,
-    tools: config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools,
+    tools: activeTools,
     maxTurns: config.lite ? LITE_TURNS : 24,
     transformContext: (msgs, o) => {
       const fitted = fitContext(msgs, { budgetTokens: requestBudget(), force: o?.force });
@@ -1873,6 +1879,16 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     agent = null;
   }
   const handoff = routeForTurn(turnWords || '(system)', retrying);
+  // Dynamic Per-Turn Tool Routing (10x token saver!) + Adaptive Critical Thinking for local Ollama models:
+  const basePool = config.lite ? tools.filter((t) => LITE_TOOLS.has(t.name)) : tools;
+  const nextTools = selectToolsForTurn(basePool, turnWords, { hasImage: !!image, lite: !!config.lite });
+  const nextToolSig = nextTools.map((t) => t.name).join(',');
+  const nextDeep = needsDeepThinking(turnWords, { hasImage: !!image });
+  if (agent && (agentToolSig !== nextToolSig || (isOllamaModel() && agentDeepThink !== nextDeep))) {
+    agent = null;
+  }
+  turnTools = nextTools;
+  turnDeepThink = nextDeep;
   const notReady = await readyAgent();
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
   desk.started(news);
@@ -3201,11 +3217,20 @@ let langInfo = null; // what the voice helper settled on for it: { id, engine, o
 // speech model (in Live the helper has no takes; its wake word opens a call, live_wake).
 const liveTalk = () => MAC && voiceModeOf(config) === 'live';
 const voiceConfig = () => {
-  // On Windows, Catalaize uses its built-in Offline Whisper Small + Windows Web Speech / SAPI directly
-  // via native hotkeys (zero 670 MB legacy Parakeet download!). Keep legacy voice helper disabled on win32.
+  // On Windows, Catalaize uses its built-in Offline Whisper Small + live Web Speech wake-word watcher directly
+  // via host.js (zero 670 MB legacy Parakeet download!). Keep legacy voice helper disabled on win32.
   const payload = { type: 'voice_config', enabled: VOICE_OK && (liveTalk() || (config.voice && voiceReady())), mute: config.muteWhileTalking !== false, sound: !!config.sound, wake: WAKE_OK && !config.micMuted && !!config.wakeWord, wakeName: wakeName(config), lang: MAC ? speechLangId() : 'auto', live: voiceModeOf(config) === 'live' };
   if (process.platform === 'win32' || config.micMuted) payload.enabled = false;
   send(payload);
+  // Push real hands-free Wake Word config to the desktop overlay (host.js) so "Hey Jarvis" / "Hello Sarah" works on Windows!
+  ui({
+    kind: 'wake_config',
+    on: !config.micMuted && config.voice !== false && !!config.wakeWord,
+    wakeName: wakeName(config),
+    allNames: allAiNames(),
+    sttMode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper',
+    lang: config.voiceLang || 'auto',
+  });
   // The native listening pill beside the cursor stays hidden while the notch capsule is where I appear.
   send({ type: 'pill', on: notchMode() === 'off' });
 };
@@ -3352,13 +3377,13 @@ async function onMenu(id, via) {
     panelNote(mins > 0 ? `Auto-rest timer set to ${mins} min (glides to bottom-left taskbar).` : 'Auto-rest disabled — orb stays beside your cursor.');
   }
   else if (id === 'stt:whisper' || id === 'stt:webspeech') {
-    config.sttEngine = id.slice(4); saveConfig(); menu();
-    panelNote(config.sttEngine === 'whisper' ? 'Speech recognition: Offline Whisper Small (bundled).' : 'Speech recognition: Windows Built-in Web Speech / SAPI.');
+    config.sttEngine = id.slice(4); saveConfig(); voiceConfig(); menu();
+    panelNote(config.sttEngine === 'whisper' ? 'Speech recognition: Offline Whisper Small (bundled).' : 'Speech recognition: Live Streaming Web Speech (instant words as you talk).');
   }
   else if (id.startsWith('voicelang:')) {
     const code = id.slice(10).toLowerCase();
     if (code === 'auto' || /^[a-z]{2,3}$/.test(code)) {
-      config.voiceLang = code; saveConfig(); menu();
+      config.voiceLang = code; saveConfig(); voiceConfig(); menu();
       panelNote(code === 'auto' ? 'Spoken input set to Auto (any language).' : `Spoken input language set to ${code.toUpperCase()}.`);
     }
   }
@@ -4229,6 +4254,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     ui({ kind: 'roam_mode', mode: config.roamMode === 'cursor' ? 'cursor' : 'autonomous' });
     ui({ kind: 'orb_actions', actions: config.orbActions || { rightClick: 'menu', middleClick: 'mute' } });
     syncOrbHud();
+    voiceConfig();
+    if (tts().kokoro && speech.checkKokoro().ok) {
+      setTimeout(() => prewarmKokoroPhrases({ voice: kokoroVoice(), speed: kokoroSpeed() }).catch(() => {}), 4500);
+    }
     if (config.onboarded) ui({ kind: 'greet' });
     agents.sync();
   } else if (m.type === 'orb_state') {

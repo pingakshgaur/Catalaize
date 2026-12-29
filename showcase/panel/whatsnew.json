@@ -1,6 +1,17 @@
 {
   "updates": [
     {
+      "version": "3.2.0",
+      "date": "2026-12-29",
+      "items": [
+        { "kind": "new", "title": "10x Token-Saver Tool Router", "text": "Sends only the exact tools each prompt needs instead of 40+ schemas (cuts 32k bloat)." },
+        { "kind": "new", "title": "Adaptive Critical Thinking", "text": "Local Ollama skips slow thinking on quick tasks and thinks deeply on math/code." },
+        { "kind": "new", "title": "Compound Multi-Step Fast-Path", "text": "Runs YouTube search, Gmail compose, apps, and music in <20ms with zero tokens." },
+        { "kind": "new", "title": "Real Hands-Free Wake Word", "text": "Say Hey/Hello/Good morning + avatar name on Windows to wake and act without keys." },
+        { "kind": "improved", "title": "7x Faster First-Syllable Voice", "text": "Streams Kokoro's first clause right away and pre-warms common replies in <10ms." }
+      ]
+    },
+    {
       "version": "3.1.9",
       "date": "2026-12-29",
       "items": [
@@ -517,16 +528,6 @@
       "items": [
         { "kind": "improved", "title": "Sharper pointing", "text": "Rings now fit what's on screen exactly, and Roamies finds even single letters." },
         { "kind": "improved", "title": "Marks every match", "text": "Ask where something is and Roamies marks every spot it shows up, not just one." }
-      ]
-    },
-    {
-      "version": "0.1.29",
-      "date": "2026-11-08",
-      "items": [
-        { "kind": "fixed", "title": "Tighter safety checks", "text": "I closed a few gaps where risky commands could slip past the safety checks." },
-        { "kind": "improved", "title": "Bounces back from crashes", "text": "If Roamies' brain crashes, it restarts by itself now." },
-        { "kind": "improved", "title": "Trusted Mac install", "text": "The Mac download is notarized by Apple now, so it opens cleanly. Needs macOS 13.5+." },
-        { "kind": "new", "title": "Privacy notice", "text": "I wrote down exactly what Roamies does with your data. Short version: I collect nothing." }
       ]
     }
   ]

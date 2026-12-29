@@ -1426,7 +1426,7 @@
         group('Live Voice Input', 'Tap Ctrl + Alt for continuous live streaming voice, or hold for push-to-talk.', null,
           toggle('Voice control', '', v.on, () => act('voice'), 'voice'),
           el('p', { className: 'sub', textContent: 'Speech Recognition (STT)' }),
-          picks('STT Engine', [['whisper', 'Offline Whisper (Free)'], ['webspeech', 'Windows Web Speech']], state.sttEngine ?? 'whisper', (x) => act(`stt:${x}`), 'stt-engine'),
+          picks('STT Engine', [['whisper', 'Offline Whisper (Free)'], ['webspeech', 'Live Streaming (Instant)']], state.sttEngine ?? 'whisper', (x) => act(`stt:${x}`), 'stt-engine'),
           el('p', { className: 'sub', textContent: 'Spoken Language (What you speak)' }),
           el('span', { className: 'px field select' },
             el('select', { 'aria-label': 'Spoken Language', 'data-k': 'voicelang', on: { change: (e) => act(`voicelang:${e.target.value}`) } },
@@ -2427,7 +2427,7 @@
   const KIND = { new: 'New', improved: 'Improved', fixed: 'Fixed', removed: 'Removed' };
   function updatesPage() {
     const u = state.update ?? {};
-    const curVer = state.version || '3.1.9';
+    const curVer = state.version || '3.2.0';
     const liveRels = Array.isArray(u.releases) ? u.releases : [];
     const localRels = Array.isArray(news) ? news : [];
     // Merge live GitHub releases with bundled changelog so every version's features are visible online & offline!
@@ -2701,7 +2701,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.1.9', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.2.0', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [

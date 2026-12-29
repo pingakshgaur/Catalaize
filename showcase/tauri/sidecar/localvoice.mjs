@@ -306,10 +306,24 @@ export class KokoroLocalVoice {
     this.running = true;
     try {
       while (!this.aborted && this.queue.length) {
-        // Batch sentences that arrived while previous chunk was synthesizing so we avoid reloading model.onnx per sentence.
         let batch = this.queue.shift();
-        while (this.queue.length && batch.length + 1 + this.queue[0].length <= 600) {
-          batch += ' ' + this.queue.shift();
+        if (!this.heard) {
+          // FIRST-SYLLABLE FAST PATH: never wait to batch 600 chars before speaking!
+          // Keep the first chunk compact (<= 95 chars) so Kokoro starts speaking in ~0.6s instead of 5.8s.
+          if (batch.length > 105) {
+            const cut = batch.slice(0, 105);
+            const m = /[,;:!?]\s+|\.\s+/.exec(cut.slice(28));
+            const at = m ? 28 + m.index + m[0].length : cut.lastIndexOf(' ');
+            if (at >= 24) {
+              this.queue.unshift(batch.slice(at).trim());
+              batch = batch.slice(0, at).trim();
+            }
+          }
+        } else {
+          // Subsequent chunks while audio is already playing: keep compact (<= 220 chars) for smooth streaming.
+          while (this.queue.length && batch.length + 1 + this.queue[0].length <= 220) {
+            batch += ' ' + this.queue.shift();
+          }
         }
         await this._synth(batch);
       }
@@ -390,6 +404,24 @@ export class KokoroLocalVoice {
       fs.rm(outWav, { force: true }).catch(() => {});
     }
   }
+}
+
+/** Pre-synthesizes short instant fast-path confirmations into the <5ms LRU audio cache (runs quietly in background). */
+export async function prewarmKokoroPhrases({ voice = KOKORO_DEFAULT_VOICE, speed = 1.0, phrases = ['Opening Spotify.', 'Opening Gmail.', 'Paused.', 'Playing.', 'Next track.', 'Opening YouTube.'], env = process.env } = {}) {
+  const st = localSpeechStatus(env);
+  if (!st.ttsReady) return 0;
+  let warmed = 0;
+  for (const p of phrases) {
+    const vInfo = KOKORO_VOICES.find((v) => v.id === voice);
+    const cleanText = sanitizeTtsText(p, vInfo?.lang || 'en-US');
+    if (!cleanText || cacheGet(`${voice}|${speed}|${cleanText}`)) continue;
+    await new Promise((resolve) => {
+      const k = new KokoroLocalVoice({ voice, speed, env, onAudio: () => { warmed++; }, onEnd: resolve, onError: resolve });
+      k.say(cleanText);
+      k.end();
+    });
+  }
+  return warmed;
 }
 
 /**

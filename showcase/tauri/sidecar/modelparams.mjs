@@ -116,11 +116,18 @@ export function patchModelParams(savedMap, provider, model, patch) {
 
 /**
  * Resolves effective runtime options for gg-agent / gg-ai (Ollama, LM Studio, and cloud models).
+ * `deepThinking`: adaptive hint when `params.thinking === 'auto'` on local Ollama models —
+ * keeps simple prompts blazingly fast (reasoning_effort: 'none') while automatically engaging
+ * critical thinking for complex math/coding/debugging/analysis!
  */
-export function resolveModelRuntime({ params, provider, isOllama = false, thinking, baseBudget = 6144 }) {
+export function resolveModelRuntime({ params, provider, isOllama = false, thinking, baseBudget = 6144, deepThinking = null }) {
   const p = sanitizeModelParams(params);
-  // 1. Thinking mode override: 'off' disables thinking cleanly; 'on' ensures at least 'low'; 'auto' keeps slot effort.
-  const effectiveThinking = p.thinking === 'off'
+  // 1. Thinking mode override:
+  //    - 'off'  -> always disabled (+ reasoning_effort: 'none' on Ollama)
+  //    - 'on'   -> always enabled
+  //    - 'auto' -> adaptive on Ollama (off for simple commands/chat when deepThinking === false; on for complex tasks!)
+  const autoDisableOllama = isOllama && p.thinking === 'auto' && deepThinking === false;
+  const effectiveThinking = (p.thinking === 'off' || autoDisableOllama)
     ? undefined
     : p.thinking === 'on'
       ? (thinking || 'low')
@@ -143,7 +150,7 @@ export function resolveModelRuntime({ params, provider, isOllama = false, thinki
 
   // 5. Provider-specific wire fields (verified live against Ollama 0.40.26 /v1/chat/completions)
   const providerOptions = {};
-  if (isOllama && p.thinking === 'off') {
+  if (isOllama && (p.thinking === 'off' || autoDisableOllama)) {
     providerOptions.reasoning_effort = 'none';
   }
   if (allowSampling && p.topP != null) {
