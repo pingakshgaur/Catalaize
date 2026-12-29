@@ -2655,7 +2655,7 @@
   const KIND = { new: 'New', improved: 'Improved', fixed: 'Fixed', removed: 'Removed' };
   function updatesPage() {
     const u = state.update ?? {};
-    const curVer = state.version || '3.3.4';
+    const curVer = state.version || '3.3.5';
     const liveRels = Array.isArray(u.releases) ? u.releases : [];
     const localRels = Array.isArray(news) ? news : [];
     // Merge live GitHub releases with bundled changelog so every version's features are visible online & offline!
@@ -2929,7 +2929,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.3.4', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.3.5', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [

@@ -107,4 +107,11 @@ test('v3.3.3 wiring: instant single-frame capture, whole-doc cursor scroll, echo
   assert.match(panel, /Profile Picture \(12 Studio 256×256 Avatars\)/);
   assert.match(panel, /\['dossier', 'Living Dossier'\]/);
   assert.match(panel, /\['vault', 'AI Memory Vault'\]/);
+
+  // v3.3.5 regression guards: voice+text never snaps back to text-only, mic mute never silences AI voice, Gemini-clean sheet schema
+  assert.doesNotMatch(sk, /config\.micMuted\s*=\s*!config\.micMuted;\s*config\.aiMuted\s*=/);
+  assert.match(sk, /const wasMuted = mode === 'voice' && !!config\.aiMuted;/);
+  assert.match(sk, /if \(mode === 'voice'\) config\.aiMuted = false;/);
+  assert.match(sk, /replies:\s*config\.replies === 'voice' && speech\.on \? 'voice' : 'text'/);
+  assert.doesNotMatch(sk, /cells:\s*z\.record\(/);
 });

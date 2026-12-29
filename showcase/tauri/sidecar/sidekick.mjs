@@ -1156,12 +1156,26 @@ tools.push(
     description: 'Fill cells or rows inside a spreadsheet dataset: directly updates A1 cells or appends rows in a local .csv/.tsv file, OR copies a clean tab-separated grid and pastes it directly into an open Google Sheets / Excel window in one instant action.',
     parameters: z.object({
       filePath: z.string().max(800).optional().describe('Local .csv or .tsv file path to edit directly'),
-      cells: z.record(z.string(), z.union([z.string(), z.number()])).optional().describe('A1 cell map for local CSV/TSV, e.g. {"A1":"Name","B1":"Score"}'),
-      rows: z.array(z.array(z.union([z.string(), z.number()]))).max(200).optional().describe('2D rows to append to CSV/TSV or paste into live Google Sheets / Excel'),
-      pasteIntoFrontSheet: z.boolean().optional().describe('When true, puts `rows` on clipboard as TSV and presses Ctrl+V in the active Google Sheets / Excel window'),
+      cellsJson: z.string().max(8000).optional().describe('JSON object mapping A1 cells for local CSV/TSV, e.g. {"A1":"Name","B1":"Score"}'),
+      rowsText: z.string().max(32000).optional().describe('Rows to append or paste: newline-separated TSV/CSV lines, or a JSON 2D array string'),
+      pasteIntoFrontSheet: z.boolean().optional().describe('When true, puts rows on clipboard as TSV and presses Ctrl+V in the active Google Sheets / Excel window'),
     }),
-    execute: async ({ filePath, cells, rows, pasteIntoFrontSheet }) => {
+    execute: async ({ filePath, cellsJson, rowsText, pasteIntoFrontSheet }) => {
       if (!config.allowActions) throw new Error(`Editing spreadsheets is switched OFF. Turn on "Allow File Edits & Commands" in ${PANEL} to enable it.`);
+      let cells = undefined;
+      if (typeof cellsJson === 'string' && cellsJson.trim()) {
+        try { cells = JSON.parse(cellsJson); } catch { throw new Error('cellsJson must be a valid JSON object like {"A1":"Name"}.'); }
+      }
+      let rows = undefined;
+      if (typeof rowsText === 'string' && rowsText.trim()) {
+        const trimmed = rowsText.trim();
+        if (trimmed.startsWith('[')) {
+          try { const parsed = JSON.parse(trimmed); if (Array.isArray(parsed)) rows = parsed.map((r) => (Array.isArray(r) ? r : [r])); } catch {}
+        }
+        if (!rows) {
+          rows = trimmed.split(/\r?\n/).filter((l) => l.length > 0).map((l) => (l.includes('\t') ? l.split('\t') : l.split(',').map((s) => s.trim())));
+        }
+      }
       if (filePath) {
         const full = expand(filePath);
         const v = checkWrite(full, HOME, { readOnly: rawDirs() });
@@ -1181,7 +1195,7 @@ tools.push(
         }
         return `Prepared ${rows.length} row(s) as a spreadsheet grid on your clipboard — click the top-left target cell in Google Sheets or Excel and press Ctrl+V.`;
       }
-      throw new Error('Provide either filePath with cells/rows, or rows to paste into Google Sheets / Excel.');
+      throw new Error('Provide either filePath with cellsJson/rowsText, or rowsText to paste into Google Sheets / Excel.');
     },
   },
   // Catalaize v3.3.0 — Reflex-Cortex Tools (X-Ray Peek, Time-Machine Recall, Ghost Hands Stage)
@@ -2767,11 +2781,14 @@ async function setReplies(mode) {
   await voiceKeysLoaded;
   if (mode === 'voice' && !speech.on) return voiceKeyLogin({ thenVoice: true });
   if (mode === 'voice' && tts().local && !(await studioReady())) return;
-  if (config.replies === mode) return;
-  config.replies = mode; saveConfig();
+  const wasMuted = mode === 'voice' && !!config.aiMuted;
+  if (config.replies === mode && !wasMuted) return;
+  config.replies = mode;
+  if (mode === 'voice') config.aiMuted = false; // choosing Voice + text always unmutes AI voice so it never snaps back to text-only
+  saveConfig();
   agentStale = true; // the spoken and written styles are different prompts
   if (mode === 'text') { speech.stop(); speech.stopWarm?.(); } // no spoken replies: VoiceStudio isn't kept warm either
-  menu(); if (onboarding) obState();
+  syncOrbHud(); menu(); if (onboarding) obState();
   if (mode === 'voice') speakLine('Voice is on. This is how I sound.');
   else say('Text only from now on.', 'happy');
 }
@@ -3619,7 +3636,7 @@ function panelState() {
     vision: { on: !!config.liveVision, ...vision.status() },
     evolution: evolution.summary(),
     size: sizeNow(), sizes: SIZES,
-    voiceMode: voiceModeOf(config), replies: VOICE_ON() ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
+    voiceMode: voiceModeOf(config), replies: config.replies === 'voice' && speech.on ? 'voice' : 'text', tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
     geminiModel: config.geminiModel, geminiModels: GEMINI_CHOICES,
@@ -4374,7 +4391,7 @@ function obState() {
     filesAsked: config.filesAsked,
     look: config.look ?? DEFAULT_LOOK,
     size: sizeNow(),
-    replies: VOICE_ON() ? 'voice' : 'text', // voice only when it can really speak: a service picked without its key yet shows as text
+    replies: config.replies === 'voice' && speech.on ? 'voice' : 'text', // voice whenever enabled and provider can speak (independent of temporary mute)
     tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
     geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
     liveVoice: liveVoiceOf(config, geminiVoice()), // the voice a Live call speaks in (the reply step in Live picks it)
@@ -4520,8 +4537,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (process.platform === 'win32') winOpen(target).catch(() => {});
   } else if (m.type === 'orb_action' && typeof m.action === 'string') {
     if (m.action === 'toggle_mute') {
-      config.micMuted = !config.micMuted; config.aiMuted = config.micMuted;
-      if (config.aiMuted) speech.stop();
+      config.micMuted = !config.micMuted;
       saveConfig(); voiceConfig(); syncOrbHud(); menu();
       ui({ kind: 'orb_feedback', kindTag: config.micMuted ? 'muted' : 'unmuted' });
     } else if (m.action === 'toggle_sfx') {
@@ -4530,7 +4546,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       ui({ kind: 'orb_feedback', text: config.sound ? 'SFX ON' : 'SFX MUTED' });
     } else if (m.action === 'toggle_mode') {
       const next = config.replies === 'voice' ? 'text' : 'voice';
-      config.replies = next; saveConfig(); syncOrbHud(); menu();
+      config.replies = next;
+      if (next === 'voice') config.aiMuted = false;
+      agentStale = true;
+      saveConfig(); syncOrbHud(); menu();
       ui({ kind: 'orb_feedback', kindTag: next === 'voice' ? 'live' : 'text' });
     } else if (m.action === 'sleep') {
       orbParked = true; ui({ kind: 'dock', where: 'bottom-left' }); syncOrbHud(); panel();

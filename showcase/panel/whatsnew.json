@@ -1,6 +1,14 @@
 {
   "updates": [
     {
+      "version": "3.3.5",
+      "date": "2026-12-29",
+      "items": [
+        { "kind": "fixed", "title": "Voice + Text Mode Lock", "text": "Stopped Voice + text snapping back to Text only; mic mute no longer mutes AI." },
+        { "kind": "fixed", "title": "Gemini Tool Schema Compatibility", "text": "Fixed spreadsheet tool schema so Gemini models never fail with 400 BadRequest." }
+      ]
+    },
+    {
       "version": "3.3.4",
       "date": "2026-12-29",
       "items": [
@@ -525,13 +533,6 @@
         { "kind": "new", "title": "Save diagnostics", "text": "Something broken? Hit Save diagnostics in About and send me the file." },
         { "kind": "improved", "title": "Clearer mic errors", "text": "When the mic isn't working, Roamies now says why and how to fix it." },
         { "kind": "improved", "title": "A tidier panel", "text": "I split long lists into pages, put updates up top and added a Quit button." }
-      ]
-    },
-    {
-      "version": "0.1.33",
-      "date": "2026-11-10",
-      "items": [
-        { "kind": "new", "title": "Roamies on Linux (beta)", "text": "I brought Roamies to Linux, voice and all. It works on X11 and Wayland." }
       ]
     }
   ]
