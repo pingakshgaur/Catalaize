@@ -30,6 +30,7 @@
     else if (id === 'learnskills') state.learnSkills = state.learnSkills === false;
     else if (id === 'gamemode' && state.gameMode != null) state.gameMode = !state.gameMode;
     else if (id === 'thinking_filter' && state.modelCompat) state.modelCompat.thinkingOnly = !state.modelCompat.thinkingOnly;
+    else if (id === 'force_all_models' && state.modelCompat) state.modelCompat.forceAllModels = !state.modelCompat.forceAllModels;
     else if (id === 'evolution:toggle' && state.evolution) state.evolution.enabled = !state.evolution.enabled;
     else if (id === 'voice' && state.voice) state.voice.on = !state.voice.on;
     else if (id === 'autolisten' && state.voice) state.voice.autoListen = !state.voice.autoListen;
@@ -68,6 +69,7 @@
     appsTab: 'connected', appCat: 'All', appQ: '', appSetup: null, appInspect: null, appKeys: null,
     appCustom: { mode: 'remote', name: '', url: '', transport: 'auto', auth: 'oauth', token: '', headerName: 'X-API-Key', command: 'npx', args: '', kv: '' },
     appJson: '', compatQ: '', compatView: 'all', kokoroLang: 'all', openRecent: null,
+    mpAdvanced: false, apiTest: null, apiTesting: null,
   };
   let armTimer = 0;
   const disarm = () => { clearTimeout(armTimer); if (ui.arm) { ui.arm = null; return true; } return false; };
@@ -691,14 +693,29 @@
     const name = kind?.label ?? label;
     const input = el('input', { type: 'password', id: `key-${id}`, autocomplete: 'off', spellcheck: false, placeholder: `${name} key`, 'aria-label': `${name} API key`, maxLength: 1000 });
     const save = () => { const v = input.value.trim(); if (!v) return input.focus(); onsave(v, kind?.id); input.value = ''; closeKey(); };
+    const testKey = () => {
+      const v = input.value.trim();
+      if (!v) return input.focus();
+      ui.apiTesting = id; ui.apiTest = null; render();
+      send({ type: 'panel_test_api_key', target: id, provider: id, key: v, label: name });
+    };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') { e.stopPropagation(); closeKey(); } });
-    const row = el('div', { className: 'keyform', hidden: ui.key !== id, 'data-anim': `key-${id}` }, el('span', { className: 'px field' }, input), btn('Save', save, { k: `save:${id}` }));
-    if (!kinds) return row;
+    const testBanner = ui.apiTest?.target === id
+      ? el('div', { className: `api-test-banner ${ui.apiTest.result.ok ? 'ok' : 'bad'}` },
+        el('strong', { textContent: ui.apiTest.result.ok ? 'Key verified' : 'Test failed' }),
+        el('span', { textContent: ` · ${ui.apiTest.result.message}` }),
+        ui.apiTest.result.sample?.length ? el('small', { className: 'cmd', textContent: `Sample: ${ui.apiTest.result.sample.join(', ')}` }) : null)
+      : null;
+    const row = el('div', { className: 'keyform', hidden: ui.key !== id, 'data-anim': `key-${id}` },
+      el('span', { className: 'px field' }, input),
+      btn(ui.apiTesting === id ? 'Testing…' : 'Test', testKey, { kind: 'ghost', k: `test:${id}`, disabled: ui.apiTesting === id }),
+      btn('Save', save, { k: `save:${id}` }));
+    if (!kinds) return testBanner ? el('div', { className: 'keykinds', hidden: ui.key !== id, 'data-anim': `key-${id}` }, el('div', { className: 'keyform' }, el('span', { className: 'px field' }, input), btn(ui.apiTesting === id ? 'Testing…' : 'Test', testKey, { kind: 'ghost', k: `test:${id}`, disabled: ui.apiTesting === id }), btn('Save', save, { k: `save:${id}` })), testBanner) : row;
     row.hidden = false; delete row.dataset.anim;
     return el('div', { className: 'keykinds', hidden: ui.key !== id, 'data-anim': `key-${id}` },
       picks(`${label} key type`, kinds.map((x) => [x.id, x.label]), kind.id, (v) => { ui.kind[id] = v; render(`kind-${id}:${v}`); }, `kind-${id}`,
         Object.fromEntries(kinds.map((x) => [x.id, x.billing]))),
-      row);
+      row, testBanner);
   }
 
   const signIn = (p) => link('Sign in', () => act(`login:${p.id}`), { k: `login:${p.id}`, aria: `Sign in to ${p.label}`, disabled: !!state.loggingIn });
@@ -791,22 +808,27 @@
                 active ? el('span', { className: 'app-badge ok', textContent: 'Active' })
                   : link('Use', () => act(`model:${spec}`), { k: `use-compat:${spec}` })));
           })) : el('p', { className: 'empty', textContent: q ? `No usable models match "${ui.compatQ.trim()}".` : 'No usable models found across your connected API keys.' })) : null,
-        showInc ? group(`Incompatible / Filtered-Out Models (${iShown.length})`, 'Hidden from your Default dropdown because they lack thinking/reasoning, tool calling, vision, key access, or are non-chat models (embeddings, image-gen, guardrails, etc.).', null,
-          iShown.length ? el('ul', { className: 'list', 'aria-label': 'Incompatible models' }, iShown.slice(0, 150).map((m) =>
-            el('li', { className: 'item mem' },
+        showInc ? group(`Incompatible / Filtered-Out Models (${iShown.length})`, 'Hidden from Default by default. Click Force use on any model to unlock and run it directly.', null,
+          iShown.length ? el('ul', { className: 'list', 'aria-label': 'Incompatible models' }, iShown.slice(0, 150).map((m) => {
+            const spec = `${m.provider}:${m.id}`;
+            return el('li', { className: 'item mem' },
               el('span', { className: 'text' },
                 el('span', { className: 'tool-head' },
                   el('strong', { textContent: m.name }),
                   el('span', { className: 'app-badge warn', textContent: COMPAT_BADGE[m.category] ?? 'Incompatible' }),
                   el('span', { className: 'app-badge', textContent: m.providerLabel })),
                 el('small', { className: 'late', textContent: m.reason }),
-                el('small', { className: 'cmd', textContent: m.id })))))
+                el('small', { className: 'cmd', textContent: m.id })),
+              m.category !== 'non-chat' ? el('span', { className: 'row-btns' },
+                link('Force use', () => act(`force_model:${spec}`), { k: `force:${spec}`, aria: `Force unlock and use ${m.name}` })) : null);
+          }))
             : el('p', { className: 'empty', textContent: q ? `No filtered-out models match "${ui.compatQ.trim()}".` : 'Every model from your connected APIs is usable!' })) : null,
       ].filter(Boolean);
     };
     return [
       group('Model Compatibility Filter', `${mc.usable.length} usable · ${mc.incompatible.length} filtered out across ${mc.apis.length} connected API${mc.apis.length === 1 ? '' : 's'}.`, null,
-        toggle('Only show thinking-capable models', 'Filters out models that cannot think / reason so only capable agent models appear in your Default selector.', !!mc.thinkingOnly, () => act('thinking_filter'), 'compat-thinking-only'),
+        toggle('Force-use all models from API keys', '', !!mc.forceAllModels, () => act('force_all_models'), 'compat-force-all', 'Unlocks every available model on your Gemini, AIMLAPI, NVIDIA, and custom API keys so none are hidden.'),
+        toggle('Only show thinking-capable models', '', !!mc.thinkingOnly, () => act('thinking_filter'), 'compat-thinking-only', 'Filters out models without built-in thinking from Default.'),
         picks('View', [['all', `All (${mc.usable.length + mc.incompatible.length})`], ['usable', `Usable (${mc.usable.length})`], ['incompatible', `Incompatible (${mc.incompatible.length})`]], ui.compatView, (v) => { ui.compatView = v; render(); }, 'compat-view'),
         el('div', { className: 'keyform' },
           el('span', { className: 'px field' }, el('input', {
@@ -846,7 +868,9 @@
     const thinkingModes = mp.thinkingModes ?? [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']];
     const balances = mp.balances ?? [['auto', 'Auto'], ['precise', 'Precise'], ['balanced', 'Balanced'], ['warm', 'Warm'], ['expressive', 'Expressive'], ['creative', 'Creative']];
     const ctxChoices = mp.contextChoices ?? [[0, 'Auto'], [2048, '2k'], [4096, '4k'], [6144, '6k (4GB GPU)'], [8192, '8k'], [16384, '16k'], [32768, '32k'], [65536, '64k'], [131072, '128k']];
+    const simpleCtxChoices = [['0', 'Auto'], ['4096', 'Short (4k)'], ['8192', 'Standard (8k)'], ['16384', 'Long (16k)'], ['32768', 'Extra (32k)']];
     const maxTokChoices = mp.maxTokenChoices ?? [[0, 'Auto'], [256, 'Brief (256)'], [512, 'Short (512)'], [1536, 'Medium (1.5k)'], [4096, 'Long (4k)'], [8192, 'Max (8k)']];
+    const simpleLenChoices = [['0', 'Auto'], ['256', 'Brief'], ['512', 'Short'], ['1536', 'Medium'], ['4096', 'Long']];
     const detK = mp.detectedContext ? `${Math.round(mp.detectedContext / 1024)}k` : '';
     const isCustomCtx = cur.contextWindow > 0 && !ctxChoices.some(([v]) => v === cur.contextWindow);
     const ctxSelect = el('span', { className: 'px field select' },
@@ -867,7 +891,7 @@
       const valBadge = el('span', { className: 'mp-val', textContent: val != null ? Number(val).toFixed(2) : 'Auto' });
       const range = el('input', {
         type: 'range', className: 'effort-range', min: String(min), max: String(max), step: String(step), value: String(numVal),
-        'data-k': `mp-${key}`, 'aria-label': label,
+        'data-k': `mp-${key}`, 'aria-label': label, 'data-tip': tip || null, title: tip || null,
         on: {
           input: (e) => {
             const v = Number(e.target.value);
@@ -887,7 +911,30 @@
         range);
     };
     const titleLabel = `Parameters · ${mp.modelName || state.model.name}`;
+    const modeRow = el('div', { className: 'setting' },
+      el('span', {}, 'Controls mode', infoBadge('Beginner shows simple plain-English presets. Advanced unlocks exact token limits and fine-tuning sliders with tooltips.')),
+      picks('Controls mode', [['beginner', 'Beginner'], ['advanced', 'Advanced']], ui.mpAdvanced ? 'advanced' : 'beginner', (v) => { playSfx('menu_pick'); ui.mpAdvanced = v === 'advanced'; render(); }, 'mp-mode'));
+
+    if (!ui.mpAdvanced) {
+      return group(titleLabel, null, null,
+        modeRow,
+        el('div', { className: 'setting' },
+          el('span', {}, 'Thinking', infoBadge('On = deeper reasoning before answering. Off = faster instant replies.')),
+          picks('Thinking', thinkingModes, cur.thinking || 'auto', (v) => patch({ thinking: v }), 'mp-thinking')),
+        el('div', { className: 'setting' },
+          el('span', {}, 'Response style', infoBadge('Sets emotional warmth, balance, and creativity automatically.')),
+          picks('Response style', balances, cur.balance || 'auto', (v) => patch({ balance: v }), 'mp-balance')),
+        el('div', { className: 'setting' },
+          el('span', {}, 'Memory length', infoBadge('How much conversation the AI remembers at once. Higher uses more GPU memory.')),
+          picks('Memory length', simpleCtxChoices, String(cur.contextWindow || 0), (v) => patch({ contextWindow: Number(v) || 0 }), 'mp-ctx-simple')),
+        el('div', { className: 'setting' },
+          el('span', {}, 'Reply length'),
+          picks('Reply length', simpleLenChoices, String(cur.maxTokens || 0), (v) => patch({ maxTokens: Number(v) || 0 }), 'mp-maxtokens')),
+        cur.customized ? el('div', { className: 'links' }, link('Reset to default', () => act('modelparams:reset'), { k: 'mp-reset' })) : null);
+    }
+
     return group(titleLabel, null, null,
+      modeRow,
       el('div', { className: 'setting' },
         el('span', {}, 'Thinking mode', infoBadge('Turn model thinking/reasoning On or Off. Turning Off speeds up Ollama models like Qwen3.5.')),
         picks('Thinking mode', thinkingModes, cur.thinking || 'auto', (v) => patch({ thinking: v }), 'mp-thinking')),
@@ -904,12 +951,12 @@
       el('div', { className: 'setting' },
         el('span', {}, 'Style & balance', infoBadge('Tunes emotional warmth, balance, and creativity for this model.')),
         picks('Style & balance', balances, cur.balance || 'auto', (v) => patch({ balance: v }), 'mp-balance')),
-      paramSlider('Creativity (Temperature)', 'temperature', cur.temperature, 0, 1.5, 0.05, 0.7, 'Lower = factual & steady; higher = warmer & more creative.'),
+      paramSlider('Creativity (Temperature)', 'temperature', cur.temperature, 0, 1.5, 0.05, 0.7, 'Lower (0.0–0.4) = factual & consistent. Middle (0.7) = balanced. Higher (1.0–1.5) = warmer & more creative wording.'),
       el('div', { className: 'setting' },
-        el('span', {}, 'Max reply length'),
+        el('span', {}, 'Max reply length', infoBadge('Caps maximum tokens per answer. Auto lets the model finish naturally.')),
         picks('Max reply length', maxTokChoices.map(([v, l]) => [String(v), l]), String(cur.maxTokens || 0), (v) => patch({ maxTokens: Number(v) || 0 }), 'mp-maxtokens')),
-      paramSlider('Top-P sampling', 'topP', cur.topP, 0.1, 1.0, 0.05, 0.9, 'Controls word-choice diversity (nucleus sampling).'),
-      mp.isLocal ? paramSlider('Repeat penalty', 'repeatPenalty', cur.repeatPenalty, 1.0, 1.5, 0.05, 1.1, 'Higher values reduce repeated phrases on local Ollama models.') : null,
+      paramSlider('Top-P sampling', 'topP', cur.topP, 0.1, 1.0, 0.05, 0.9, 'Controls word-choice variety. Lower (0.5–0.8) = focused & predictable. Higher (0.9–1.0) = richer, more natural phrasing.'),
+      mp.isLocal ? paramSlider('Repeat penalty', 'repeatPenalty', cur.repeatPenalty, 1.0, 1.5, 0.05, 1.1, 'Prevents local Ollama models from repeating words or phrases. 1.0 = off, 1.1–1.2 = balanced, 1.3+ = strong anti-repetition.') : null,
       cur.customized ? el('div', { className: 'links' }, link('Reset model parameters to default', () => act('modelparams:reset'), { k: 'mp-reset' })) : null);
   }
 
@@ -968,6 +1015,8 @@
   // Mistral, Fireworks, Cerebras, Perplexity, OpenRouter, vLLM, llama.cpp, or ANY OpenAI-compatible API key!).
   const DEFAULT_CLOUD_PRESETS = [
     { id: 'nvidia', label: 'NVIDIA NIM', baseUrl: 'https://integrate.api.nvidia.com/v1', keyHint: 'nvapi-...', defaultModel: 'meta/llama-3.3-70b-instruct' },
+    { id: 'aimlapi', label: 'AIMLAPI', baseUrl: 'https://api.aimlapi.com/v1', keyHint: 'AIMLAPI key...', defaultModel: 'gpt-4o' },
+    { id: 'sarvam', label: 'Sarvam AI', baseUrl: 'https://api.sarvam.ai/v1', keyHint: 'Sarvam key...', defaultModel: 'sarvam-m' },
     { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', keyHint: 'gsk_...', defaultModel: 'llama-3.3-70b-versatile' },
     { id: 'together', label: 'Together AI', baseUrl: 'https://api.together.xyz/v1', keyHint: 'tgp_v1_...', defaultModel: 'meta-llama/Llama-3.3-70B-Instruct-Turbo' },
     { id: 'mistral', label: 'Mistral AI', baseUrl: 'https://api.mistral.ai/v1', keyHint: 'Mistral key...', defaultModel: 'mistral-large-latest' },
@@ -1025,14 +1074,31 @@
       send({ type: 'panel_local_add', label, baseUrl: url, key: k, defaultModel: (a.modelId || '').trim(), images: a.images !== false });
       a.key = '';
     };
+    const testCustom = () => {
+      const k = (a.key || '').trim();
+      autoFillFromKey(k, a);
+      const label = (a.label || '').trim(), url = (a.url || '').trim();
+      if (!k && !url) return $('capi-key')?.focus();
+      ui.apiTesting = 'custom'; ui.apiTest = null; render();
+      send({ type: 'panel_test_api_key', target: 'custom', provider: url ? 'custom' : 'auto', key: k, baseUrl: url, label });
+    };
+    const customTestBanner = ui.apiTest?.target === 'custom'
+      ? el('div', { className: `api-test-banner ${ui.apiTest.result.ok ? 'ok' : 'bad'}` },
+        el('strong', { textContent: ui.apiTest.result.ok ? 'API Key Verified' : 'API Test Failed' }),
+        el('span', { textContent: ` · ${ui.apiTest.result.message}` }),
+        ui.apiTest.result.sample?.length ? el('small', { className: 'cmd', textContent: `Models: ${ui.apiTest.result.sample.join(', ')}` }) : null)
+      : null;
     return [
-      group('Add or Update Any Brain API Key', 'Supports NVIDIA NIM (nvapi-…), Groq, Together, Mistral, Fireworks, Cerebras, Perplexity, or ANY OpenAI-compatible API. Click a preset or paste your key directly.', null,
+      group('Add or Update Any Brain API Key', 'Supports Gemini, AIMLAPI, NVIDIA NIM (nvapi-…), Sarvam AI, Groq, Together, Mistral, or ANY OpenAI-compatible API.', null,
         el('div', { className: 'quick-row' }, presets.map((p) => btn(p.label, () => pickPreset(p), { kind: a.url === p.baseUrl ? 'primary mini' : 'ghost mini', k: `preset:${p.id}` }))),
         el('div', { className: 'addserver' },
-          el('div', { className: 'keyform' }, field('capi-name', 'label', 'API name', { placeholder: 'Name (e.g. NVIDIA NIM / Groq)', max: 40 }), field('capi-url', 'url', 'Base URL', { placeholder: 'https://integrate.api.nvidia.com/v1', max: 500 })),
-          el('div', { className: 'keyform' }, field('capi-key', 'key', 'API key', { placeholder: 'Paste ANY API key (nvapi-…, gsk_…, sk-…)', type: 'password', max: 1000 }), field('capi-model', 'modelId', 'Default Model ID (optional)', { placeholder: 'Model ID (optional, auto-detected)', max: 140 })),
-          el('div', { className: 'quick-row' }, btn('Connect & Save API', save, { kind: 'primary', k: 'capi-save' })),
-          toggle('Enable screen vision & tools', 'Keep ON so NVIDIA NIM and custom cloud APIs work with screenshots & PC control.', a.images !== false, () => { a.images = a.images === false; render('capi-img'); }, 'capi-img'))),
+          el('div', { className: 'keyform' }, field('capi-name', 'label', 'API name', { placeholder: 'Name (e.g. AIMLAPI / NVIDIA NIM)', max: 40 }), field('capi-url', 'url', 'Base URL', { placeholder: 'https://api.aimlapi.com/v1', max: 500 })),
+          el('div', { className: 'keyform' }, field('capi-key', 'key', 'API key', { placeholder: 'Paste ANY API key (AIza…, nvapi-…, gsk_…, sk-…)', type: 'password', max: 1000 }), field('capi-model', 'modelId', 'Default Model ID (optional)', { placeholder: 'Model ID (optional, auto-detected)', max: 140 })),
+          el('div', { className: 'quick-row' },
+            btn(ui.apiTesting === 'custom' ? 'Testing Key…' : 'Test API Key', testCustom, { kind: 'ghost', k: 'capi-test', disabled: ui.apiTesting === 'custom' }),
+            btn('Connect & Save API', save, { kind: 'primary', k: 'capi-save' })),
+          customTestBanner,
+          toggle('Enable screen vision & tools', '', a.images !== false, () => { a.images = a.images === false; render('capi-img'); }, 'capi-img', 'Keep ON so cloud APIs work with screenshots & PC control.'))),
       group('Saved custom APIs', 'Update a key, reconnect, or remove your custom model endpoints.', custom.length || null,
         custom.length ? el('ul', { className: 'list', 'aria-label': 'Saved custom APIs' }, custom.map((x) => serverRow(x)))
           : el('p', { className: 'empty', textContent: 'No custom APIs added yet.' })),
@@ -2355,7 +2421,7 @@
   const KIND = { new: 'New', improved: 'Improved', fixed: 'Fixed', removed: 'Removed' };
   function updatesPage() {
     const u = state.update ?? {};
-    const curVer = state.version || '3.1.8';
+    const curVer = state.version || '3.1.9';
     const liveRels = Array.isArray(u.releases) ? u.releases : [];
     const localRels = Array.isArray(news) ? news : [];
     // Merge live GitHub releases with bundled changelog so every version's features are visible online & offline!
@@ -2601,6 +2667,7 @@
       if (m.state.tab) show(m.state.tab, true); // opened for a reason (asked with nothing signed in: the Model page)
     }
     else if (m.kind === 'note') note(m.text, m.bad, m.copy);
+    else if (m.kind === 'api_test') { ui.apiTesting = null; ui.apiTest = { target: m.target || 'custom', result: m.result }; render(); }
     else if (m.kind === 'brain') onBrain(m);
     else if (m.kind === 'copied' && m.which === 'problem') note(m.ok ? 'Copied the error details. Paste them into your report.' : "Couldn't copy the error details. Try Save diagnostics.", !m.ok);
     else if (m.kind === 'copied') {
@@ -2628,7 +2695,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.1.8', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.1.9', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [

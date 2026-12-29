@@ -6,6 +6,7 @@ import {
   registerRuntimeModels, toModelInfo,
 } from '@kenkaiiii/gg-core';
 import { detectThinkingSupport, nonChatReason } from './modelcompat.mjs';
+import { fetchOpenAICompatModels } from './apitester.mjs';
 
 export const OLLAMA = DEFAULT_LOCAL_ENDPOINTS.find((e) => e.id === 'ollama');
 export const OLLAMA_KEY = localAuthStorageKey(OLLAMA.id);
@@ -13,9 +14,11 @@ export const LMSTUDIO = { id: 'lmstudio', label: 'LM Studio', baseUrl: 'http://1
 export const BUILT_IN = [OLLAMA, LMSTUDIO];
 export const MAX_SERVERS = 16;
 
-// 1-click OpenAI-compatible cloud API presets (supports NVIDIA NIM nvapi-*, Groq gsk_*, Together, Mistral, Fireworks, Cerebras, Perplexity).
+// 1-click OpenAI-compatible cloud API presets (supports NVIDIA NIM nvapi-*, AIMLAPI, Sarvam AI, Groq gsk_*, Together, Mistral, Fireworks, Cerebras, Perplexity).
 export const CLOUD_PRESETS = [
   { id: 'nvidia', label: 'NVIDIA NIM', baseUrl: 'https://integrate.api.nvidia.com/v1', keyHint: 'nvapi-...', defaultModel: 'meta/llama-3.3-70b-instruct', fallbackModels: ['meta/llama-3.3-70b-instruct', 'nvidia/llama-3.1-nemotron-70b-instruct', 'qwen/qwen2.5-vl-72b-instruct', 'google/gemma-3-27b-it'] },
+  { id: 'aimlapi', label: 'AIMLAPI', baseUrl: 'https://api.aimlapi.com/v1', keyHint: 'AIMLAPI key...', defaultModel: 'gpt-4o', fallbackModels: ['gpt-4o', 'claude-3-5-sonnet-20241022', 'gemini-2.5-flash', 'deepseek-reasoner', 'meta-llama/Llama-3.3-70B-Instruct-Turbo'] },
+  { id: 'sarvam', label: 'Sarvam AI', baseUrl: 'https://api.sarvam.ai/v1', keyHint: 'Sarvam key...', defaultModel: 'sarvam-m', fallbackModels: ['sarvam-m', 'sarvam-30b'] },
   { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', keyHint: 'gsk_...', defaultModel: 'llama-3.3-70b-versatile', fallbackModels: ['llama-3.3-70b-versatile', 'meta-llama/llama-4-scout-17b-16e-instruct'] },
   { id: 'together', label: 'Together AI', baseUrl: 'https://api.together.xyz/v1', keyHint: 'tgp_v1_...', defaultModel: 'meta-llama/Llama-3.3-70B-Instruct-Turbo', fallbackModels: ['meta-llama/Llama-3.3-70B-Instruct-Turbo'] },
   { id: 'mistral', label: 'Mistral AI', baseUrl: 'https://api.mistral.ai/v1', keyHint: 'API key...', defaultModel: 'mistral-large-latest', fallbackModels: ['mistral-large-latest', 'pixtral-large-latest'] },
@@ -168,8 +171,30 @@ export async function connectLocal(auth, server, { save = false, apiKey, windows
 
   let models = p.reachable ? localModels([p], windows) : [];
   const preset = CLOUD_PRESETS.find((x) => x.baseUrl === server.baseUrl || x.id === server.id);
+  // For custom cloud APIs (AIMLAPI, NVIDIA NIM, Sarvam AI, etc.), directly query /models as well
+  // so every single available chat model on the user's API key is extracted even if probeEndpoint missed them.
+  if (probe === probeEndpoint && server.custom && (p.reachable || (key && !isLoopbackUrl(server.baseUrl)))) {
+    const extra = await fetchOpenAICompatModels(server.baseUrl, key).catch(() => []);
+    const seenIds = new Set(models.map((m) => m.id));
+    for (const em of extra) {
+      if (!em.isChat) continue;
+      const fullId = `local/${server.id}/${em.rawId}`;
+      if (seenIds.has(fullId)) continue;
+      seenIds.add(fullId);
+      models.push(toModelInfo({
+        endpointId: server.id,
+        rawId: em.rawId,
+        name: em.name || em.rawId,
+        contextWindow: Math.max(em.contextWindow || 0, 131_072),
+        contextWindowKnown: true,
+        supportsImages: true,
+        supportsTools: true,
+        supportsThinking: em.supportsThinking,
+      }, server));
+    }
+  }
   // If a custom/cloud API provides a manual defaultModel (or is a known cloud preset whose /models endpoint was empty/blocked),
-  // register the model directly so ANY OpenAI-compatible API key (NVIDIA NIM, Perplexity, Azure, custom proxy) works seamlessly!
+  // register the model directly so ANY OpenAI-compatible API key (NVIDIA NIM, AIMLAPI, Sarvam AI, Perplexity, Azure, custom proxy) works seamlessly!
   const manualIds = [];
   if (server.defaultModel && !models.some((m) => m.id === `local/${server.id}/${server.defaultModel}`)) manualIds.push(server.defaultModel);
   if (!models.length && !manualIds.length && server.custom && (p.reachable || (key && !isLoopbackUrl(server.baseUrl))) && preset?.fallbackModels?.length) {

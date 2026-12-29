@@ -69,6 +69,7 @@ import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, s
 import { CLOUD_PRESETS, OLLAMA, connectLocal, contextNote, detectKeyProvider, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, upsertServer, withWindow } from './local.mjs';
 import { detectThinkingSupport, evaluateModel, nonChatReason, sortUsableModels } from './modelcompat.mjs';
 import { BALANCE_PRESETS, CONTEXT_CHOICES, MAX_TOKEN_CHOICES, THINKING_MODES, applyOllamaContext, getModelParams, patchModelParams, resolveModelRuntime } from './modelparams.mjs';
+import { discoverGeminiModels, testApiKey } from './apitester.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
 import { detailsText, explain } from './errors.mjs';
 import { aboutJarvis } from './about.mjs';
@@ -159,7 +160,7 @@ const DEFAULT_KEYS = process.platform === 'win32'
 // The look a fresh install starts with (sidekick LOOKS below).
 const DEFAULT_LOOK = 'jarvis';
 const DEFAULTS = {
-  provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true, thinkingModelsOnly: true,
+  provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true, thinkingModelsOnly: true, forceAllModels: false, forceModels: [],
   secondBrain: null, // the user's second brain (secondbrain.mjs): { root, raw, context, research, projects, agents }, '' = found in root; null = off
   heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)
   hybrid: false, // the master switch for hybrid models (a model per kind of job, or named in a request)
@@ -689,23 +690,44 @@ async function removeServer(id) {
   agent = null; menu();
   panelNote(`${s.label} is ${s.custom ? 'removed' : 'disconnected'}.`);
 }
+let geminiSyncAt = 0;
+async function refreshGeminiModels({ force = false } = {}) {
+  if (!signedIn.get('gemini')) return;
+  if (!force && Date.now() - geminiSyncAt < 10 * 60_000) return;
+  geminiSyncAt = Date.now();
+  try {
+    const creds = await credsFor('gemini', getDefaultModel('gemini')?.id ?? 'gemini-2.5-flash').catch(() => null);
+    if (!creds?.accessToken) return;
+    const keys = getAuthStorageKeys('gemini', getDefaultModel('gemini')?.id ?? 'gemini-2.5-flash');
+    const found = await discoverGeminiModels(creds.accessToken, { authStorageKeys: keys?.length ? keys : ['gemini-api'] });
+    if (found.length) {
+      registerRuntimeModels(found);
+      invalidateCompat();
+      ensureModel();
+      menu();
+    }
+  } catch {}
+}
 // Some models run on only one kind of key (Kimi K2.8 Preview on a Kimi Code plan key, MiMo UltraSpeed on API Credits).
-// Screen out non-chat models (embeddings, rerankers, image-gen, audio, guardrails) across ALL providers.
-const canRun = (p, id) => !!signedIn.get(p) && !nonChatReason(id) && seesImages(p, id) && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
+// Screen out non-chat models (embeddings, rerankers, image-gen, audio, guardrails) across ALL providers unless force-unlocked.
+const forcedModelSet = () => new Set(Array.isArray(config.forceModels) ? config.forceModels : []);
+const isForcedModel = (p, id) => !!config.forceAllModels || forcedModelSet().has(`${p}:${id}`);
+const canRun = (p, id) => !!signedIn.get(p) && (isForcedModel(p, id) || (!nonChatReason(id) && seesImages(p, id))) && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
 const runnable = (p) => getModelsForProvider(p).filter((m) => canRun(p, m.id));
-const thinkingFilterOn = () => config.thinkingModelsOnly !== false;
+const thinkingFilterOn = () => config.thinkingModelsOnly !== false && !config.forceAllModels;
 const evalProviderModels = (p, thinkingOnly = thinkingFilterOn()) => {
   const all = getModelsForProvider(p);
   const usable = [], incompatible = [];
   for (const mm of all) {
     const keyOk = getAuthStorageKeys(p, mm.id).some((k) => k === p || storedKeys.has(k));
     const lv = mm.supportsThinking ? levelsOf(p, mm.id) : [];
+    const forced = isForcedModel(p, mm.id);
     const ev = evaluateModel(mm, { keyOk, seesImages: seesImages(p, mm.id), supportsTools: mm.supportsTools !== false, thinkingOnly, levels: lv });
     const srv = p === 'local' ? serverFor(servers(), mm.id) : null;
     const providerLabel = srv ? srv.label : (PROVIDER_LABELS[p] ?? p);
     const apiId = srv ? `local:${srv.id}` : p;
-    if (ev.usable) {
-      usable.push({ provider: p, apiId, providerLabel, id: mm.id, name: mm.name, thinking: ev.thinking, levels: ev.levels });
+    if (ev.usable || (forced && keyOk && !nonChatReason(mm.id, mm.name))) {
+      usable.push({ provider: p, apiId, providerLabel, id: mm.id, name: mm.name, thinking: ev.thinking, levels: ev.levels, forced });
     } else {
       incompatible.push({ provider: p, apiId, providerLabel, id: mm.id, name: mm.name, category: ev.category, reason: ev.reason });
     }
@@ -2185,8 +2207,8 @@ async function apiKeyLogin(id, given) {
   await auth.setCredentials(variant?.key ?? provider, { accessToken: key.trim(), refreshToken: '', expiresAt: Date.now() + 100 * 365 * 864e5, ...(baseUrl ? { baseUrl } : {}) });
   await refreshAuth(); ensureModel(); agent = null;
   if (CATALOG_PROVIDERS.includes(provider)) refreshCatalogs(provider);
-  // A Gemini key for the AI speaks too, unless the voice has a key of its own.
-  if (provider === 'gemini') await syncGeminiVoiceKey();
+  // A Gemini key for the AI speaks too, unless the voice has a key of its own — and extract ALL live Gemini models on this key!
+  if (provider === 'gemini') { await syncGeminiVoiceKey(); await refreshGeminiModels({ force: true }); }
   menu();
   if (onboarding) { ob({ kind: 'login', provider: id, phase: 'done' }); obState(); }
   else say(`Got it. ${PROVIDER_LABELS[provider]} is connected.`, 'happy');
@@ -3095,7 +3117,7 @@ function panelState() {
         incompatibleCount: ev.incompatible.length,
       };
     }),
-    modelCompat: { thinkingOnly: compat.thinkingOnly, apis: compat.apis, usable: compat.usable, incompatible: compat.incompatible, usableTotal: compat.usableTotal, incompatibleTotal: compat.incompatibleTotal },
+    modelCompat: { thinkingOnly: compat.thinkingOnly, forceAllModels: !!config.forceAllModels, apis: compat.apis, usable: compat.usable, incompatible: compat.incompatible, usableTotal: compat.usableTotal, incompatibleTotal: compat.incompatibleTotal },
     // The Model page's local rows: each server, connected or not, and why its models aren't in the menu.
     localServers: servers().map((x) => {
       const on = storedKeys.has(`local:${x.id}`), r = local.status.get(x.id);
@@ -3624,6 +3646,23 @@ async function onMenu(id, via) {
     saveConfig(); agent = null; menu();
     panelNote(`Reset parameters for ${modelName(config.model)} to defaults.`);
   }
+  else if (id === 'force_all_models') {
+    config.forceAllModels = !config.forceAllModels;
+    saveConfig(); invalidateCompat(); ensureModel(); menu();
+    panelNote(config.forceAllModels ? 'Force-unlocked all models across every connected API key!' : 'Restored compatibility filtering for Default models.');
+  }
+  else if (id.startsWith('force_model:')) {
+    const spec = id.slice(12);
+    const sep = spec.indexOf(':');
+    if (sep > 0) {
+      const p = spec.slice(0, sep), mid = spec.slice(sep + 1);
+      const cur = Array.isArray(config.forceModels) ? config.forceModels : [];
+      if (!cur.includes(spec)) config.forceModels = [...cur, spec];
+      if (signedIn.get(p)) { config.provider = p; config.model = mid; }
+      saveConfig(); invalidateCompat(); agent = null; menu();
+      panelNote(`Force-unlocked and switched to ${modelName(mid)}.`);
+    }
+  }
   else if (id === 'notch_off' || id === 'notch_drop' || (id === 'notch_spread' && notchScreen)) { config.notch = id.slice(6); saveConfig(); notchUi(); voiceConfig(); menu(); }
   else if (id === 'actions') {
     config.allowActions = !config.allowActions; agents.setAllow(config.allowActions); saveConfig(); menu(); // live section picks this up
@@ -3990,7 +4029,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     } else if (m.action === 'open_profile') {
       panelTab = 'profile'; send({ type: 'panel_show' });
     }
-  } else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); refreshCodex(); }
+  } else if (m.type === 'panel_open') { panelOpen = true; panelAt = Date.now(); logLine('panel_open', {}); if (VOICE_OK) send({ type: 'voice_mics' }); Promise.all([refreshAuth(), signedIn.get('local') && syncLocal(), signedIn.get('gemini') && refreshGeminiModels(), tts().local && speech.checkLocal()]).catch(() => {}).finally(() => { panel(); refreshCatalogs(); }); refreshCodex(); }
   else if (m.type === 'diagnostics') { shellInfo?.(m); shellInfo = null; }
   else if (m.type === 'panel_closed') { panelOpen = false; logLine('panel_closed', { why: String(m.why ?? ''), ms: Date.now() - panelAt }); }
   else if (m.type === 'panel_key' && typeof m.provider === 'string' && typeof m.key === 'string') {
@@ -4110,6 +4149,23 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       } catch (e) {
         panel();
         panelNote(String(e?.message ?? e), true);
+      }
+    })();
+  } else if (m.type === 'panel_test_api_key') {
+    (async () => {
+      try {
+        const res = await testApiKey({
+          provider: typeof m.provider === 'string' ? m.provider : 'auto',
+          key: typeof m.key === 'string' ? m.key.slice(0, 1000) : '',
+          baseUrl: typeof m.baseUrl === 'string' ? m.baseUrl.slice(0, 500) : '',
+          label: typeof m.label === 'string' ? m.label.slice(0, 100) : '',
+        });
+        send({ type: 'panel', msg: { kind: 'api_test', target: String(m.target || 'custom'), result: { ok: res.ok, status: res.status, ms: res.ms, providerLabel: res.providerLabel, totalModels: res.totalModels, chatModels: res.chatModels, sample: res.sample, message: res.message } } });
+        panelNote(res.message, !res.ok);
+      } catch (e) {
+        const msg = `API test failed: ${String(e?.message || e).slice(0, 140)}`;
+        send({ type: 'panel', msg: { kind: 'api_test', target: String(m.target || 'custom'), result: { ok: false, status: 0, ms: 0, totalModels: 0, chatModels: 0, sample: [], message: msg } } });
+        panelNote(msg, true);
       }
     })();
   } else if (m.type === 'panel_model_params' && m.patch && typeof m.patch === 'object') {
@@ -4330,6 +4386,7 @@ await refreshAuth();
 if (oauthOn.get('anthropic')) claudeCode.start();
 // Before ensureModel, so a local model that's picked is still there (and an OpenRouter or OpenCode one).
 if (signedIn.get('local')) await syncLocal();
+if (signedIn.get('gemini')) refreshGeminiModels().catch(() => {});
 await catalogs.load();
 ensureModel();
 refreshCatalogs();

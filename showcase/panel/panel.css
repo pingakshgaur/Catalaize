@@ -507,6 +507,10 @@ html, body { height: 100%; background: var(--bg); }
 .mp-right { display: inline-flex; align-items: center; gap: 8px; }
 .mp-val { font: 700 var(--t-small)/1.2 var(--mono); color: var(--accent); font-variant-numeric: tabular-nums; }
 .mp-ctx-row { margin-top: -2px; }
+.api-test-banner { padding: 8px 10px; font-size: var(--t-small); line-height: 1.4; border: 1px solid var(--line-hi); background: rgba(255, 255, 255, 0.03); white-space: normal; overflow-wrap: anywhere; }
+.api-test-banner.ok { border-color: rgba(var(--accent-rgb), 0.6); color: var(--ink); background: rgba(var(--accent-rgb), 0.09); }
+.api-test-banner.bad { border-color: var(--danger); color: var(--danger); background: rgba(255, 90, 90, 0.08); }
+.api-test-banner small { display: block; margin-top: 3px; color: var(--ink-2); }
 
 /* Tooltip: a small LED-framed card against its control, dissolving in like the rows. */
 .tip {
