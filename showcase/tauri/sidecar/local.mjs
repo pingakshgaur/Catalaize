@@ -5,6 +5,7 @@ import {
   DEFAULT_LOCAL_ENDPOINTS, LOCAL_API_KEY_PLACEHOLDER, clearRuntimeModels, localAuthStorageKey, parseLocalModelId, probeEndpoint,
   registerRuntimeModels, toModelInfo,
 } from '@kenkaiiii/gg-core';
+import { detectThinkingSupport, nonChatReason } from './modelcompat.mjs';
 
 export const OLLAMA = DEFAULT_LOCAL_ENDPOINTS.find((e) => e.id === 'ollama');
 export const OLLAMA_KEY = localAuthStorageKey(OLLAMA.id);
@@ -54,14 +55,36 @@ export const MIN_CONTEXT = 32_768;
 // The window gg-core gives a model of this size (room for the prompt on small windows).
 export const withWindow = (info, contextWindow) => ({ ...info, contextWindow, maxOutputTokens: Math.max(512, Math.min(4096, Math.floor(contextWindow / 4))) });
 
-/** Models Jarvis can run: local models need images & tools; custom cloud APIs with vision enabled accept all chat models. */
+/** Models Jarvis can run: screens out non-chat models (embeddings, rerankers, image-gen, audio, guardrails, bio)
+ *  and detects thinking-capable reasoning models even on custom OpenAI-compatible cloud APIs (NVIDIA NIM, Groq, etc.). */
 export const localModels = (probes, windows = new Map()) => probes.filter((p) => p.reachable).flatMap((p) => p.models
-  .filter((m) => (p.endpoint?.custom && p.endpoint?.supportsImages ? true : m.supportsImages && m.supportsTools))
+  .filter((m) => {
+    if (nonChatReason(m.rawId, m.name)) return false;
+    return p.endpoint?.custom && p.endpoint?.supportsImages ? true : m.supportsImages && m.supportsTools;
+  })
   .map((m) => {
-    const norm = p.endpoint?.custom && p.endpoint?.supportsImages ? { ...m, supportsImages: true, supportsTools: true, contextWindow: Math.max(m.contextWindow || 0, 131_072) } : m;
+    const thinks = detectThinkingSupport(m);
+    const norm = p.endpoint?.custom && p.endpoint?.supportsImages
+      ? { ...m, supportsImages: true, supportsTools: true, supportsThinking: thinks, contextWindow: Math.max(m.contextWindow || 0, 131_072) }
+      : { ...m, supportsThinking: thinks };
     const info = toModelInfo(norm, p.endpoint);
     return !norm.contextWindowKnown && windows.has(info.id) ? withWindow(info, windows.get(info.id)) : info;
   }));
+
+/** Explain every model returned by a local/custom probe that was filtered out before runtime registration. */
+export const rejectedLocalModels = (probe) => {
+  if (!probe?.reachable || !Array.isArray(probe.models)) return [];
+  const out = [];
+  for (const m of probe.models) {
+    const nc = nonChatReason(m.rawId, m.name);
+    if (nc) { out.push({ id: `local/${probe.endpoint.id}/${m.rawId}`, rawId: m.rawId, name: m.name || m.rawId, category: 'non-chat', reason: nc }); continue; }
+    if (!(probe.endpoint?.custom && probe.endpoint?.supportsImages)) {
+      if (!m.supportsTools) { out.push({ id: `local/${probe.endpoint.id}/${m.rawId}`, rawId: m.rawId, name: m.name || m.rawId, category: 'no-tools', reason: 'Does not support tool calling' }); continue; }
+      if (!m.supportsImages) { out.push({ id: `local/${probe.endpoint.id}/${m.rawId}`, rawId: m.rawId, name: m.name || m.rawId, category: 'no-vision', reason: 'Does not support vision / screenshots' }); continue; }
+    }
+  }
+  return out;
+};
 
 const okServer = (s) => s && typeof s === 'object' && typeof s.id === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(s.id)
   && !BUILT_IN.some((b) => b.id === s.id) && typeof s.label === 'string' && typeof s.baseUrl === 'string';
@@ -156,15 +179,15 @@ export async function connectLocal(auth, server, { save = false, apiKey, windows
     for (const rawId of manualIds) {
       models.unshift(toModelInfo({
         endpointId: server.id, rawId, contextWindow: 131_072, contextWindowKnown: true,
-        supportsImages: true, supportsTools: true, supportsThinking: false,
+        supportsImages: true, supportsTools: true, supportsThinking: detectThinkingSupport({ rawId }),
       }, server));
     }
   }
-  if (!p.reachable && !models.length) return { ok: false, reason: p.reason ?? 'not running', models: [], all: 0 };
+  if (!p.reachable && !models.length) return { ok: false, reason: p.reason ?? 'not running', models: [], all: 0, rejected: [] };
   clearRuntimeModels(onServer(server.id));
   registerRuntimeModels(models);
   if (save) await auth.setLocalEndpoint(server.id, server.baseUrl, key);
-  return { ok: true, models, all: Math.max(p.models?.length ?? 0, models.length) };
+  return { ok: true, models, all: Math.max(p.models?.length ?? 0, models.length), rejected: rejectedLocalModels(p) };
 }
 
 /** Refreshes every connected server at once; the models of servers not connected leave the menu. → Map id → result. */

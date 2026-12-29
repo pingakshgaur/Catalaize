@@ -67,6 +67,7 @@ import { createActivity } from './activity.mjs';
 import { canCircle, canSnap, cleanMics, highlightChord, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
 import { CLOUD_PRESETS, OLLAMA, connectLocal, contextNote, detectKeyProvider, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, upsertServer, withWindow } from './local.mjs';
+import { detectThinkingSupport, evaluateModel, nonChatReason, sortUsableModels } from './modelcompat.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
 import { detailsText, explain } from './errors.mjs';
 import { aboutJarvis } from './about.mjs';
@@ -155,7 +156,7 @@ const DEFAULT_KEYS = process.platform === 'win32'
 // The look a fresh install starts with (sidekick LOOKS below).
 const DEFAULT_LOOK = 'jarvis';
 const DEFAULTS = {
-  provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true,
+  provider: null, model: null, sound: true, allowActions: false, skipAllow: false, voice: true, thinkingModelsOnly: true,
   secondBrain: null, // the user's second brain (secondbrain.mjs): { root, raw, context, research, projects, agents }, '' = found in root; null = off
   heavy: { code: '', computer: '', web: '', draw: '', agents: '' }, // hybrid models: a model for each kind of heavy job ('provider:model'), '' = the default model (route.mjs)
   hybrid: false, // the master switch for hybrid models (a model per kind of job, or named in a request)
@@ -602,13 +603,16 @@ async function addServer({ label, baseUrl, key, images = true, defaultModel = ''
   local.status.set(s.id, r);
   logLine('local_server', { kind: made.updated ? 'update' : 'add', id: s.id, models: r.models.length, all: r.all });
   await refreshAuth();
-  if (r.models.length && (!config.model || !ensureModel())) {
-    config.provider = 'local'; config.model = r.models[0].id; saveConfig();
+  const thinkingFirst = r.models.find((m) => detectThinkingSupport(m)) ?? r.models[0];
+  if (thinkingFirst && (!config.model || !ensureModel())) {
+    config.provider = 'local'; config.model = thinkingFirst.id; saveConfig();
   } else {
     ensureModel();
   }
   agent = null; menu();
-  panelNote(`${s.label} connected! ${r.models.length} model${r.models.length === 1 ? '' : 's'} ready.`, !r.models.length);
+  const usableCount = usableModelsFor('local').filter((m) => serverFor([s], m.id)).length;
+  const filteredOut = Math.max(0, r.all - usableCount);
+  panelNote(`${s.label} connected! ${usableCount} usable model${usableCount === 1 ? '' : 's'} ready${filteredOut ? ` (${filteredOut} incompatible filtered out — see Compatibility)` : ''}.`, !usableCount);
 }
 // Universal Brain API key handler: accepts ANY API key (auto-detects nvapi-* NVIDIA NIM, gsk_* Groq, AIza* Gemini,
 // sk-ant-* Claude, sk-or-* OpenRouter, xai-* Grok, hf_* HuggingFace, sk-* OpenAI, or ANY custom Base URL + key + model!).
@@ -658,16 +662,98 @@ async function removeServer(id) {
   panelNote(`${s.label} is ${s.custom ? 'removed' : 'disconnected'}.`);
 }
 // Some models run on only one kind of key (Kimi K2.8 Preview on a Kimi Code plan key, MiMo UltraSpeed on API Credits).
-const canRun = (p, id) => !!signedIn.get(p) && seesImages(p, id) && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
+// Screen out non-chat models (embeddings, rerankers, image-gen, audio, guardrails) across ALL providers.
+const canRun = (p, id) => !!signedIn.get(p) && !nonChatReason(id) && seesImages(p, id) && getAuthStorageKeys(p, id).some((k) => k === p || storedKeys.has(k));
 const runnable = (p) => getModelsForProvider(p).filter((m) => canRun(p, m.id));
+const thinkingFilterOn = () => config.thinkingModelsOnly !== false;
+const evalProviderModels = (p, thinkingOnly = thinkingFilterOn()) => {
+  const all = getModelsForProvider(p);
+  const usable = [], incompatible = [];
+  for (const mm of all) {
+    const keyOk = getAuthStorageKeys(p, mm.id).some((k) => k === p || storedKeys.has(k));
+    const lv = mm.supportsThinking ? levelsOf(p, mm.id) : [];
+    const ev = evaluateModel(mm, { keyOk, seesImages: seesImages(p, mm.id), supportsTools: mm.supportsTools !== false, thinkingOnly, levels: lv });
+    const srv = p === 'local' ? serverFor(servers(), mm.id) : null;
+    const providerLabel = srv ? srv.label : (PROVIDER_LABELS[p] ?? p);
+    const apiId = srv ? `local:${srv.id}` : p;
+    if (ev.usable) {
+      usable.push({ provider: p, apiId, providerLabel, id: mm.id, name: mm.name, thinking: ev.thinking, levels: ev.levels });
+    } else {
+      incompatible.push({ provider: p, apiId, providerLabel, id: mm.id, name: mm.name, category: ev.category, reason: ev.reason });
+    }
+  }
+  return { usable: sortUsableModels(usable), incompatible };
+};
+const usableModelsFor = (p) => (signedIn.get(p) ? evalProviderModels(p).usable : []);
+function modelCompatReport() {
+  const thinkingOnly = thinkingFilterOn();
+  const apis = [], usable = [], incompatible = [];
+  for (const p of MENU_PROVIDERS) {
+    if (p === 'local' || !signedIn.get(p)) continue;
+    const res = evalProviderModels(p, thinkingOnly);
+    usable.push(...res.usable);
+    incompatible.push(...res.incompatible);
+    const label = PROVIDER_LABELS[p] ?? p;
+    apis.push({
+      id: p, label, ok: res.usable.length > 0,
+      usableCount: res.usable.length, incompatibleCount: res.incompatible.length,
+      statusText: res.usable.length
+        ? `${res.usable.length} usable model${res.usable.length === 1 ? '' : 's'}${res.incompatible.length ? ` · ${res.incompatible.length} filtered out` : ''}`
+        : res.incompatible.length
+          ? `0 usable models (${res.incompatible.length} filtered out — ${res.incompatible[0].reason})`
+          : 'Connected, but no models returned by this API key',
+    });
+  }
+  // Custom & local OpenAI-compatible APIs (NVIDIA NIM, Groq, Together, Ollama, LM Studio, etc.)
+  const localEval = signedIn.get('local') ? evalProviderModels('local', thinkingOnly) : { usable: [], incompatible: [] };
+  usable.push(...localEval.usable);
+  incompatible.push(...localEval.incompatible);
+  for (const s of servers()) {
+    if (!storedKeys.has(`local:${s.id}`)) continue;
+    const apiId = `local:${s.id}`;
+    const st = local.status.get(s.id);
+    const uList = localEval.usable.filter((m) => m.apiId === apiId);
+    const incList = localEval.incompatible.filter((m) => m.apiId === apiId);
+    const probeRejected = (st?.rejected ?? []).map((r) => ({
+      provider: 'local', apiId, providerLabel: s.label, id: r.id, name: r.name, category: r.category, reason: r.reason,
+    }));
+    incompatible.push(...probeRejected);
+    const totalInc = incList.length + probeRejected.length;
+    const ok = (st ? !!st.ok : true) && uList.length > 0;
+    const statusText = st && !st.ok
+      ? downNote(s, st.reason)
+      : uList.length
+        ? `${uList.length} usable model${uList.length === 1 ? '' : 's'}${totalInc ? ` · ${totalInc} filtered out` : ''}`
+        : totalInc
+          ? `0 usable models (${totalInc} filtered out — ${(incList[0] ?? probeRejected[0])?.reason})`
+          : noModelsNote(s, st?.all ?? 0, true);
+    apis.push({ id: apiId, label: s.label, ok, usableCount: uList.length, incompatibleCount: totalInc, statusText });
+  }
+  return { thinkingOnly, apis, usable, incompatible };
+}
 function ensureModel() {
-  if (config.provider && getModel(config.model) && canRun(config.provider, config.model)) return true;
-  // A local model stays picked while its server is closed; the request says to open it.
+  const curM = config.model ? getModel(config.model) : null;
+  const curUsable = config.provider && curM && canRun(config.provider, config.model)
+    && (!thinkingFilterOn() || detectThinkingSupport({ ...curM, levels: curM.supportsThinking ? levelsOf(config.provider, curM.id) : [] }));
+  if (curUsable) return true;
+  // Prefer a thinking-capable usable model across all connected providers first.
+  const order = ['anthropic', 'openai', 'gemini', ...MENU_PROVIDERS];
+  const pThink = order.find((x) => usableModelsFor(x).length);
+  if (pThink) {
+    const list = usableModelsFor(pThink);
+    const ids = new Set(list.map((m) => m.id));
+    config.provider = pThink;
+    config.model = fallbackModel([config.lastModels?.[pThink], FAST[pThink], getDefaultModel(pThink)?.id], (id) => ids.has(id), list);
+    saveConfig();
+    return true;
+  }
+  // If no thinking model exists on any connected API key, keep a runnable standard chat model so the app stays responsive.
+  if (config.provider && curM && canRun(config.provider, config.model)) return true;
   if (config.provider === 'local' && parseLocalModelId(config.model ?? '') && signedIn.get('local')) return true;
-  const p = ['anthropic', 'openai', 'gemini', ...MENU_PROVIDERS].find((x) => runnable(x).length);
+  const p = order.find((x) => runnable(x).length);
   if (!p) return false;
   config.provider = p;
-  config.model = fallbackModel([config.lastModels?.[p], FAST[p], getDefaultModel(p).id], (id) => canRun(p, id), runnable(p));
+  config.model = fallbackModel([config.lastModels?.[p], FAST[p], getDefaultModel(p)?.id], (id) => canRun(p, id), runnable(p));
   saveConfig();
   return true;
 }
@@ -2753,6 +2839,7 @@ function panelState() {
     providers: MENU_PROVIDERS.map((p) => {
       const meta = AUTH_PROVIDERS.find((x) => x.value === p);
       const on = !!signedIn.get(p);
+      const ev = on ? evalProviderModels(p) : { usable: [], incompatible: [] };
       return {
         id: p, label: PROVIDER_LABELS[p] ?? p, on,
         method: p === 'local' ? 'local' : OAUTH[p] && (!meta || meta.methods.includes('oauth')) ? 'oauth' : meta?.methods?.includes('apikey') ? 'key' : null,
@@ -2761,9 +2848,12 @@ function panelState() {
         signedIn: !!oauthOn.get(p), keySaved: !!meta && apiKeyStorageKeys(p).some((k) => storedKeys.has(k)),
         // Kimi and Xiaomi: which kind of key is being added (plan or pay-per-token).
         kinds: meta && keyKinds(meta).length > 1 ? keyKinds(meta).map(([id, label, billing]) => ({ id, label, billing })) : null,
-        models: on ? runnable(p).map((mm) => ({ id: mm.id, name: mm.name, levels: mm.supportsThinking ? levelsOf(p, mm.id) : [] })) : [],
+        models: ev.usable.map((mm) => ({ id: mm.id, name: mm.name, thinking: mm.thinking, levels: mm.levels })),
+        usableCount: ev.usable.length,
+        incompatibleCount: ev.incompatible.length,
       };
     }),
+    modelCompat: modelCompatReport(),
     // The Model page's local rows: each server, connected or not, and why its models aren't in the menu.
     localServers: servers().map((x) => {
       const on = storedKeys.has(`local:${x.id}`), r = local.status.get(x.id);
@@ -3056,6 +3146,11 @@ async function onMenu(id, via) {
     const [, who, spec] = id.match(/^crew_(\w+):(.*)$/s), h = parseSpec(spec);
     if (!SUBAGENTS.some((x) => x.id === who) || (spec && !(h && crewRunnable(h.provider, h.model)))) return;
     config.crew = { ...config.crew, [who]: spec }; saveConfig(); menu();
+  }
+  else if (id === 'thinking_filter') {
+    config.thinkingModelsOnly = config.thinkingModelsOnly === false;
+    saveConfig(); ensureModel(); agent = null; menu();
+    panelNote(config.thinkingModelsOnly ? 'Showing only thinking-capable, fully compatible models.' : 'Showing all compatible chat models (thinking + standard).');
   }
   else if (id === 'backups') { config.backups = !config.backups; routeBack(); saveConfig(); menu(); }
   // Effort per model slot: how hard it thinks. '' automatic, 'off', or a level its model supports.

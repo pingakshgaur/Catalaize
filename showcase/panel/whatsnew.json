@@ -1,6 +1,15 @@
 {
   "updates": [
     {
+      "version": "3.1.5",
+      "date": "2026-12-29",
+      "items": [
+        { "kind": "new", "title": "Smart Model Compatibility Filter", "text": "Filters out non-thinking, embedding, image-gen, and guardrail models from Default." },
+        { "kind": "new", "title": "Dedicated Compatibility Tab", "text": "Inspect API key health, usable models, and every filtered-out model with reasons." },
+        { "kind": "improved", "title": "Custom Reasoning Auto-Detection", "text": "Recognizes thinking models on NVIDIA NIM, Groq, OpenRouter, and custom endpoints." }
+      ]
+    },
+    {
       "version": "3.1.4",
       "date": "2026-12-28",
       "items": [
@@ -501,13 +510,6 @@
       "date": "2026-11-08",
       "items": [
         { "kind": "fixed", "title": "Drawings clear on new pages", "text": "Drawings stuck around when a page was slow to read. They clear properly now." }
-      ]
-    },
-    {
-      "version": "0.1.23",
-      "date": "2026-11-08",
-      "items": [
-        { "kind": "fixed", "title": "Drawings follow the screen", "text": "When the page changes under a drawing, Roamies wipes it, in any app." }
       ]
     }
   ]

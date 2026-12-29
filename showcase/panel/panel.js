@@ -24,7 +24,7 @@
     profDraft: null, pg: {}, per: {}, base: {}, rec: null, mtab: 'facts', tabs: {}, q: '', bindShown: new Set(),
     appsTab: 'connected', appCat: 'All', appQ: '', appSetup: null, appInspect: null, appKeys: null,
     appCustom: { mode: 'remote', name: '', url: '', transport: 'auto', auth: 'oauth', token: '', headerName: 'X-API-Key', command: 'npx', args: '', kv: '' },
-    appJson: '',
+    appJson: '', compatQ: '', compatView: 'all',
   };
   let armTimer = 0;
   const disarm = () => { clearTimeout(armTimer); if (ui.arm) { ui.arm = null; return true; } return false; };
@@ -612,8 +612,8 @@
     large: 'Big, bold flagship orb with high-detail visuals.',
     cursor: 'Sleek pixel-arrow / HUD reticle cursor-shaped orb.',
   };
-  // The runnable models, one optgroup per signed-in provider, values 'provider:modelId'; `current` is the selected one ('' for none).
-  const modelOptgroups = (current) => state.providers.filter((p) => p.on).map((p) => el('optgroup', { label: p.label },
+  // The usable models, one optgroup per signed-in provider that has at least 1 usable model, values 'provider:modelId'.
+  const modelOptgroups = (current) => state.providers.filter((p) => p.on && p.models?.length).map((p) => el('optgroup', { label: p.label },
     p.models.map((m) => el('option', { value: `${p.id}:${m.id}`, textContent: m.name, selected: `${p.id}:${m.id}` === current }))));
   // The model a 'provider:modelId' names (undefined when it isn't listed), and its display name (the raw id when it isn't).
   const findModel = (v) => {
@@ -642,7 +642,7 @@
     const m = findModel(value);
     if (!m) return null;
     const stops = effortStops(m);
-    if (!stops) return el('p', { className: 'effort-none', textContent: "This model doesn't think." });
+    if (!stops) return el('p', { className: 'effort-none', textContent: 'Standard chat model (fixed reasoning — no effort slider).' });
     const ticks = el('div', { className: 'effort-ticks', 'aria-hidden': 'true' }, stops.map((s, i) => { const t = el('span', { textContent: EFFORT_NAMES[s] ?? s }); t.style.setProperty('--i', i); return t; }));
     ticks.style.setProperty('--n', stops.length);
     // Moving the thumb (input) highlights its stop; letting go (change) sends it.
@@ -661,12 +661,78 @@
     show(Number(range.value));
     return el('div', { className: 'effort' }, el('p', { className: 'sub', textContent: 'Effort' }), range, ticks, hintEl);
   }
+  const COMPAT_BADGE = { 'no-thinking': 'No Thinking', 'non-chat': 'Non-Chat', 'no-tools': 'No Tools', 'no-vision': 'No Vision', 'key-tier': 'Key Tier' };
+  function modelCompatTab() {
+    const mc = state.modelCompat ?? { thinkingOnly: true, apis: [], usable: [], incompatible: [] };
+    const curSpec = state.model ? `${state.model.provider}:${state.model.id}` : '';
+    const renderCompatLists = () => {
+      const q = ui.compatQ.trim().toLowerCase();
+      const match = (x) => !q || `${x.name} ${x.id} ${x.providerLabel} ${x.reason || ''} ${x.category || ''}`.toLowerCase().includes(q);
+      const uShown = (mc.usable ?? []).filter(match);
+      const iShown = (mc.incompatible ?? []).filter(match);
+      const showUsable = ui.compatView === 'all' || ui.compatView === 'usable';
+      const showInc = ui.compatView === 'all' || ui.compatView === 'incompatible';
+      return [
+        showUsable ? group(`Usable Models (${uShown.length})`, 'Models that passed all Catalaize compatibility checks and appear in your Default selector.', null,
+          uShown.length ? el('ul', { className: 'list', 'aria-label': 'Usable models' }, uShown.slice(0, 120).map((m) => {
+            const spec = `${m.provider}:${m.id}`, active = spec === curSpec;
+            return el('li', { className: 'item mem' },
+              el('span', { className: 'text' },
+                el('span', { className: 'tool-head' },
+                  el('strong', { textContent: m.name }),
+                  el('span', { className: 'app-badge ok', textContent: m.thinking ? 'Thinking' : 'Standard' }),
+                  el('span', { className: 'app-badge', textContent: m.providerLabel })),
+                el('small', { className: 'cmd', textContent: m.id })),
+              el('span', { className: 'row-btns' },
+                active ? el('span', { className: 'app-badge ok', textContent: 'Active' })
+                  : link('Use', () => act(`model:${spec}`), { k: `use-compat:${spec}` })));
+          })) : el('p', { className: 'empty', textContent: q ? `No usable models match "${ui.compatQ.trim()}".` : 'No usable models found across your connected API keys.' })) : null,
+        showInc ? group(`Incompatible / Filtered-Out Models (${iShown.length})`, 'Hidden from your Default dropdown because they lack thinking/reasoning, tool calling, vision, key access, or are non-chat models (embeddings, image-gen, guardrails, etc.).', null,
+          iShown.length ? el('ul', { className: 'list', 'aria-label': 'Incompatible models' }, iShown.slice(0, 150).map((m) =>
+            el('li', { className: 'item mem' },
+              el('span', { className: 'text' },
+                el('span', { className: 'tool-head' },
+                  el('strong', { textContent: m.name }),
+                  el('span', { className: 'app-badge warn', textContent: COMPAT_BADGE[m.category] ?? 'Incompatible' }),
+                  el('span', { className: 'app-badge', textContent: m.providerLabel })),
+                el('small', { className: 'late', textContent: m.reason }),
+                el('small', { className: 'cmd', textContent: m.id })))))
+            : el('p', { className: 'empty', textContent: q ? `No filtered-out models match "${ui.compatQ.trim()}".` : 'Every model from your connected APIs is usable!' })) : null,
+      ].filter(Boolean);
+    };
+    return [
+      group('Model Compatibility Filter', `${mc.usable.length} usable · ${mc.incompatible.length} filtered out across ${mc.apis.length} connected API${mc.apis.length === 1 ? '' : 's'}.`, null,
+        toggle('Only show thinking-capable models', 'Filters out models that cannot think / reason so only capable agent models appear in your Default selector.', !!mc.thinkingOnly, () => act('thinking_filter'), 'compat-thinking-only'),
+        picks('View', [['all', `All (${mc.usable.length + mc.incompatible.length})`], ['usable', `Usable (${mc.usable.length})`], ['incompatible', `Incompatible (${mc.incompatible.length})`]], ui.compatView, (v) => { ui.compatView = v; render(); }, 'compat-view'),
+        el('div', { className: 'keyform' },
+          el('span', { className: 'px field' }, el('input', {
+            type: 'search', id: 'find-compat', placeholder: 'Search models, API providers, or filter reasons…', value: ui.compatQ, autocomplete: 'off', spellcheck: false,
+            on: {
+              input: (e) => { ui.compatQ = e.target.value; const box = $('compat-lists'); if (box) box.replaceChildren(...renderCompatLists()); },
+              keydown: (e) => { if (e.key === 'Escape' && ui.compatQ) { e.preventDefault(); e.stopPropagation(); e.target.value = ui.compatQ = ''; const box = $('compat-lists'); if (box) box.replaceChildren(...renderCompatLists()); } },
+            },
+          })))),
+      group('API Key & Endpoint Compatibility', 'Check at a glance which connected API keys have usable models and which ones cannot be used.', mc.apis.length || null,
+        mc.apis.length ? el('ul', { className: 'list', 'aria-label': 'API compatibility' }, mc.apis.map((a) =>
+          el('li', { className: 'item mem' },
+            el('span', { className: 'text' },
+              el('span', { className: 'tool-head' },
+                el('strong', { textContent: a.label }),
+                el('span', { className: `app-badge ${a.ok ? 'ok' : 'warn'}`, textContent: a.ok ? `${a.usableCount} Usable` : 'No Usable Models' })),
+              el('small', { className: a.ok ? '' : 'late', textContent: a.statusText })))))
+          : el('p', { className: 'empty', textContent: 'No API keys connected yet. Add one in Custom APIs or Accounts.' })),
+      el('div', { id: 'compat-lists', className: 'app-form' }, renderCompatLists()),
+    ];
+  }
+
   function modelPage() {
     const on = state.providers.filter((p) => p.on);
+    const usableProviders = on.filter((p) => p.models?.length);
+    const mc = state.modelCompat ?? { thinkingOnly: true, apis: [], usable: [], incompatible: [] };
     const model = state.model ? `${state.model.provider}:${state.model.id}` : '';
-    const select = on.length ? el('span', { className: 'px field select' },
+    const select = usableProviders.length ? el('span', { className: 'px field select' },
       el('select', { 'aria-label': 'Model', 'data-k': 'model', on: { change: (e) => act(`model:${e.target.value}`) } },
-        model ? null : el('option', { value: '', textContent: 'Pick a model', disabled: true, selected: true }),
+        model && findModel(model) ? null : el('option', { value: '', textContent: 'Pick a usable model', disabled: true, selected: true }),
         modelOptgroups(model))) : null;
     // The accounts, then each local server (Ollama, LM Studio, the ones added) and the Add a server row.
     const servers = state.localServers ?? [];
@@ -684,16 +750,29 @@
           : addKey(p)),
       p.method === 'key' || p.key ? keyForm(p.id, p.label, (key, kind) => send({ type: 'panel_key', provider: p.id, kind, key }), p.kinds) : null)),
     { label: 'Accounts', pin: accounts.findIndex((p) => p.id === ui.key) });
-    // Tabs, so each part fits the window: the model you talk to, hybrid models, subagents, backups, custom APIs, and accounts.
+    // Tabs: Default (usable-only picker), Compatibility (usable vs filtered-out + API health), Hybrid, Subagents, Backups, Custom APIs, Accounts.
     const hybrid = hybridGroup(), crew = subagentGroup(), backups = fallbackGroup();
-    const tabs = [['default', 'Default'], hybrid ? ['hybrid', 'Hybrid'] : null, crew ? ['crew', 'Subagents'] : null, backups ? ['backups', 'Backups'] : null, ['custom', 'Custom APIs'], ['accounts', 'Accounts']].filter(Boolean);
+    const compatLabel = mc.incompatible?.length ? `Compatibility (${mc.usable.length}/${mc.usable.length + mc.incompatible.length})` : 'Compatibility';
+    const tabs = [['default', 'Default'], ['compat', compatLabel], hybrid ? ['hybrid', 'Hybrid'] : null, crew ? ['crew', 'Subagents'] : null, backups ? ['backups', 'Backups'] : null, ['custom', 'Custom APIs'], ['accounts', 'Accounts']].filter(Boolean);
     const t = pageTab('model', tabs, on.length ? 'default' : 'accounts');
     const head = el('div', { className: 'mhead' }, tabRow('Model', 'model-panel', tabs, t, (id) => { ui.tabs.model = id; }));
+    if (t === 'compat') return [head, tabPanel('model-panel', t, ...modelCompatTab())];
     if (t === 'custom') return [head, tabPanel('model-panel', t, customApiSection(servers))];
     if (t === 'accounts') return [head, tabPanel('model-panel', t, el('div', { className: 'group paged' }, el('div', { className: 'ghead' }, el('p', { textContent: 'Sign in to use their models.' })), box)), foot(null, nav)];
-    return [head, tabPanel('model-panel', t, ...(t === 'hybrid' ? [hybrid] : t === 'crew' ? [crew] : t === 'backups' ? [backups] : [group(null, 'Which AI answers you.', null,
-      select ?? el('p', { className: 'empty', textContent: 'Sign in on the Accounts tab first.' }),
+    const emptyMsg = on.length
+      ? el('div', { className: 'mcp-probe-banner bad' },
+        `0 usable ${mc.thinkingOnly ? 'thinking ' : ''}models found across your connected API keys (${mc.incompatible?.length ?? 0} filtered out). `,
+        link('Inspect in Compatibility tab →', () => { ui.tabs.model = 'compat'; render(); }, { k: 'go-compat-empty' }))
+      : el('p', { className: 'empty', textContent: 'Sign in on the Accounts tab or add an API key in Custom APIs first.' });
+    const filterSummary = on.length ? el('div', { className: 'setting' },
+      el('span', {}, 'Compatibility filter',
+        el('small', { className: 'wrap', textContent: `${mc.usable.length} usable model${mc.usable.length === 1 ? '' : 's'} shown${mc.incompatible?.length ? ` · ${mc.incompatible.length} incompatible / non-thinking hidden` : ''}` })),
+      link('Inspect all models →', () => { ui.tabs.model = 'compat'; render(); }, { k: 'go-compat' })) : null;
+    return [head, tabPanel('model-panel', t, ...(t === 'hybrid' ? [hybrid] : t === 'crew' ? [crew] : t === 'backups' ? [backups] : [group(null, 'Only verified, usable models from your connected API keys appear here.', null,
+      select ?? emptyMsg,
       effortRow('default', model, true),
+      filterSummary,
+      toggle('Only show thinking-capable models', 'Hides models that cannot think / reason from this selector (view hidden models in Compatibility).', !!mc.thinkingOnly, () => act('thinking_filter'), 'default-thinking-only'),
       toggle('Lite mode', 'For small or local models. Fewer features.', state.lite, () => act('lite'), 'lite'))]))];
   }
   // Dedicated Universal & Custom Brain API section inside the AI Models tab (NVIDIA NIM nvapi-*, Groq, Together,
@@ -1930,7 +2009,7 @@
         link('Skip setup', finish, { k: 'ob-skip' })),
       el('div', { className: 'ob-body' }, ...content),
       el('div', { className: 'ob-foot' },
-        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.4 · 100% Local & Private' }),
+        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.5 · 100% Local & Private' }),
         step < OB_TITLES.length - 1
           ? btn('Continue →', () => go(step + 1), { kind: 'primary', k: 'ob-next' })
           : btn('Launch Catalaize 3.1 →', finish, { kind: 'primary', k: 'ob-finish' })));
@@ -2061,7 +2140,7 @@
   const KIND = { new: 'New', improved: 'Improved', fixed: 'Fixed', removed: 'Removed' };
   function updatesPage() {
     const u = state.update ?? {};
-    const curVer = state.version || '3.1.4';
+    const curVer = state.version || '3.1.5';
     const liveRels = Array.isArray(u.releases) ? u.releases : [];
     const localRels = Array.isArray(news) ? news : [];
     // Merge live GitHub releases with bundled changelog so every version's features are visible online & offline!
@@ -2331,7 +2410,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.1.4', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.1.5', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [
