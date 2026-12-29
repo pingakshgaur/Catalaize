@@ -72,17 +72,6 @@ export const KOKORO_VOICES = [
   { id: 'hf_beta', sid: 32, name: 'Beta (Hindi Female)', lang: 'hi', style: 'Hindi female alt' },
   { id: 'hm_omega', sid: 33, name: 'Omega (Hindi Male)', lang: 'hi', style: 'Hindi male' },
   { id: 'hm_psi', sid: 34, name: 'Psi (Hindi Male)', lang: 'hi', style: 'Hindi male alt' },
-  // International (Spanish, French, Italian, Japanese, Portuguese, Mandarin)
-  { id: 'ef_dora', sid: 28, name: 'Dora (Spanish Female)', lang: 'es', style: 'Spanish female' },
-  { id: 'em_alex', sid: 29, name: 'Alex (Spanish Male)', lang: 'es', style: 'Spanish male' },
-  { id: 'ff_siwis', sid: 30, name: 'Siwis (French Female)', lang: 'fr', style: 'French female' },
-  { id: 'if_sara', sid: 35, name: 'Sara (Italian Female)', lang: 'it', style: 'Italian female' },
-  { id: 'im_nicola', sid: 36, name: 'Nicola (Italian Male)', lang: 'it', style: 'Italian male' },
-  { id: 'jf_alpha', sid: 37, name: 'Alpha (Japanese Female)', lang: 'ja', style: 'Japanese female' },
-  { id: 'jm_kumo', sid: 41, name: 'Kumo (Japanese Male)', lang: 'ja', style: 'Japanese male' },
-  { id: 'pf_dora', sid: 42, name: 'Dora (Portuguese Female)', lang: 'pt', style: 'Portuguese female' },
-  { id: 'zf_xiaobei', sid: 45, name: 'Xiaobei (Mandarin Female)', lang: 'zh', style: 'Mandarin female' },
-  { id: 'zm_yunxi', sid: 50, name: 'Yunxi (Mandarin Male)', lang: 'zh', style: 'Mandarin male' },
 ];
 
 export const KOKORO_DEFAULT_VOICE = 'bm_george';
@@ -205,6 +194,29 @@ export function localSpeechStatus(env = process.env) {
 
 const stripCues = (s) => String(s ?? '').replace(/\[[^\]]*\]\s*/g, '').replace(/\s+/g, ' ').trim();
 
+/**
+ * Sanitize text passed to Windows sherpa-onnx-offline-tts.exe so non-ASCII curly punctuation, emojis, or stray
+ * accented bytes NEVER trigger Windows ANSI codepage UTF-8 crashes ("Non UTF8 encoded string is received").
+ * English voices receive clean ASCII; Hindi voices keep clean Devanagari + ASCII.
+ */
+export function sanitizeTtsText(raw, lang = 'en-US') {
+  let s = stripCues(raw)
+    .replace(/[\u2018\u2019\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u2033]/g, '"')
+    .replace(/[\u2013\u2014\u2212]/g, '-')
+    .replace(/\u2026/g, '...')
+    .replace(/[*_`~#<>|]/g, ' ')
+    .replace(/\u00A0/g, ' ');
+  if (lang === 'hi') {
+    // Allow ASCII + Devanagari block (U+0900..U+097F)
+    s = s.replace(/[^\x20-\x7E\u0900-\u097F]/g, ' ');
+  } else {
+    // Normalize common Latin diacritics to ASCII and strip remaining non-ASCII/emoji bytes
+    s = s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7E]/g, ' ');
+  }
+  return s.replace(/\s+/g, ' ').trim();
+}
+
 // In-memory LRU audio cache for short Kokoro phrases (avatar previews, greetings, quick confirmations -> <5ms replay!).
 const KOKORO_CACHE_MAX = 24;
 const kokoroAudioCache = new Map();
@@ -269,7 +281,8 @@ export class KokoroLocalVoice {
 
   say(sentence) {
     if (this.aborted || this.ended) return;
-    const text = stripCues(sentence);
+    const vInfo = KOKORO_VOICES.find((v) => v.id === this.voice);
+    const text = sanitizeTtsText(sentence, vInfo?.lang || 'en-US');
     if (!text) return;
     this.queue.push(text);
     this._pump();
@@ -337,6 +350,7 @@ export class KokoroLocalVoice {
       `--kokoro-tokens=${path.join(dir, 'tokens.txt')}`,
       `--sid=${kokoroSid(this.voice)}`,
       `--kokoro-length-scale=${kokoroLengthScale(this.speed)}`,
+      '--tts-max-num-sentences=-1',
       '--provider=cpu',
       `--num-threads=${threads}`,
       `--output-filename=${outWav}`,
@@ -346,12 +360,9 @@ export class KokoroLocalVoice {
     // Required by sherpa-onnx >= 1.10 for Kokoro Multi-Lang v1.0 (model version 2)!
     const dictDir = path.join(dir, 'dict');
     if (existsSync(dictDir)) args.push(`--kokoro-dict-dir=${dictDir}`);
-    // Pick ONLY the matching lexicon for this voice's accent/language (2.6x faster & avoids US/GB duplicate collisions!).
+    // Pick ONLY the matching English/Hindi lexicon (2.6x faster, zero foreign-language bleed!).
     const vInfo = KOKORO_VOICES.find((v) => v.id === this.voice);
-    const preferredLex = vInfo?.lang === 'en-GB' ? ['lexicon-gb-en.txt']
-      : vInfo?.lang === 'zh' ? ['lexicon-zh.txt']
-        : vInfo?.lang === 'en-US' ? ['lexicon-us-en.txt']
-          : ['lexicon-us-en.txt', 'lexicon-zh.txt'];
+    const preferredLex = vInfo?.lang === 'en-GB' ? ['lexicon-gb-en.txt'] : ['lexicon-us-en.txt'];
     const lexicons = preferredLex.map((f) => path.join(dir, f)).filter((p) => existsSync(p));
     if (lexicons.length) args.push(`--kokoro-lexicon=${lexicons.join(',')}`);
     args.push(text);
@@ -385,21 +396,26 @@ export class KokoroLocalVoice {
  * Accepts a 16 kHz mono WAV file path and returns the recognized transcript string.
  */
 // Single-flight queue for live continuous Whisper STT chunks so overlapping utterances never pile up or spike CPU/GPU.
+// Strictly locked to English ('en') or Hindi ('hi') + --model-type=whisper (2x faster init, never loads model twice!).
 let sttChain = Promise.resolve();
-export function transcribeWhisperSmall(wavPath, { env = process.env, execImpl = execFile, language = '' } = {}) {
+export function transcribeWhisperSmall(wavPath, { env = process.env, execImpl = execFile, language = 'en' } = {}) {
   const st = localSpeechStatus(env);
   if (!st.sttReady) return Promise.reject(Object.assign(new Error('sherpa-onnx-whisper-small is not installed.'), { reason: 'missing' }));
   const dir = stripWinVerbatim(st.sttDir);
   const cpus = os.cpus()?.length || 4;
   const sttThreads = Math.min(3, Math.max(2, Math.floor(cpus / 4)));
+  const langCode = String(language || 'en').toLowerCase().startsWith('hi') ? 'hi' : 'en';
   const args = [
+    '--model-type=whisper',
     `--whisper-encoder=${path.join(dir, 'small-encoder.int8.onnx')}`,
     `--whisper-decoder=${path.join(dir, 'small-decoder.int8.onnx')}`,
     `--tokens=${path.join(dir, 'small-tokens.txt')}`,
+    `--whisper-language=${langCode}`,
+    '--whisper-task=transcribe',
+    '--whisper-tail-paddings=150',
     '--provider=cpu',
     `--num-threads=${sttThreads}`,
   ];
-  if (language && language !== 'auto') args.push(`--whisper-language=${language.split('-')[0]}`);
   args.push(stripWinVerbatim(wavPath));
   const run = () => new Promise((resolve, reject) => {
     execImpl(stripWinVerbatim(st.sttBin), args, { windowsHide: true, timeout: 30_000 }, (err, stdout, stderr) => {

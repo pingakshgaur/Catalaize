@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { resolveToolSchema } from '@kenkaiiii/gg-ai';
 import { createTools } from '../tools.mjs';
+import { createNativeAppTools } from '../nativeapps.mjs';
 import { LITE_BUDGET, LITE_TOOLS, LITE_TURNS, liteSystem } from '../lite.mjs';
 import { LITE_MIN_CONTEXT, MIN_CONTEXT, OLLAMA, contextNote, isSmallModel, modelBillions } from '../local.mjs';
 
@@ -9,8 +10,9 @@ const noop = async () => {};
 const { tools } = createTools({ allowActions: false, ui: () => {}, ask: async () => false, openUrl: noop, onCommitments: noop, showList: noop, fmtWhen: String, commitmentsText: () => '', userName: 'Test', focus: { start: () => 'ok', stop: () => 'ok' } });
 const size = (list) => list.reduce((n, t) => n + JSON.stringify({ name: t.name, description: t.description, parameters: resolveToolSchema(t) }).length, 0);
 
-// Every Lite tool is a real one (about_jarvis is added by sidekick.mjs), and none of them sees, acts in apps or draws.
-const lite = tools.filter((t) => LITE_TOOLS.has(t.name));
+// Every Lite tool is a real one (about_jarvis is added by sidekick.mjs; music/google apps by nativeapps.mjs), and none of them sees, acts in apps or draws.
+const allTools = [...tools, ...createNativeAppTools({ openUrl: noop, enabledApps: () => [] })];
+const lite = allTools.filter((t) => LITE_TOOLS.has(t.name));
 assert.deepEqual(lite.map((t) => t.name).sort(), [...LITE_TOOLS].filter((n) => n !== 'about_jarvis').sort());
 for (const n of ['draw', 'take_screenshot', 'act_in_app', 'read_window', 'run_command', 'write_file', 'read_file', 'start_focus']) assert.ok(!LITE_TOOLS.has(n), n);
 // A fraction of what the full tool list costs on every request.

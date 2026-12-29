@@ -95,7 +95,7 @@ assert.match(agentSrc, /if \(sh\.phase === 'sleeping'\) return \{ scale: 0, alph
 // 7. Continuous Live Streaming Voice Pipeline in host.js
 const hostSrc = read('../../../jarvis/host.js');
 assert.match(hostSrc, /sr\.continuous = !!continuous;/, 'Web Speech continuous streaming enabled');
-assert.match(hostSrc, /t - lastVoiceAt >= 650/, 'Adaptive VAD flushes spoken commands after 650ms pause');
+assert.match(hostSrc, /t - lastVoiceAt >= 480/, 'Adaptive VAD flushes spoken commands after 480ms pause');
 assert.match(hostSrc, /streaming: !!continuous && !isStop/, 'Streams spoken chunks continuously while keeping mic open');
 
 // 8. Panel HTML, CSS & JS polish

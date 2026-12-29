@@ -18,8 +18,8 @@ assert.equal(stripWinVerbatim('\\\\?\\D:\\Pingaksh\\MyApps\\Catalaize\\local-spe
 assert.equal(stripWinVerbatim('\\\\?\\UNC\\server\\share\\models'), '\\\\server\\share\\models');
 assert.equal(stripWinVerbatim('/opt/catalaize/local-speech'), '/opt/catalaize/local-speech');
 
-// 2. Verified speaker IDs match kokoro-multi-lang-v1_0/model.onnx speaker_names (0..53).
-assert.ok(KOKORO_VOICES.length >= 40, `expected >= 40 verified voices, got ${KOKORO_VOICES.length}`);
+// 2. Verified speaker IDs match kokoro-multi-lang-v1_0/model.onnx speaker_names (English & Hindi only).
+assert.ok(KOKORO_VOICES.length >= 30, `expected >= 30 verified EN/HI voices, got ${KOKORO_VOICES.length}`);
 assert.equal(new Set(KOKORO_VOICES.map((v) => v.id)).size, KOKORO_VOICES.length, 'voice IDs unique');
 assert.equal(new Set(KOKORO_VOICES.map((v) => v.sid)).size, KOKORO_VOICES.length, 'speaker IDs unique');
 assert.equal(kokoroSid('af_alloy'), 0);
@@ -35,7 +35,7 @@ assert.equal(kokoroSid('bf_emma'), 21);
 assert.equal(kokoroSid('bm_daniel'), 24);
 assert.equal(kokoroSid('bm_george'), 26);
 assert.equal(kokoroSid('hm_omega'), 33);
-assert.equal(kokoroSid('zf_xiaobei'), 45);
+assert.equal(kokoroSid('hf_alpha'), 31);
 for (const [look, vid] of Object.entries(KOKORO_LOOK_VOICES)) {
   assert.ok(KOKORO_VOICES.some((v) => v.id === vid), `look ${look} maps to valid voice ${vid}`);
 }

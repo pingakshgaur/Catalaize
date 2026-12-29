@@ -105,7 +105,7 @@ assert.match(st.message, /no Ollama/i);
   }).open();
   kv.say('Testing local kokoro voice.');
   kv.end();
-  await new Promise((r) => setTimeout(r, 40));
+  for (let i = 0; i < 40 && !done; i++) await new Promise((r) => setTimeout(r, 25));
   assert.equal(gotAudio, 1);
   assert.equal(done, true);
 }

@@ -617,7 +617,7 @@
       return;
     }
     if (m.kind === 'local_listen_start') {
-      startLocalMic(m.mode || 'whisper', { continuous: m.continuous !== false });
+      startLocalMic(m.mode || 'whisper', { continuous: m.continuous !== false, lang: m.lang || 'en-US' });
       return;
     }
     if (m.kind === 'local_listen_stop') {
@@ -711,13 +711,13 @@
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return btoa(bin);
   }
-  async function startLocalMic(mode = 'whisper', { continuous = true } = {}) {
+  async function startLocalMic(mode = 'whisper', { continuous = true, lang = 'en-US' } = {}) {
     if (micRec) return;
     const a = getAgent();
     if (a?.parked) a.wakeToCursor();
     else if (a && !a.visible) a.show({ summoned: true });
     onVoice({ type: 'state', state: 'listening', mode: continuous ? 'live' : 'hold' });
-    // Option A: Windows Web Speech API — true continuous streaming mode (acts on every phrase immediately side-by-side!).
+    // Option A: Windows Web Speech API — true continuous streaming mode locked strictly to English or Hindi!
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (mode === 'webspeech' && SR) {
       let stopped = false;
@@ -726,7 +726,7 @@
         const sr = new SR();
         sr.continuous = !!continuous;
         sr.interimResults = true;
-        sr.lang = navigator.language || 'en-US';
+        sr.lang = lang === 'hi-IN' ? 'hi-IN' : 'en-US';
         let finalBuf = '';
         sr.onresult = (ev) => {
           let interim = '', newlyFinal = '';
@@ -834,8 +834,8 @@
           noiseFloor = noiseFloor * 0.94 + rms * 0.06;
           if (inSpeech) {
             phraseChunks.push(copy);
-            if (continuous && t - lastVoiceAt >= 650) {
-              // Crisp 650ms pause after spoken command -> dispatch immediately & stay live!
+            if (continuous && t - lastVoiceAt >= 480) {
+              // Ultra-snappy 480ms pause after spoken command -> dispatch immediately & stay live!
               flushPhrase(false);
             }
           } else {

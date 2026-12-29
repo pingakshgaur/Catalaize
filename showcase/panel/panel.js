@@ -42,6 +42,7 @@
     else if (id.startsWith('roam:')) state.roamMode = id.slice(5);
     else if (id.startsWith('rest_timeout:')) state.restTimeoutMin = Number(id.slice(13)) || 0;
     else if (id.startsWith('stt:')) state.sttEngine = id.slice(4);
+    else if (id.startsWith('voicelang:')) state.voiceLang = id.slice(10);
     else if (id.startsWith('replies:')) state.replies = id.slice(8);
     else if (id.startsWith('tts:')) state.tts = id.slice(4);
     else if (id.startsWith('kokorospeed:') && state.kokoro) state.kokoro.speed = Number(id.slice(12)) || 1.0;
@@ -1197,23 +1198,22 @@
     const langMatch = (v) => ui.kokoroLang === 'all' ? true
       : ui.kokoroLang === 'en-US' ? v.lang === 'en-US'
       : ui.kokoroLang === 'en-GB' ? v.lang === 'en-GB'
-      : ui.kokoroLang === 'hi' ? v.lang === 'hi'
-      : !['en-US', 'en-GB', 'hi'].includes(v.lang);
+      : v.lang === 'hi';
     const filteredVoices = allVoices.filter(langMatch);
     const shownVoices = filteredVoices.length ? filteredVoices : allVoices;
     const curSpeed = String(Number(k.speed) || 1.0);
     const speedPicks = [['0.8', '0.8x Slow'], ['0.9', '0.9x Calm'], ['1', '1.0x Normal'], ['1.15', '1.15x Brisk'], ['1.3', '1.3x Fast']];
     return [
       el('div', { className: 'setting' },
-        el('span', {}, 'Built-in Local Speech (No Ollama)', el('small', { className: k.ok ? 'ok' : 'late', textContent: status }),
-          el('small', { className: 'wrap', textContent: `TTS: kokoro-multi-lang-v1_0 (${allVoices.length} voices) · STT: sherpa-onnx-whisper-small` })),
+        el('span', {}, 'Built-in Local Speech (Free · EN + HI)', el('small', { className: k.ok ? 'ok' : 'late', textContent: status }),
+          el('small', { className: 'wrap', textContent: `TTS: kokoro-multi-lang-v1_0 (${allVoices.length} EN/HI voices) · STT: sherpa-onnx-whisper-small` })),
         el('span', { className: 'row-btns' },
           k.ok ? btn('Test Voice', () => act('kokoro_test'), { kind: 'primary mini', k: 'kokoro_test' }) : null,
           !k.ok && !dl ? link('Download models', () => act('kokoro_download'), { k: 'kokoro_download' }) : null,
           link('Check', () => act('kokoro_check'), { k: 'kokoro_check' }))),
       allVoices.length ? el('div', { className: 'reveal', 'data-anim': 'kokoro-voice' },
-        el('p', { className: 'sub', textContent: 'Voice Accent / Language' }),
-        picks('Voice language', [['all', `All (${allVoices.length})`], ['en-US', 'US English'], ['en-GB', 'British'], ['hi', 'Hindi'], ['other', 'Other']], ui.kokoroLang, (x) => { ui.kokoroLang = x; render(); }, 'kokoro-lang'),
+        el('p', { className: 'sub', textContent: 'Voice Accent (English & Hindi Only)' }),
+        picks('Voice language', [['all', `All (${allVoices.length})`], ['en-US', 'US English'], ['en-GB', 'British'], ['hi', 'Hindi']], ui.kokoroLang, (x) => { ui.kokoroLang = x; render(); }, 'kokoro-lang'),
         el('p', { className: 'sub', textContent: `Kokoro voice for ${state.name} (picking a voice plays a live sample)` }),
         el('span', { className: 'px field select' },
           el('select', { 'aria-label': 'Local Kokoro voice', 'data-k': 'kokorovoice', on: { change: (e) => act(`kokorovoice:${e.target.value}`) } },
@@ -1276,6 +1276,8 @@
           toggle('Voice control', '', v.on, () => act('voice'), 'voice'),
           el('p', { className: 'sub', textContent: 'Speech Recognition (STT)' }),
           picks('STT Engine', [['whisper', 'Offline Whisper (Free)'], ['webspeech', 'Windows Web Speech']], state.sttEngine ?? 'whisper', (x) => act(`stt:${x}`), 'stt-engine'),
+          el('p', { className: 'sub', textContent: 'Spoken Language (English & Hindi Only)' }),
+          picks('Spoken Language', [['en', 'English'], ['hi', 'Hindi']], state.voiceLang === 'hi' ? 'hi' : 'en', (x) => act(`voicelang:${x}`), 'voicelang'),
           micPicker(v),
           v.mac ? toggle('Mute Mac while talking', '', v.mute, () => act('mutetalk'), 'mutetalk') : null,
           v.mac && v.on ? speakPicker(v) : null),
@@ -2138,7 +2140,7 @@
         link('Skip setup', finish, { k: 'ob-skip' })),
       el('div', { className: 'ob-body' }, ...content),
       el('div', { className: 'ob-foot' },
-        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.7 · 100% Local & Private' }),
+        step > 0 ? btn('← Back', () => go(step - 1), { kind: 'ghost', k: 'ob-prev' }) : el('span', { className: 'usage', textContent: 'Catalaize v3.1.8 · 100% Local & Private' }),
         step < OB_TITLES.length - 1
           ? btn('Continue →', () => go(step + 1), { kind: 'primary', k: 'ob-next' })
           : btn('Launch Catalaize 3.1 →', finish, { kind: 'primary', k: 'ob-finish' })));
@@ -2269,7 +2271,7 @@
   const KIND = { new: 'New', improved: 'Improved', fixed: 'Fixed', removed: 'Removed' };
   function updatesPage() {
     const u = state.update ?? {};
-    const curVer = state.version || '3.1.7';
+    const curVer = state.version || '3.1.8';
     const liveRels = Array.isArray(u.releases) ? u.releases : [];
     const localRels = Array.isArray(news) ? news : [];
     // Merge live GitHub releases with bundled changelog so every version's features are visible online & offline!
@@ -2542,7 +2544,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.1.7', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.1.8', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [

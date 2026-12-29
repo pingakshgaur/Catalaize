@@ -74,6 +74,7 @@ import { aboutJarvis } from './about.mjs';
 import { whatsNewOnStart } from './whatsnew.mjs';
 import { APP_CATALOG, IMPORT_LABELS, createMcp, createMcpTools, isSecretKeyName, slugifyMcpName } from './mcp.mjs';
 import { NATIVE_APPS, NATIVE_APP_MAP, isNativeAppId, nativeAppDetails, nativeAppsLiveText, createNativeAppTools } from './nativeapps.mjs';
+import { matchFastPath, executeFastPath } from './fastpath.mjs';
 import { createLiveBrain } from './livebrain.mjs';
 import { guardTools } from './loopguard.mjs';
 import { deleteSkill, listSkills, readSkill, saveSkill, setExtraSkillsDir, skillIndex } from './skills.mjs';
@@ -173,6 +174,7 @@ const DEFAULTS = {
   restSpot: 'bottom-left', // calm resting perch: 'bottom-left' (hovering over taskbar) or 'top-center' (upper-center edge)
   restTimeoutMin: 5, // minutes of inactivity before gliding down to hover over bottom-left taskbar (default 5 min; 0 = Never)
   sttEngine: 'whisper', // 'whisper' (bundled offline Sherpa-ONNX Whisper Small) | 'webspeech' (Windows Web Speech / SAPI)
+  voiceLang: 'en', // strictly 'en' (English) or 'hi' (Hindi) — prevents Whisper/LLM Spanish/foreign drift
   roamMode: 'autonomous', // 'autonomous' (roams freely across the desktop on its own curiosity) | 'cursor' (classic cursor follower)
   orbActions: { rightClick: 'menu', middleClick: 'mute' }, // customizable mouse actions on the hovering orb
   profile: { name: '', handle: '', role: '', bio: '', color: '#ffd644', createdAt: null }, // local user account & profile
@@ -1139,6 +1141,7 @@ Filling something in from what you know about ${userName} ("fill this in", "base
 Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done.
 A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.
 Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} ${personaPromptBlock(config.look, config.personas)} In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments). All AI avatars inside Catalaize share the exact same unified brain, memory, skills, and context — switching avatars only changes the outer appearance, color, voice, and persona style.
+Language rule: ALWAYS reply strictly in English (or Hindi only if ${userName} speaks or writes in Hindi). NEVER reply in Spanish, Italian, French, Chinese, or any other language.
 Name apps and things the way ${userName} knows them (Gmail, the Downloads folder, "that button"), never your tools or steps (no "read_window", "act_in_app", "I'll take a screenshot").
 When you write as ${userName} (an email, a message, a post, a form answer), sound like them, plain and in their words, never like you: no cheekiness, emoji or tags in it.
 Their facts are theirs: never invent ${userName}'s details (a name, address, account, date, link, number, or who someone is) or fill in dummy data where theirs belongs. Use what they told you, what you remember and what's on screen; if something only they know is still missing, do the part that doesn't need it, then ask one short, bundled question for the rest. On a small ambiguity, take the likeliest reading and go.
@@ -1785,6 +1788,23 @@ const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen
 async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false, retry = null) {
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
+  // Instant (<20ms) 100% free local Voice-to-Action fast-path for clear English/Hindi commands
+  // (Open Gmail/Drive/Photos/Calendar, Open/Play Spotify/JioSaavn/YouTube Music, Pause/Next/Volume) — zero LLM wait!
+  if (turnWords && !image && !retry) {
+    const fp = matchFastPath(turnWords, { enabledApps: nativeEnabled() });
+    if (fp) {
+      const t0 = Date.now();
+      const fpId = activity.asked(turnWords, { model: 'Instant Local', look: lookName() });
+      const res = await executeFastPath(fp, { openUrl: (u) => openUrl(u) }).catch((e) => ({ ok: false, reply: e?.message || 'Could not complete that action.' }));
+      const ms = Date.now() - t0;
+      if (res.tool) activity.noteTool(fpId, res.tool, !res.ok);
+      activity.answered(fpId, res.reply, { ms, error: res.ok ? null : res.reply });
+      logLine('fastpath', { cmd: turnWords.slice(0, 80), tool: res.tool, ok: res.ok, ms });
+      speakLine(res.reply, res.ok ? 'happy' : 'concerned');
+      panel();
+      return;
+    }
+  }
   nextMessageLearn(turnWords);
   if (turnWords) {
     evolution.observeUserMessage(turnWords);
@@ -3060,6 +3080,7 @@ function panelState() {
     restTimeoutMin: Number.isFinite(Number(config.restTimeoutMin)) ? Number(config.restTimeoutMin) : 5,
     orbParked,
     sttEngine: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper',
+    voiceLang: config.voiceLang === 'hi' ? 'hi' : 'en',
     roamMode: config.roamMode === 'cursor' ? 'cursor' : 'autonomous',
     orbActions: { rightClick: config.orbActions?.rightClick || 'menu', middleClick: config.orbActions?.middleClick || 'mute' },
     onboarded: !!config.onboarded,
@@ -3268,6 +3289,10 @@ async function onMenu(id, via) {
   else if (id === 'stt:whisper' || id === 'stt:webspeech') {
     config.sttEngine = id.slice(4); saveConfig(); menu();
     panelNote(config.sttEngine === 'whisper' ? 'Speech recognition: Offline Whisper Small (bundled).' : 'Speech recognition: Windows Built-in Web Speech / SAPI.');
+  }
+  else if (id === 'voicelang:en' || id === 'voicelang:hi') {
+    config.voiceLang = id.slice(10); saveConfig(); menu();
+    panelNote(config.voiceLang === 'hi' ? 'Voice language locked to Hindi (and English).' : 'Voice language locked to English (zero foreign drift).');
   }
   else if (id === 'roam:autonomous' || id === 'roam:cursor') {
     config.roamMode = id.slice(5); saveConfig();
@@ -4093,7 +4118,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         if (panelOpen) panel();
         if (config.voice !== false && !config.micMuted) {
           interruptQuietly('listening'); speech.stop();
-          ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', continuous: true });
+          ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', continuous: true, lang: config.voiceLang === 'hi' ? 'hi-IN' : 'en-US' });
         }
       }
     } else if (m.down) {
@@ -4108,7 +4133,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         if (panelOpen) panel();
         if (config.voice !== false && !config.micMuted) {
           interruptQuietly('listening'); speech.stop();
-          ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', continuous: true });
+          ui({ kind: 'local_listen_start', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', continuous: true, lang: config.voiceLang === 'hi' ? 'hi-IN' : 'en-US' });
         }
       }
     } else {
@@ -4130,7 +4155,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       const tmpWav = path.join(os.tmpdir(), `catalaize-stt-${Date.now()}-${process.pid}.wav`);
       try {
         await fs.writeFile(tmpWav, Buffer.from(m.wav, 'base64'));
-        const text = await transcribeWhisperSmall(tmpWav);
+        const text = await transcribeWhisperSmall(tmpWav, { language: config.voiceLang === 'hi' ? 'hi' : 'en' });
         if (text && text.trim()) {
           ui({ kind: 'voice', type: 'final', text: text.trim() });
           if (!keepLive) ui({ kind: 'voice', type: 'state', state: 'idle' });
