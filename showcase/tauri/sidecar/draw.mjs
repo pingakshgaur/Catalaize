@@ -83,6 +83,13 @@ const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const loose = (o, keep) => Object.fromEntries(Object.entries(o).filter(([k]) => !keep.has(k)));
 function tidyMark(m) {
   if (!isObj(m)) return m;
+  // Models occasionally nest mark fields under the mark kind (e.g. { kind: 'card', card: { heading, text } }).
+  if (typeof m.kind === 'string' && isObj(m[m.kind])) {
+    const nested = m[m.kind];
+    const flat = { ...nested, ...m };
+    delete flat[m.kind];
+    m = flat;
+  }
   if (m.kind === 'button' && !m.text && typeof m.label === 'string') return { ...m, text: m.label };
   if (m.kind === 'card' && !m.text && !m.heading && typeof m.title === 'string') return { ...m, heading: m.title };
   return m;

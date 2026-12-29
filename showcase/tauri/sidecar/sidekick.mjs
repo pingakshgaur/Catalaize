@@ -70,6 +70,8 @@ import { buildCouncilPrompt, extractCouncilTopic, isCouncilRequest, isWhiteboard
 import { createGhostHands, createMacroStore } from './macros.mjs';
 import { AI_MEMORY_EXPORT_PROMPT, createProfileVault, discoverLocalEnvironment } from './profilevault.mjs';
 import { createPermissionManager } from './permissions.mjs';
+import { createUserDossier } from './userdossier.mjs';
+import { detectMidTurnSteer, runCompactionCascade } from './steering.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
@@ -191,7 +193,7 @@ const DEFAULTS = {
   speakLang: 'en', // streamlined AI speaking & reply language: 'en' (English), 'hi' (Hindi), or 'en-hi' (English + Hindi)
   roamMode: 'autonomous', // 'autonomous' (roams freely across the desktop on its own curiosity) | 'cursor' (classic cursor follower)
   orbActions: { rightClick: 'menu', middleClick: 'mute' }, // customizable mouse actions on the hovering orb
-  profile: { name: '', handle: '', role: '', bio: '', color: '#ffd644', createdAt: null }, // local user account & profile
+  profile: { name: '', handle: '', role: '', bio: '', color: '#ffd644', avatarId: 'cyber-core', avatarImage: '', createdAt: null }, // local user account & profile
   voiceMode: DEFAULT_VOICE_MODE, // how I talk: 'classic' (speech to text, the brain, text to speech) or 'live' (a Gemini Live call)
   liveVoice: null, // the Gemini Live voice (a prebuilt one); null follows the look's Gemini voice
   liveModel: DEFAULT_LIVE_MODEL, // the Gemini Live model
@@ -1129,12 +1131,17 @@ tools.push(
           prevSig = sig;
           chunks.push(`--- Page/Screen ${p} ---\n${words || '(Visual/canvas page — use take_screenshot if figures or charts need deeper inspection)'}`);
           if (p < total && !ctl.signal.aborted) {
-            // Smooth human-like page scroll down inside the document window
+            // Visually differentiable real cursor movement + smooth mouse wheel scroll inside the document window!
+            const cx = Array.isArray(bounds) ? Math.round(bounds[0] + bounds[2] * 0.5) : 640;
+            const cy = Array.isArray(bounds) ? Math.round(bounds[1] + bounds[3] * (p % 2 === 0 ? 0.55 : 0.45)) : 400;
             await hands('act', JSON.stringify({
               ...(target !== 'front' ? { app: target } : {}),
-              steps: [{ do: 'key', key: 'pagedown' }],
+              steps: [
+                { do: 'scroll', x: cx, y: cy, global: true, dir: 'down', amount: 6 },
+                { do: 'key', key: 'pagedown' },
+              ],
             })).catch(() => {});
-            await new Promise((r) => setTimeout(r, 520));
+            await new Promise((r) => setTimeout(r, 560));
           }
         }
       } finally {
@@ -1368,7 +1375,7 @@ On screen or in an app: when asked to do something there, use the screen tools (
 Filling something in from what you know about ${userName} ("fill this in", "based on what you know about me", a form or a doc with blank lines): read_window that app once to list the blank fields by their labels (a screenshot only if it shows no words). Answer each from the memory section first, else from their second brain with read_file and search_files (its index first, then the note it points to; not run_command), never a guess. Type the exact value as you found it, never shortened or made up; when notes give different names, use the one on their business context card. Then fill them yourself, without asking about each field: a form field with fill; a line in a document like "Name:" with click_text on the label, key end, then type a space and the value; an answer that goes on the line below its question (a question, then a "-" or empty line) with click_text on the question, key down, key end, then type the value; never click_text a single character like "-" (every dash on the page matches it): click the question, then key down; if click_text can't find the words, take_screenshot once and click_at that spot instead; one field per act_in_app call, and check its result shows the value before the next (no screenshot needed, except on a page drawn without readable text like Google Docs, where one take_screenshot at the end checks them all). Never select all or delete what's already there to fill it in. At the end, ask only for the fields you couldn't find, in one short question.` : ''}
 Several things in one request ("do x, then y, then z", numbered steps): do every one, in the order given. Parallel calls are listed in the order given (calls that change things, like opening a page or app or acting in one, run in the order you list them). If a step is blocked, refused or fails, still do the ones after it that don't depend on it, then say which step didn't happen and why. With 3 or more parts, also show them with plan_steps (see its description): it only ever rides along with other tool calls, so it costs no extra time. Before your final reply, check from the tool results that each step was really done.
 A cookie or consent banner, sign-up pop-up or "open in app" prompt in the way of the task: close it and carry on (for cookies pick the reject or essential-only option, else close; never accept on their behalf), and mention it in a few words. Don't stop to ask about it.
-Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} ${personaPromptBlock(config.look, config.personas)} ${profileVault.identityCard({ name: userName, role: config.profile?.role || '' }) ? `User Identity Card (prefix-cached): ${profileVault.identityCard({ name: userName, role: config.profile?.role || '' })}. ` : ''}In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments). All AI avatars inside Catalaize share the exact same unified brain, memory, skills, and context — switching avatars only changes the outer appearance, color, voice, and persona style.
+Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.jarvis} ${personaPromptBlock(config.look, config.personas)} ${(() => { const ic = [profileVault.identityCard({ name: userName, role: config.profile?.role || '' }), userDossier.digest()].filter(Boolean).join(' | ').slice(0, 520); return ic ? `User Identity Card (prefix-cached): ${ic}. ` : ''; })()}In your own way, you're in ${userName}'s corner and hold them to what they said they'd do (the body tags above are for those moments). All AI avatars inside Catalaize share the exact same unified brain, memory, skills, and context — switching avatars only changes the outer appearance, color, voice, and persona style.
 Language rule: ${config.speakLang === 'hi' ? `ALWAYS reply and speak strictly in Hindi (Devanagari or Hinglish), even if ${userName} speaks another language.` : config.speakLang === 'en-hi' ? `ALWAYS reply strictly in English (or Hindi if ${userName} speaks or writes in Hindi). NEVER reply in Spanish, Italian, French, Chinese, or any other language.` : `ALWAYS reply and speak strictly in English, even if ${userName} speaks another language. NEVER reply in Spanish, Italian, French, Chinese, or any other language.`}
 Name apps and things the way ${userName} knows them (Gmail, the Downloads folder, "that button"), never your tools or steps (no "read_window", "act_in_app", "I'll take a screenshot").
 When you write as ${userName} (an email, a message, a post, a form answer), sound like them, plain and in their words, never like you: no cheekiness, emoji or tags in it.
@@ -2017,6 +2024,8 @@ const timeMachine = createTimeMachine({ filePath: path.join(DATA_DIR, 'timemachi
 const macroStore = createMacroStore({ filePath: path.join(DATA_DIR, 'macros.json') });
 const profileVault = createProfileVault({ filePath: path.join(DATA_DIR, 'profile-vault.json') });
 const permissions = createPermissionManager({ filePath: path.join(DATA_DIR, 'permissions.json') });
+const userDossier = createUserDossier({ filePath: path.join(DATA_DIR, 'user-dossier.json') });
+let lastVisId = '', lastVisAt = 0;
 const speculative = createSpeculativeEngine({
   timeMachine,
   home: HOME,
@@ -2197,10 +2206,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const vis = visualPrecompiler.consume(turnWords);
     const drawTool = vis ? tools.find((t) => t.name === 'draw') : null;
     if (vis && drawTool) {
+      // Echo-loop guard: ignore duplicate instant_visual re-triggers within 12s while AI voice is playing!
+      if (vis.id === lastVisId && Date.now() - lastVisAt < 12_000) return;
+      lastVisId = vis.id; lastVisAt = Date.now();
       const t0 = Date.now();
       const visId = activity.asked(turnWords, { model: 'Instant Visual Engine', look: lookName() });
       const visTurn = startRequest();
       busy = true;
+      holdWake(true);
       const v = VOICE_ON() ? speech.start() : (speech.stop(), null);
       turnVoice = v;
       try {
@@ -2223,19 +2236,40 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       } finally {
         busy = false;
         turnVoice = null;
+        setTimeout(() => { if (!busy) holdWake(false); }, 1200);
         panel();
       }
       return;
     }
   }
   nextMessageLearn(turnWords);
+  let instantFrameNote = '';
   if (turnWords) {
     evolution.observeUserMessage(turnWords);
+    userDossier.observeTurn(turnWords);
     vision.touch();
-    // 1 FPS Skydive instant screen context: if user refers to what's on screen and no explicit snap was attached, pull freshest <5s RAM frame!
-    if (!image && config.liveVision && !config.screenHidden && /\b(this|here|screen|window|video|photo|image|document|page|button|circle|highlight|click|what am i looking at)\b/i.test(turnWords)) {
-      const latest = vision.latest({ maxAgeMs: 5000 });
-      if (latest) image = { type: 'image', data: latest.data, mimeType: latest.mediaType };
+    // Instant Single-Frame Screen Capture (<200ms upfront BEFORE calling LLM):
+    // When user asks to see/read/explain what's on screen (without explicitly requesting the WHOLE document),
+    // grab this exact single frame right now so the AI answers directly in 1 turn with ZERO side-quests!
+    const wantsWholeDoc = /\b(whole\s+doc(?:ument)?|entire\s+(?:doc(?:ument)?|pdf|file)|all\s+pages|full\s+(?:doc(?:ument)?|pdf)|scan\s+(?:the\s+)?(?:whole|entire|full))\b/i.test(turnWords);
+    const wantsScreenLook = /\b(on\s+my\s+screen|on\s+screen|see\s+what|look\s+at\s+(?:my|this|the)|explain\s+(?:this|it|the\s+topic|what'?s)|read\s+(?:this|out|what'?s)|what\s+am\s+i\s+looking\s+at|this\s+(?:page|doc|document|pdf|topic|slide|sheet|table|screen|window)|summarize\s+this)\b/i.test(turnWords);
+    if (!image && !config.screenHidden && wantsScreenLook) {
+      const latest = config.liveVision ? vision.latest({ maxAgeMs: 4000 }) : null;
+      if (latest) {
+        image = { type: 'image', data: latest.data, mimeType: latest.mediaType };
+      } else if (HANDS_OK) {
+        const snapFile = path.join(os.tmpdir(), `catalaize-frame-${Date.now()}-${process.pid}.jpg`);
+        try {
+          await hands('screenshot', 'front', snapFile);
+          await fitImage(snapFile);
+          image = await imageBlock(snapFile, 'image/jpeg');
+        } catch {} finally { fs.unlink(snapFile).catch(() => {}); }
+      }
+      if (image) {
+        instantFrameNote = wantsWholeDoc
+          ? 'The current screen frame is attached. The user explicitly asked for the WHOLE document — use scan_document to scroll through all pages visually with the cursor while summarizing.'
+          : 'The live screenshot of the exact frame on screen right now is ALREADY attached above. Answer directly and specifically from what is visible in this frame in ONE turn — do NOT waste time calling read_window, search_files, or open to hunt for files.';
+      }
     }
   }
   skillsUsed.clear();
@@ -2247,6 +2281,11 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       if (idx >= 0) session.messages.length = idx;
     }
     agent = null;
+  }
+  // Claude Code Compaction Cascade: shrink verbose stale tool outputs from old turns before sending!
+  if (session?.messages?.length > 10) {
+    const cmp = runCompactionCascade(session.messages, { keepRecentMessages: 8, maxOldToolChars: 300 });
+    if (cmp.compactedCount) logLine('compaction_cascade', cmp);
   }
   const handoff = routeForTurn(turnWords || '(system)', retrying);
   // Dynamic Per-Turn Tool Routing (10x token saver!) + Adaptive Critical Thinking for local Ollama models:
@@ -2344,7 +2383,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const deepVault = turnWords ? profileVault.queryDeepSlice(turnWords) : '';
     const vaultBlock = deepVault ? `\n${deepVault}` : '';
     const convoHint = convo.contextHint() ? `\n(${convo.contextHint()})` : '';
-    const sent = `${brief ? `${asked}\n(${brief.note})` : asked}${visualDir}${wbNote}${hotBlock}${vaultBlock}${convoHint}`;
+    const frameHint = instantFrameNote ? `\n(${instantFrameNote})` : '';
+    const sent = `${brief ? `${asked}\n(${brief.note})` : asked}${visualDir}${wbNote}${hotBlock}${vaultBlock}${convoHint}${frameHint}`;
     // An area snap rides along as an image in the same message.
     const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
     lastReply = ''; lastFailed = false; lastInput = null;
@@ -3554,8 +3594,11 @@ function panelState() {
       role: (config.profile?.role || '').trim(),
       bio: (config.profile?.bio || '').trim(),
       color: config.profile?.color || '#ffd644',
+      avatarId: config.profile?.avatarId || 'cyber-core',
+      avatarImage: config.profile?.avatarImage || '',
       createdAt: config.profile?.createdAt || null,
     },
+    dossier: userDossier.snapshot(),
     vault: profileVault.snapshot({ name: config.profile?.name || userName, role: config.profile?.role || '' }),
     permissions: permissions.snapshot(),
     reflex: {
@@ -4149,6 +4192,12 @@ async function onMenu(id, via) {
   else if (id === 'perm:mode:blacklist' || id === 'perm:mode:whitelist') { permissions.setMode(id.slice(10)); panel(); }
   else if (id === 'perm:reset') { permissions.reset(); panelNote('Permissions reset to defaults.'); panel(); }
   else if (id.startsWith('perm:del:')) { permissions.removeRule(id.slice(9)); panel(); }
+  else if (id === 'dossier:clear') { userDossier.clear(); agentStale = true; panelNote('Living User Dossier cleared.'); panel(); }
+  else if (id.startsWith('dossier:del:')) {
+    const [, , cat, idx] = id.split(':');
+    userDossier.removeTag(cat, Number(idx));
+    agentStale = true; panel();
+  }
   else if (id === 'listenevery') { config.listenEvery = !config.listenEvery; saveConfig(); agentStale = true; menu(); }
   else if (id.startsWith('listensecs:') && LISTEN_SECS.includes(Number(id.slice(11)))) { config.listenSecs = Number(id.slice(11)); saveConfig(); menu(); }
   else if (id === 'snoozelisten') { config.snoozeListen = !config.snoozeListen; saveConfig(); menu(); }
@@ -4431,14 +4480,20 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   else if (m.type === 'panel_profile' && m.profile && typeof m.profile === 'object') {
     const p = m.profile;
     const prev = config.profile || {};
+    const safeAvatarImg = typeof p.avatarImage === 'string' && p.avatarImage.startsWith('data:image/') && p.avatarImage.length <= 150_000
+      ? p.avatarImage
+      : p.avatarImage === '' ? '' : (prev.avatarImage || '');
     config.profile = {
       name: String(p.name ?? prev.name ?? '').trim().slice(0, 60),
       handle: String(p.handle ?? prev.handle ?? '').trim().slice(0, 40),
       role: String(p.role ?? prev.role ?? '').trim().slice(0, 80),
       bio: String(p.bio ?? prev.bio ?? '').trim().slice(0, 400),
       color: /^#[0-9a-fA-F]{6}$/.test(String(p.color ?? '')) ? p.color : (prev.color || '#ffd644'),
+      avatarId: typeof p.avatarId === 'string' && /^[a-z0-9-]{2,32}$/.test(p.avatarId) ? p.avatarId : (prev.avatarId || 'cyber-core'),
+      avatarImage: safeAvatarImg,
       createdAt: prev.createdAt || Date.now(),
     };
+    if (config.profile.name) userDossier.updateIdentity({ name: config.profile.name, profession: config.profile.role });
     if (config.profile.bio) {
       addFact(`User profile (${config.profile.name || userName}): ${config.profile.role ? `${config.profile.role} — ` : ''}${config.profile.bio}`).catch(() => {});
     }
@@ -4762,9 +4817,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   } else if (m.type === 'panel_perm_level' && m.id && m.level) {
     permissions.setRuleLevel(String(m.id), String(m.level));
     panel();
+  } else if (m.type === 'panel_dossier_identity' && m.identity && typeof m.identity === 'object') {
+    userDossier.updateIdentity(m.identity);
+    agentStale = true;
+    panelNote('Saved Living Dossier identity.');
+    panel();
+  } else if (m.type === 'panel_dossier_tag' && m.category && m.value) {
+    userDossier.addTag(String(m.category), String(m.value));
+    agentStale = true;
+    panel();
   } else if (m.type === 'local_stt_text' && typeof m.text === 'string' && m.text.trim()) {
     const spoken = m.text.trim();
-    if (!maybePrivacyCommand(spoken, { spoken: true })) enqueue(spoken, { byVoice: true, interrupt: true });
+    const steer = detectMidTurnSteer(spoken, { isBusy: busy });
+    if (!maybePrivacyCommand(spoken, { spoken: true })) enqueue(steer ? `${steer.directive}\n${steer.note}` : spoken, { byVoice: true, interrupt: true });
   } else if (m.type === 'local_stt_audio' && typeof m.wav === 'string' && m.wav.length > 64) {
     const keepLive = !!m.streaming;
     (async () => {

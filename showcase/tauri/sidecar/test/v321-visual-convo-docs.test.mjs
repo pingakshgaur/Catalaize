@@ -226,6 +226,6 @@ test('v3.2.1 full UI & backend wiring: pie chart, doc scan HUD, Stay-With-Me, an
   assert.match(skSrc, /name:\s*'scan_document'/);
   assert.match(skSrc, /name:\s*'fill_sheet_cells'/);
   assert.match(skSrc, /visualPrecompiler\.feedInterim/);
-  assert.match(skSrc, /enqueue\(spoken, \{ byVoice: true, interrupt: true \}\)/);
+  assert.match(skSrc, /enqueue\([^)]*spoken[^)]*, \{ byVoice: true, interrupt: true \}\)/);
   assert.match(panelSrc, /Natural conversational flow/);
 });

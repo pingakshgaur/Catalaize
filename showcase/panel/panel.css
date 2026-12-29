@@ -466,6 +466,28 @@ html, body { height: 100%; background: var(--bg); }
 .why.wrap, .setting > span small.wrap { white-space: normal; }
 .setting small.bad { color: var(--danger); white-space: normal; }
 
+/* ---------- Catalaize v3.3.1-v3.3.3 Zero-Bloat Rebuilt Account Page & 20 Techy 256x256 Avatars ---------- */
+.acct-hero { display: flex; align-items: center; gap: 14px; padding: 12px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.1); }
+.acct-hero-img { width: 72px; height: 72px; border-radius: 12px; object-fit: cover; border: 2px solid var(--accent); flex: none; background: #0d0f17; }
+.acct-hero-meta { min-width: 0; flex: 1; display: grid; gap: 4px; }
+.acct-hero-name { font-size: 16px; font-weight: 700; color: var(--ink); line-height: 1.2; }
+.acct-hero-sub { font-size: var(--t-small); color: var(--ink-2); white-space: normal; overflow-wrap: anywhere; }
+.acct-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.acct-pill { padding: 2px 7px; font-size: 10.5px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); color: var(--ink-2); }
+.avatar-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 8px; }
+.avatar-tile { position: relative; padding: 3px; border: 2px solid transparent; background: rgba(255, 255, 255, 0.03); border-radius: 10px; cursor: pointer; transition: transform .12s ease, border-color .12s ease; }
+.avatar-tile:hover { transform: translateY(-1px); border-color: rgba(255, 255, 255, 0.35); }
+.avatar-tile.on { border-color: var(--accent); box-shadow: 0 0 12px rgba(255, 214, 68, 0.3); }
+.avatar-tile img { display: block; width: 100%; aspect-ratio: 1; border-radius: 7px; object-fit: cover; }
+.profile-dot img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; display: block; }
+.dossier-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.dossier-card { padding: 10px; background: rgba(255, 255, 255, 0.025); border: 1px solid rgba(255, 255, 255, 0.09); display: grid; gap: 6px; align-content: start; }
+.dossier-card h4 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); }
+.chip-wrap { display: flex; flex-wrap: wrap; gap: 5px; }
+.d-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; font-size: 11px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); color: var(--ink); max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.d-chip button { appearance: none; border: 0; background: transparent; color: var(--ink-3); cursor: pointer; padding: 0 2px; font-size: 12px; line-height: 1; }
+.d-chip button:hover { color: var(--danger); }
+
 /* ---------- effort: how hard a model thinks, a slider under its model choice ---------- */
 /* A slot's block: its model row, then its Effort slider, full width like the rows. --t: the thumb's width, which the
    thumb's travel and the stops' names both allow for. */

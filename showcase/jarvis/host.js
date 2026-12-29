@@ -748,7 +748,12 @@
   }
   // ---------- Hands-Free Real-Time Wake Word ("Hey Jarvis" / "Hello Sarah" / "Good morning Jarvis") ----------
   const wakeCfg = { on: false, wakeName: 'Jarvis', allNames: ['Jarvis'], sttMode: 'whisper', lang: 'auto' };
-  let wakeRec = null, wakeRestartTimer = 0, lastWakeAt = 0;
+  let wakeRec = null, wakeRestartTimer = 0, lastWakeAt = 0, lastSpeechPlayAt = 0;
+  const isEchoBlocked = () => {
+    const playing = !!(Jarvis.voiceOut?.playing?.());
+    if (playing) { lastSpeechPlayAt = Date.now(); return true; }
+    return (Date.now() - lastSpeechPlayAt) < 900;
+  };
   const BCP47 = { en: 'en-US', hi: 'hi-IN', es: 'es-ES', fr: 'fr-FR', de: 'de-DE', ja: 'ja-JP', ko: 'ko-KR', ar: 'ar-SA', pt: 'pt-BR', zh: 'zh-CN' };
   const resolveSrLang = (code) => {
     const c = String(code || 'auto').toLowerCase().trim();
@@ -790,7 +795,7 @@
     sr.lang = resolveSrLang(wakeCfg.lang);
     wakeRec = sr;
     sr.onresult = (ev) => {
-      if (micRec || Jarvis.voiceOut?.playing?.()) return;
+      if (micRec || isEchoBlocked()) return;
       let latest = '', isFin = false;
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
         latest += ev.results[i][0]?.transcript || '';
@@ -861,6 +866,7 @@
         sr.lang = resolveSrLang(lang);
         let finalBuf = '', lastInterimAt = 0;
         sr.onresult = (ev) => {
+          if (isEchoBlocked()) return;
           let interim = '', newlyFinal = '';
           for (let i = ev.resultIndex; i < ev.results.length; i++) {
             const t = ev.results[i][0]?.transcript || '';

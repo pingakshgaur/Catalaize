@@ -1,6 +1,31 @@
 {
   "updates": [
     {
+      "version": "3.3.3",
+      "date": "2026-12-29",
+      "items": [
+        { "kind": "new", "title": "Instant Single-Frame Vision", "text": "Captures your exact screen frame upfront (<200ms) with zero file-hunting side-quests." },
+        { "kind": "new", "title": "Whole-Doc Cursor Scroll Mode", "text": "Only scans full docs when asked, visibly moving the cursor and wheel-scrolling pages." },
+        { "kind": "new", "title": "Mid-Turn Steering & Compaction", "text": "Redirect active tasks mid-flight and auto-prune stale tool outputs for low VRAM." },
+        { "kind": "fixed", "title": "Voice Echo Loop & Draw Unwrap", "text": "Stopped mic self-triggering during AI speech and fixed nested card schema retries." }
+      ]
+    },
+    {
+      "version": "3.3.2",
+      "date": "2026-12-29",
+      "items": [
+        { "kind": "new", "title": "Passive Living User Dossier", "text": "Passively learns your name, age, city, role, style, aesthetics, choices & interests." },
+        { "kind": "improved", "title": "Zero-Bloat Account Page Overhaul", "text": "Rebuilt Account into 3 clean tabs: Account & Avatar, Living Dossier, AI Memory Vault." }
+      ]
+    },
+    {
+      "version": "3.3.1",
+      "date": "2026-12-29",
+      "items": [
+        { "kind": "new", "title": "20 Techy 256x256 Profile Avatars", "text": "Pick from 20 neon geometric avatars or upload your own photo (auto-sized 256x256)." }
+      ]
+    },
+    {
       "version": "3.3.0",
       "date": "2026-12-29",
       "items": [
@@ -511,30 +536,6 @@
         { "kind": "fixed", "title": "Esc clears drawings", "text": "Pressing Esc with drawings on screen now does what you'd expect." },
         { "kind": "fixed", "title": "Keys go to the right app", "text": "Keys Roamies presses no longer land in some other app by mistake." },
         { "kind": "fixed", "title": "Window outlines line up", "text": "The frame Roamies draws around a window now sits right on its edges." }
-      ]
-    },
-    {
-      "version": "0.1.32",
-      "date": "2026-11-09",
-      "items": [
-        { "kind": "fixed", "title": "Panel opens at full size", "text": "On Macs with mixed screens the panel opened half size or on the wrong screen. Fixed." }
-      ]
-    },
-    {
-      "version": "0.1.31",
-      "date": "2026-11-09",
-      "items": [
-        { "kind": "fixed", "title": "No more silent stalls", "text": "Sometimes Roamies just went quiet. I found the cause and fixed it." },
-        { "kind": "fixed", "title": "Chats survive updates", "text": "Your chats and Get to Know Me answers no longer vanish after an update." },
-        { "kind": "fixed", "title": "Typing cursor is back", "text": "The blinking cursor in text boxes was hidden. You can see it again." },
-        { "kind": "new", "title": "Updates in the panel", "text": "When an update is ready, you'll see it at the top of the panel." }
-      ]
-    },
-    {
-      "version": "0.1.30",
-      "date": "2026-11-09",
-      "items": [
-        { "kind": "new", "title": "Windows catches up", "text": "On Windows, Roamies can now click and type for you, snap an area and circle things." }
       ]
     }
   ]

@@ -293,11 +293,20 @@
       pill.className = `orb-pill ${parked ? 'resting' : 'active'}`;
     }
     if (tog) tog.textContent = state.orbParked ? 'Wake orb' : 'Sleep orb';
-    const prof = state.profile ?? { name: 'User', color: '#ffd644' };
+    const prof = state.profile ?? { name: 'User', color: '#ffd644', avatarId: 'cyber-core', avatarImage: '' };
     const pname = prof.name || 'User';
     const pbtn = $('profile-btn'), pdot = $('profile-dot'), ptxt = $('profile-name');
     if (ptxt) ptxt.textContent = pname;
-    if (pdot) { pdot.textContent = pname.slice(0, 1).toUpperCase(); pdot.style.background = prof.color || 'var(--accent)'; }
+    if (pdot) {
+      const avSrc = prof.avatarImage || window.CatalaizeAvatars?.renderAvatarDataUri?.(prof.avatarId || 'cyber-core') || '';
+      if (avSrc) {
+        pdot.style.background = 'transparent';
+        pdot.replaceChildren(el('img', { src: avSrc, alt: pname }));
+      } else {
+        pdot.textContent = pname.slice(0, 1).toUpperCase();
+        pdot.style.background = prof.color || 'var(--accent)';
+      }
+    }
     if (pbtn) pbtn.classList.toggle('active', tab === 'profile');
     if (window.Jarvis?.sfx) window.Jarvis.sfx.enabled = state.sound !== false;
     react();
@@ -2172,92 +2181,189 @@
     ];
   }
 
-  // ---------------------------------------------------------------- [User Name] Profile & Control Center
+  // ---------------------------------------------------------------- Reimagined Zero-Bloat Account Page (v3.3.1–v3.3.3)
+  // 3 clean tabs: Overview & Avatar (20 Techy 256x256 Avatars + Custom Upload), Living Dossier, AI Memory Vault.
   const PROFILE_COLORS = ['#ffd644', '#58b8ff', '#ff9e3b', '#ff6fa5', '#42e098', '#c07bff'];
   const ROLE_PRESETS = ['Developer', 'Student', 'Designer', 'Founder', 'Creator', 'Researcher'];
   function ensureProfDraft() {
     if (!ui.profDraft) {
       const p = state.profile ?? {};
-      ui.profDraft = { name: p.name || '', handle: p.handle || '', role: p.role || '', bio: p.bio || '', color: p.color || '#ffd644' };
+      ui.profDraft = {
+        name: p.name || '', handle: p.handle || '', role: p.role || '', bio: p.bio || '',
+        color: p.color || '#ffd644', avatarId: p.avatarId || 'cyber-core', avatarImage: p.avatarImage || '',
+      };
     }
     return ui.profDraft;
   }
   function profilePage() {
     const d = ensureProfDraft();
     const pr = state.privacy ?? {};
-    const ev = state.evolution ?? { enabled: true, generation: '1.0', daysActive: 1, interactions: 0, pacing: 'balanced', tone: 'neutral', decisionStyle: 'balanced' };
-    const facts = state.facts ?? [];
-    const saveProf = () => {
+    const dos = state.dossier ?? { identity: {}, emotions: [], style: [], aesthetics: [], choices: [], interests: [], likes: [], dislikes: [], observations: 0 };
+    const idn = dos.identity ?? {};
+    const ptabs = [['overview', 'Account & Avatar'], ['dossier', 'Living Dossier'], ['vault', 'AI Memory Vault']];
+    const pt = pageTab('profile', ptabs);
+    const head = el('div', { className: 'mhead' }, tabRow('Account', 'prof-panel', ptabs, pt, (id) => { ui.tabs.profile = id; }));
+    const avSrc = d.avatarImage || window.CatalaizeAvatars?.renderAvatarDataUri?.(d.avatarId || 'cyber-core') || '';
+    const saveProf = (patch = {}) => {
       if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
-      send({ type: 'panel_profile', profile: { ...d } });
+      const merged = { ...d, ...patch };
+      ui.profDraft = merged;
+      send({ type: 'panel_profile', profile: merged });
       ui.profDraft = null;
     };
-    return [
-      group(`Profile · ${state.profile?.name || 'User'}`, 'Manage your Catalaize account, master feature switches, and everything your AI companion knows about you.', null,
-        el('div', { className: 'ob-form' },
-          el('div', { className: 'ob-row' },
-            el('span', { className: 'px field' }, el('input', { value: d.name, placeholder: 'Your name (e.g. Pingaksh)', 'aria-label': 'Display name', on: { input: (e) => { d.name = e.target.value; } } })),
-            el('span', { className: 'px field' }, el('input', { value: d.handle, placeholder: 'Handle / nickname (e.g. @pingaksh)', 'aria-label': 'Handle', on: { input: (e) => { d.handle = e.target.value; } } }))),
-          el('div', { className: 'ob-row' },
-            el('span', { className: 'px field' }, el('input', { value: d.role, placeholder: 'Role (e.g. AI Builder / Student)', 'aria-label': 'Role', on: { input: (e) => { d.role = e.target.value; } } })),
-            el('div', { className: 'ob-swatches', role: 'group', 'aria-label': 'Profile badge color' }, PROFILE_COLORS.map((c) => el('button', {
-              type: 'button', className: `ob-swatch${d.color === c ? ' on' : ''}`, style: `background:${c}`, 'aria-label': `Color ${c}`,
-              on: { click: () => { d.color = c; render(); } },
-            })))),
-          el('span', { className: 'px field' }, el('input', { value: d.bio, placeholder: 'Goals & preferences (what should Catalaize always keep in mind?)', 'aria-label': 'Bio and goals', on: { input: (e) => { d.bio = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') saveProf(); } } })),
-          el('div', { className: 'quick-row' },
-            btn('Save profile', saveProf, { kind: 'primary', k: 'prof-save' }),
-            btn('Re-run Onboarding Wizard', () => act('reopen_onboarding'), { kind: 'ghost mini', k: 'prof-ob' }),
-            btn('Open Windows Settings', () => send({ type: 'panel_open_win_settings', page: 'apps' }), { kind: 'ghost mini', k: 'prof-win' })))),
-      group('Master Feature Controls', 'Quickly turn Catalaize capabilities on or off from one place.', null,
-        el('div', { className: 'profile-switches' },
-          toggle('Autonomous Roaming Orb', 'Orb moves on its own vs cursor-follow.', state.roamMode !== 'cursor', () => act(`roam:${state.roamMode === 'cursor' ? 'autonomous' : 'cursor'}`), 'pf-roam'),
-          toggle('Spoken Voice Replies', 'Switch between Live Voice and Text Only.', state.replies === 'voice', () => act(`replies:${state.replies === 'voice' ? 'text' : 'voice'}`), 'pf-voice'),
-          toggle('Microphone Active', 'Unmute or mute your mic input.', !pr.micMuted, () => act('privacy:mic'), 'pf-mic'),
-          toggle('Screen Sharing Visible', 'Allow or block AI screen awareness.', !pr.screenHidden, () => act('privacy:screen'), 'pf-scr'),
-          toggle('1 FPS Skydive Vision', 'Fast RAM-only continuous screen context.', !!state.vision?.on, () => act('livevision'), 'pf-vis'),
-          toggle('Allow PC Control', 'Operate apps, files, keyboard & mouse.', !!state.actions, () => act('actions'), 'pf-act'),
-          toggle('Sound Effects', 'UI, wake-up & combo chimes.', !!state.sound, () => act('sound'), 'pf-sfx'),
-          toggle('Self-Evolving Brain', 'Daily local learning & math verification.', !!ev.enabled, () => act('evolution:toggle'), 'pf-evo'))),
-      group('1-Click Import Memory from Any AI (Zero-Bloat Vault)', 'Copy our prompt, paste it into ChatGPT, Claude, Gemini, Perplexity, or Grok, then paste the summary here. Stored 100% locally (<120 tokens in prompt prefix).', null,
-        (() => {
-          const v = state.vault ?? { totalItems: 0, identityCard: '', sections: {}, enabledSections: {}, detected: {}, platforms: [] };
-          const pasteVal = ui.privDraft.vaultPaste ?? '';
-          const doImport = () => {
-            const txt = String(ui.privDraft.vaultPaste || '').trim();
-            if (!txt) { note('Paste your exported AI memory summary first.', true); return; }
-            send({ type: 'panel_vault_import', text: txt, source: 'ai-export' });
-            ui.privDraft.vaultPaste = '';
-            render();
-          };
-          return el('div', { className: 'ob-form' },
+
+    if (pt === 'dossier') {
+      const dDraft = ui.privDraft.dossierId ?? { name: idn.name || d.name || '', age: idn.age || '', profession: idn.profession || d.role || '', city: idn.city || '', timezone: idn.timezone || '' };
+      ui.privDraft.dossierId = dDraft;
+      const saveId = () => { send({ type: 'panel_dossier_identity', identity: { ...dDraft } }); delete ui.privDraft.dossierId; };
+      const cats = [
+        ['interests', 'Interests & Topics'],
+        ['style', 'Communication Style'],
+        ['aesthetics', 'Aesthetics & Vibe'],
+        ['emotions', 'Emotions & Energy'],
+        ['choices', 'Choices & Decisions'],
+        ['likes', 'Likes & Resonances'],
+        ['dislikes', 'Dislikes & Avoids'],
+      ];
+      const chipCard = (key, title) => {
+        const list = dos[key] ?? [];
+        const addKey = `dos_add_${key}`;
+        const addVal = ui.privDraft[addKey] ?? '';
+        const pushTag = () => {
+          const val = String(ui.privDraft[addKey] || '').trim();
+          if (!val) return;
+          ui.privDraft[addKey] = '';
+          send({ type: 'panel_dossier_tag', category: key, value: val });
+          render();
+        };
+        return el('div', { className: 'dossier-card' },
+          el('h4', { textContent: title }),
+          el('div', { className: 'chip-wrap' },
+            list.length ? list.map((item, idx) => el('span', { className: 'd-chip' },
+              el('span', { textContent: item }),
+              el('button', { type: 'button', textContent: '×', 'aria-label': `Remove ${item}`, on: { click: () => act(`dossier:del:${key}:${idx}`) } })))
+              : el('small', { textContent: 'Learned automatically as you talk' })),
+          el('div', { className: 'ask-inline' },
+            el('span', { className: 'px field' }, el('input', { value: addVal, placeholder: `+ Add ${title.split(' ')[0].toLowerCase()}…`, 'aria-label': `Add to ${title}`, on: { input: (e) => { ui.privDraft[addKey] = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') pushTag(); } } })),
+            btn('+', pushTag, { kind: 'ghost mini', k: `dadd:${key}` })));
+      };
+      return [head, tabPanel('prof-panel', pt, [
+        group('Identity', `${dos.observations || 0} turns observed · Updated passively on CPU (0 VRAM)`, null,
+          el('div', { className: 'ob-form' },
+            el('div', { className: 'ob-row' },
+              el('span', { className: 'px field' }, el('input', { value: dDraft.name, placeholder: 'Name', 'aria-label': 'Name', on: { input: (e) => { dDraft.name = e.target.value; } } })),
+              el('span', { className: 'px field' }, el('input', { value: dDraft.age, placeholder: 'Age', 'aria-label': 'Age', on: { input: (e) => { dDraft.age = e.target.value; } } })),
+              el('span', { className: 'px field' }, el('input', { value: dDraft.profession, placeholder: 'Profession', 'aria-label': 'Profession', on: { input: (e) => { dDraft.profession = e.target.value; } } }))),
+            el('div', { className: 'ob-row' },
+              el('span', { className: 'px field' }, el('input', { value: dDraft.city, placeholder: 'City', 'aria-label': 'City', on: { input: (e) => { dDraft.city = e.target.value; } } })),
+              el('span', { className: 'px field' }, el('input', { value: dDraft.timezone, placeholder: 'Timezone', 'aria-label': 'Timezone', on: { input: (e) => { dDraft.timezone = e.target.value; } } }))),
+            el('div', { className: 'quick-row' },
+              btn('Save Identity', saveId, { kind: 'primary mini', k: 'dos-save' }),
+              armed('Clear Dossier', 'Confirm clear', 'dos-clr', 'dossier:clear', 'Clear all passive dossier data')))),
+        el('div', { className: 'dossier-grid' }, cats.map(([k, title]) => chipCard(k, title))),
+      ])];
+    }
+
+    if (pt === 'vault') {
+      const v = state.vault ?? { totalItems: 0, identityCard: '', sections: {}, enabledSections: {}, platforms: [] };
+      const pasteVal = ui.privDraft.vaultPaste ?? '';
+      const doImport = () => {
+        const txt = String(ui.privDraft.vaultPaste || '').trim();
+        if (!txt) { note('Paste your exported AI memory summary first.', true); return; }
+        send({ type: 'panel_vault_import', text: txt, source: 'ai-export' });
+        ui.privDraft.vaultPaste = '';
+        render();
+      };
+      return [head, tabPanel('prof-panel', pt, [
+        group('1-Click Import Memory from Any AI', 'Copy prompt → paste into ChatGPT, Claude, Gemini, Perplexity, or Grok → paste summary back here.', null,
+          el('div', { className: 'ob-form' },
             el('div', { className: 'quick-row' },
               btn('1. Copy Export Prompt', () => act('vault:copy_prompt'), { kind: 'primary mini', k: 'vault-copy' }),
               btn('Auto-Detect PC & Apps', () => act('vault:detect'), { kind: 'ghost mini', k: 'vault-detect' }),
-              ...(v.platforms || []).slice(0, 4).map((p) => link(`Open ${p.label}`, () => send({ type: 'open_link', url: p.url }), { k: `vault-open:${p.id}` }))),
+              ...(v.platforms || []).slice(0, 5).map((p) => link(p.label, () => send({ type: 'open_link', url: p.url }), { k: `vault-open:${p.id}` }))),
             el('textarea', {
               className: 'mcp-textarea',
-              placeholder: '2. Paste the summary from ChatGPT / Claude / Gemini / Grok here (passwords & secrets are auto-scrubbed)…',
+              placeholder: '2. Paste AI memory summary here (secrets & passwords auto-scrubbed)…',
               value: pasteVal,
               on: { input: (e) => { ui.privDraft.vaultPaste = e.target.value; } },
             }),
             el('div', { className: 'quick-row' },
               btn('3. Import into Local Vault', doImport, { kind: 'primary mini', k: 'vault-import' }),
-              v.totalItems ? armed('Clear Vault', 'Confirm clear', 'vault-clr', 'vault:clear', 'Clear local Profile Vault') : null),
+              v.totalItems ? armed('Clear Vault', 'Confirm', 'vault-clr', 'vault:clear', 'Clear local Profile Vault') : null),
             v.identityCard ? el('div', { className: 'setting' }, el('span', {}, 'Prefix-Cached Identity Card (~100 tokens)', el('small', { className: 'wrap', textContent: v.identityCard }))) : null,
             el('div', { className: 'quick-row' }, ['style', 'skills', 'projects', 'preferences'].map((sec) => {
               const cnt = (v.sections?.[sec] || []).length;
               const onSec = v.enabledSections?.[sec] !== false;
               return btn(`${onSec ? '✓' : '○'} ${sec} (${cnt})`, () => act(`vault:toggle:${sec}`), { kind: onSec ? 'primary mini' : 'ghost mini', k: `vsec:${sec}` });
-            })));
-        })()),
-      group('What Catalaize Knows About You', `Shared Brain Gen ${ev.generation} · Style: ${ev.pacing}, ${ev.tone}, ${ev.decisionStyle} · ${facts.length} remembered fact${facts.length === 1 ? '' : 's'}.`, null,
-        facts.length ? el('ul', { className: 'list', 'aria-label': 'Remembered facts about you' }, facts.slice(0, 8).map((f) => el('li', { className: 'item mem' },
-          el('span', { className: 'text', textContent: f.text, title: f.text }),
-          el('span', { className: 'row-btns icons' }, iconArmed('x', 'Forget', `pf-f:${f.id}`, `forget:${f.id}`, `Forget ${f.text}`)))))
-          : el('p', { className: 'empty', textContent: 'Nothing remembered yet — tell Catalaize about yourself or edit your profile bio above!' }),
-        el('div', { className: 'links' }, link('Manage all memory & evolution →', () => show('memory'), { k: 'pf-mem-all' }))),
-    ];
+            })))),
+      ])];
+    }
+
+    // Tab 1: Clean, Zero-Bloat Overview + 20 Techy 256x256 Avatars + Custom Photo Upload
+    const presets = window.CatalaizeAvatars?.list?.() ?? [];
+    const fileInput = el('input', {
+      type: 'file', accept: 'image/*', hidden: true,
+      on: {
+        change: (e) => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              const cv = document.createElement('canvas');
+              cv.width = 256; cv.height = 256;
+              const ctx = cv.getContext('2d');
+              const side = Math.min(img.width, img.height);
+              ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 256, 256);
+              const dataUri = cv.toDataURL('image/webp', 0.84);
+              saveProf({ avatarImage: dataUri });
+            };
+            img.src = String(reader.result || '');
+          };
+          reader.readAsDataURL(f);
+        },
+      },
+    });
+    const metaPills = [idn.profession || d.role, idn.city, idn.age ? `Age ${idn.age}` : '', idn.timezone].filter(Boolean);
+    return [head, tabPanel('prof-panel', pt, [
+      el('div', { className: 'acct-hero' },
+        avSrc ? el('img', { className: 'acct-hero-img', src: avSrc, alt: d.name || 'User' }) : null,
+        el('div', { className: 'acct-hero-meta' },
+          el('div', { className: 'acct-hero-name', textContent: `${d.name || state.profile?.name || 'User'}${d.handle ? ` · ${d.handle}` : ''}` }),
+          d.bio ? el('div', { className: 'acct-hero-sub', textContent: d.bio }) : null,
+          metaPills.length ? el('div', { className: 'acct-pills' }, metaPills.map((t) => el('span', { className: 'acct-pill', textContent: t }))) : null),
+        el('div', { className: 'row-btns' },
+          btn('Upload Photo', () => fileInput.click(), { kind: 'ghost mini', k: 'av-up' }),
+          d.avatarImage ? link('Use preset', () => saveProf({ avatarImage: '' }), { k: 'av-rst' }) : null,
+          fileInput)),
+      group('Profile Picture (20 Techy 256×256 Avatars)', null, null,
+        el('div', { className: 'avatar-grid', role: 'radiogroup', 'aria-label': 'Profile pictures' }, presets.map((av) =>
+          el('button', {
+            type: 'button',
+            className: `avatar-tile${!d.avatarImage && (d.avatarId || 'cyber-core') === av.id ? ' on' : ''}`,
+            title: av.name, 'aria-label': av.name,
+            on: { click: () => { playSfx('menu_pick'); saveProf({ avatarId: av.id, avatarImage: '' }); } },
+          }, el('img', { src: av.src, alt: av.name, width: 256, height: 256 }))))),
+      group('Profile Details', null, null,
+        el('div', { className: 'ob-form' },
+          el('div', { className: 'ob-row' },
+            el('span', { className: 'px field' }, el('input', { value: d.name, placeholder: 'Name', 'aria-label': 'Display name', on: { input: (e) => { d.name = e.target.value; } } })),
+            el('span', { className: 'px field' }, el('input', { value: d.handle, placeholder: 'Handle', 'aria-label': 'Handle', on: { input: (e) => { d.handle = e.target.value; } } })),
+            el('span', { className: 'px field' }, el('input', { value: d.role, placeholder: 'Role', 'aria-label': 'Role', on: { input: (e) => { d.role = e.target.value; } } }))),
+          el('span', { className: 'px field' }, el('input', { value: d.bio, placeholder: 'Short bio or preferences', 'aria-label': 'Bio', on: { input: (e) => { d.bio = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') saveProf(); } } })),
+          el('div', { className: 'quick-row' },
+            btn('Save', () => saveProf(), { kind: 'primary mini', k: 'prof-save' }),
+            btn('Re-run Onboarding', () => act('reopen_onboarding'), { kind: 'ghost mini', k: 'prof-ob' })))),
+      group('Quick Controls', null, null,
+        el('div', { className: 'profile-switches' },
+          toggle('Roaming Orb', '', state.roamMode !== 'cursor', () => act(`roam:${state.roamMode === 'cursor' ? 'autonomous' : 'cursor'}`), 'pf-roam'),
+          toggle('Voice Replies', '', state.replies === 'voice', () => act(`replies:${state.replies === 'voice' ? 'text' : 'voice'}`), 'pf-voice'),
+          toggle('Microphone', '', !pr.micMuted, () => act('privacy:mic'), 'pf-mic'),
+          toggle('Screen Vision', '', !pr.screenHidden, () => act('privacy:screen'), 'pf-scr'),
+          toggle('PC Control', '', !!state.actions, () => act('actions'), 'pf-act'),
+          toggle('Sound Effects', '', !!state.sound, () => act('sound'), 'pf-sfx'))),
+    ])];
   }
 
   // ---------------------------------------------------------------- Catalaize 2.0.0 Interactive 8-Step Onboarding
@@ -2547,7 +2653,7 @@
   const KIND = { new: 'New', improved: 'Improved', fixed: 'Fixed', removed: 'Removed' };
   function updatesPage() {
     const u = state.update ?? {};
-    const curVer = state.version || '3.3.0';
+    const curVer = state.version || '3.3.3';
     const liveRels = Array.isArray(u.releases) ? u.releases : [];
     const localRels = Array.isArray(news) ? news : [];
     // Merge live GitHub releases with bundled changelog so every version's features are visible online & offline!
@@ -2821,7 +2927,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.3.0', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.3.3', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [
