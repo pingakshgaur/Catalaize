@@ -4,6 +4,7 @@
       "version": "3.1.8",
       "date": "2026-12-29",
       "items": [
+        { "kind": "new", "title": "Per-Model Parameter Controls", "text": "Tune thinking On/Off, context window (num_ctx), balance, temperature, and reply length." },
         { "kind": "new", "title": "Instant Free Voice Fast-Path", "text": "Direct commands (Gmail, Spotify, Drive, media) run in <20ms with zero LLM wait." },
         { "kind": "fixed", "title": "English & Hindi Voice Lock", "text": "Locked Whisper, Kokoro voices, and prompts to English and Hindi only (no Spanish)." },
         { "kind": "improved", "title": "2x Faster Offline Whisper STT", "text": "Fixed double Whisper model load, cut tail padding, and set snappy 480ms VAD flush." },

@@ -829,6 +829,90 @@
     ];
   }
 
+  function modelParamsCard() {
+    const mp = state.modelParams;
+    if (!mp || !state.model) return null;
+    const cur = mp.current ?? { thinking: 'auto', contextWindow: 0, balance: 'auto', temperature: null, topP: null, maxTokens: 0, repeatPenalty: null, customized: false };
+    const patch = (p) => {
+      playSfx('menu_pick');
+      // Optimistic local update for 0ms response
+      if (state.modelParams?.current) {
+        Object.assign(state.modelParams.current, p);
+        state.modelParams.current.customized = true;
+        render();
+      }
+      send({ type: 'panel_model_params', patch: p });
+    };
+    const thinkingModes = mp.thinkingModes ?? [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']];
+    const balances = mp.balances ?? [['auto', 'Auto'], ['precise', 'Precise'], ['balanced', 'Balanced'], ['warm', 'Warm'], ['expressive', 'Expressive'], ['creative', 'Creative']];
+    const ctxChoices = mp.contextChoices ?? [[0, 'Auto'], [2048, '2k'], [4096, '4k'], [6144, '6k (4GB GPU)'], [8192, '8k'], [16384, '16k'], [32768, '32k'], [65536, '64k'], [131072, '128k']];
+    const maxTokChoices = mp.maxTokenChoices ?? [[0, 'Auto'], [256, 'Brief (256)'], [512, 'Short (512)'], [1536, 'Medium (1.5k)'], [4096, 'Long (4k)'], [8192, 'Max (8k)']];
+    const detK = mp.detectedContext ? `${Math.round(mp.detectedContext / 1024)}k` : '';
+    const isCustomCtx = cur.contextWindow > 0 && !ctxChoices.some(([v]) => v === cur.contextWindow);
+    const ctxSelect = el('span', { className: 'px field select' },
+      el('select', { 'aria-label': 'Context window', 'data-k': 'mp-ctx', on: { change: (e) => patch({ contextWindow: Number(e.target.value) || 0 }) } },
+        ctxChoices.map(([v, lbl]) => el('option', { value: String(v), textContent: v === 0 && detK ? `Auto (${detK})` : lbl, selected: cur.contextWindow === v })),
+        isCustomCtx ? el('option', { value: String(cur.contextWindow), textContent: `Custom (${cur.contextWindow.toLocaleString()} tokens)`, selected: true }) : null));
+    const draftCtxKey = `mp_ctx_${mp.spec}`;
+    const ctxCustomVal = ui.privDraft[draftCtxKey] ?? (cur.contextWindow > 0 ? String(cur.contextWindow) : '');
+    const applyCustomCtx = () => {
+      const n = Math.round(Number(String(ui.privDraft[draftCtxKey] ?? ctxCustomVal).replace(/[,\s]/g, '')));
+      delete ui.privDraft[draftCtxKey];
+      if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
+      if (Number.isFinite(n) && n >= 1024) patch({ contextWindow: Math.min(1_048_576, n) });
+    };
+    const paramSlider = (label, key, val, min, max, step, fallback, tip = '') => {
+      const numVal = val != null ? Number(val) : fallback;
+      const pct = Math.max(0, Math.min(1, (numVal - min) / (max - min)));
+      const valBadge = el('span', { className: 'mp-val', textContent: val != null ? Number(val).toFixed(2) : 'Auto' });
+      const range = el('input', {
+        type: 'range', className: 'effort-range', min: String(min), max: String(max), step: String(step), value: String(numVal),
+        'data-k': `mp-${key}`, 'aria-label': label,
+        on: {
+          input: (e) => {
+            const v = Number(e.target.value);
+            range.style.setProperty('--p', String(Math.max(0, Math.min(1, (v - min) / (max - min)))));
+            valBadge.textContent = v.toFixed(2);
+          },
+          change: (e) => patch({ [key]: Number(e.target.value) }),
+        },
+      });
+      range.style.setProperty('--p', String(pct));
+      return el('div', { className: 'mp-slider-row' },
+        el('div', { className: 'mp-head' },
+          el('span', { className: 'sub' }, label, tip ? infoBadge(tip) : null),
+          el('span', { className: 'mp-right' },
+            valBadge,
+            val != null ? link('Auto', () => patch({ [key]: null }), { k: `mp-${key}-auto` }) : null)),
+        range);
+    };
+    const titleLabel = `Parameters · ${mp.modelName || state.model.name}`;
+    return group(titleLabel, null, null,
+      el('div', { className: 'setting' },
+        el('span', {}, 'Thinking mode', infoBadge('Turn model thinking/reasoning On or Off. Turning Off speeds up Ollama models like Qwen3.5.')),
+        picks('Thinking mode', thinkingModes, cur.thinking || 'auto', (v) => patch({ thinking: v }), 'mp-thinking')),
+      el('div', { className: 'setting' },
+        el('span', {}, 'Context window', infoBadge(mp.isOllama ? 'Sets Ollama num_ctx & conversation memory. You can assign more context than default; larger windows use more VRAM.' : 'Sets how many tokens of conversation memory are sent to this model.')),
+        ctxSelect),
+      el('div', { className: 'keyform mp-ctx-row' },
+        el('span', { className: 'px field' }, el('input', {
+          id: 'mp-ctx-custom', type: 'number', min: 1024, max: 1048576, step: 1024, value: ctxCustomVal,
+          placeholder: 'Custom context tokens (e.g. 16384, 32768)…', 'aria-label': 'Custom context window tokens',
+          on: { input: (e) => { ui.privDraft[draftCtxKey] = e.target.value; }, keydown: (e) => { if (e.key === 'Enter') applyCustomCtx(); } },
+        })),
+        btn('Set', applyCustomCtx, { k: 'mp-ctx-set' })),
+      el('div', { className: 'setting' },
+        el('span', {}, 'Style & balance', infoBadge('Tunes emotional warmth, balance, and creativity for this model.')),
+        picks('Style & balance', balances, cur.balance || 'auto', (v) => patch({ balance: v }), 'mp-balance')),
+      paramSlider('Creativity (Temperature)', 'temperature', cur.temperature, 0, 1.5, 0.05, 0.7, 'Lower = factual & steady; higher = warmer & more creative.'),
+      el('div', { className: 'setting' },
+        el('span', {}, 'Max reply length'),
+        picks('Max reply length', maxTokChoices.map(([v, l]) => [String(v), l]), String(cur.maxTokens || 0), (v) => patch({ maxTokens: Number(v) || 0 }), 'mp-maxtokens')),
+      paramSlider('Top-P sampling', 'topP', cur.topP, 0.1, 1.0, 0.05, 0.9, 'Controls word-choice diversity (nucleus sampling).'),
+      mp.isLocal ? paramSlider('Repeat penalty', 'repeatPenalty', cur.repeatPenalty, 1.0, 1.5, 0.05, 1.1, 'Higher values reduce repeated phrases on local Ollama models.') : null,
+      cur.customized ? el('div', { className: 'links' }, link('Reset model parameters to default', () => act('modelparams:reset'), { k: 'mp-reset' })) : null);
+  }
+
   function modelPage() {
     const on = state.providers.filter((p) => p.on);
     const usableProviders = on.filter((p) => p.models?.length);
@@ -874,11 +958,11 @@
       link('Inspect all models →', () => { ui.tabs.model = 'compat'; render(); }, { k: 'go-compat' })) : null;
     return [head, tabPanel('model-panel', t, ...(t === 'hybrid' ? [hybrid] : t === 'crew' ? [crew] : t === 'backups' ? [backups] : [group(null, 'Only verified, usable models from your connected API keys appear here.', null,
       select ?? emptyMsg,
-      effortRow('default', model, true),
+      state.modelParams?.current?.thinking === 'off' ? null : effortRow('default', model, true),
       filterSummary,
       toggle('Thinking models only', '', !!mc.thinkingOnly, () => act('thinking_filter'), 'default-thinking-only', 'Hides non-thinking, embedding, and image models from the Default picker. View hidden models in Compatibility.'),
       toggle('Low-VRAM GPU mode (4–6 GB)', '', state.lowVram !== false, () => act('lowvram'), 'model-lowvram', 'Keeps voice & STT on CPU and caps Ollama/local context to 6k tokens so 4–6 GB GPUs (e.g. RTX 3050) never overflow VRAM.'),
-      toggle('Lite mode', '', state.lite, () => act('lite'), 'lite', 'Lighter prompt and fewer tools for small or local models.'))]))];
+      toggle('Lite mode', '', state.lite, () => act('lite'), 'lite', 'Lighter prompt and fewer tools for small or local models.')), modelParamsCard()].filter(Boolean)))];
   }
   // Dedicated Universal & Custom Brain API section inside the AI Models tab (NVIDIA NIM nvapi-*, Groq, Together,
   // Mistral, Fireworks, Cerebras, Perplexity, OpenRouter, vLLM, llama.cpp, or ANY OpenAI-compatible API key!).
@@ -2773,6 +2857,8 @@
         s.secondBrain = { saved: { ...sbm.form }, using: { ...sbm.form }, missing: false, found: ['raw', 'context (wiki)', 'projects', 'skills'] };
         setTimeout(() => window.__panel({ kind: 'state', state: s }), 120);
       }
+      if (id === 'modelparams:reset' && s.modelParams) { s.modelParams.current = { thinking: 'auto', contextWindow: 0, balance: 'auto', temperature: null, topP: null, maxTokens: 0, repeatPenalty: null, customized: false }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
+      if (args.msg?.type === 'panel_model_params' && s.modelParams) { s.modelParams.current = { ...s.modelParams.current, ...args.msg.patch, customized: true }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 60); }
       if (id === 'lite') { s.lite = !s.lite; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'hybrid') { s.hybrid.on = !s.hybrid.on; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'backups') { s.fallbacks.on = !s.fallbacks.on; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }

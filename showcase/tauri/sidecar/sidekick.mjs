@@ -68,6 +68,7 @@ import { canCircle, canSnap, cleanMics, highlightChord, talkChords, hasHands, ha
 import { openAuth, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
 import { CLOUD_PRESETS, OLLAMA, connectLocal, contextNote, detectKeyProvider, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, upsertServer, withWindow } from './local.mjs';
 import { detectThinkingSupport, evaluateModel, nonChatReason, sortUsableModels } from './modelcompat.mjs';
+import { BALANCE_PRESETS, CONTEXT_CHOICES, MAX_TOKEN_CHOICES, THINKING_MODES, applyOllamaContext, getModelParams, patchModelParams, resolveModelRuntime } from './modelparams.mjs';
 import { activityLogs, buildReport, redact, reportDir, reportName, reveal, run, scrubConfig, tail } from './diagnostics.mjs';
 import { detailsText, explain } from './errors.mjs';
 import { aboutJarvis } from './about.mjs';
@@ -168,6 +169,7 @@ const DEFAULTS = {
   backups: false, // the master switch for backup models when one is at its limit or unavailable
   fallbacks: ['', ''], // backup models, in order, for when the default hits its usage limit (limits.mjs)
   efforts: {}, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
+  modelParams: {}, // per-model runtime tuning (`provider:model` → { thinking, contextWindow, balance, temperature, topP, maxTokens, repeatPenalty })
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
   onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, lowVram: true, wakeWord: false, setupVersion: 0, size: 'default', look: DEFAULT_LOOK, introDone: false,
   pixelStyle: 'squares', // 'squares' (pixelated squares) or 'dots' (pixelated LED dots)
@@ -579,6 +581,16 @@ async function measureLocal(id) {
   if (endpointId !== OLLAMA.id) {
     const note = contextNote(m.contextWindow, serverFor(servers(), id), config.lite);
     if (note && !local.warned.has(id)) { local.warned.add(id); say(note, 'concerned'); panelNote(note, true); }
+    return;
+  }
+  const userCtx = activeModelParams('local', id).contextWindow;
+  if (userCtx > 0) {
+    if (local.windows.get(id) !== userCtx) {
+      await applyOllamaContext(OLLAMA.baseUrl, raw, userCtx).catch(() => false);
+      local.windows.set(id, userCtx);
+      registerRuntimeModels([withWindow(m, userCtx)]);
+      logLine('local_context', { model: id, context: userCtx, custom: true });
+    }
     return;
   }
   if (local.windows.has(id)) return;
@@ -1184,8 +1196,14 @@ ${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${f
 };
 // Lite mode (#73, lite.mjs): a lighter agent for small and local models.
 const litePrompt = () => liteSystem({ name: lookName(), body: LOOK_BODY[config.look] ?? LOOK_BODY.jarvis, style: LOOK_STYLE[config.look], user: userName, version: VERSION, panel: PANEL, voice: VOICE_ON() });
+const activeModelParams = (provider = config.provider, model = config.model) => getModelParams(config.modelParams, provider, model);
+const isOllamaModel = (provider = config.provider, model = config.model) => provider === 'local' && parseLocalModelId(model ?? '')?.endpointId === OLLAMA.id;
 // The second brain's part (its path, how to use it, its AGENTS.md capped) goes last, so the rest stays the same.
-const system = () => (config.lite ? litePrompt() : stablePrompt()) + secondBrainBlock(brain());
+const system = () => {
+  const rt = resolveModelRuntime({ params: activeModelParams(), provider: config.provider, isOllama: isOllamaModel(), thinking: undefined, baseBudget: 6144 });
+  const styleBlock = rt.styleNote ? `\n${rt.styleNote}` : '';
+  return (config.lite ? litePrompt() : stablePrompt()) + styleBlock + secondBrainBlock(brain());
+};
 const LIVE_OPEN = '<live-state>', LIVE_CLOSE = '</live-state>';
 const stripLive = (text) => {
   if (typeof text !== 'string' || !text.startsWith(LIVE_OPEN)) return text;
@@ -1268,7 +1286,8 @@ const BUDGET_CAP = 120_000;
 const LOW_VRAM_BUDGET = 6_144; // Keeps Ollama/Gemma KV cache comfortably inside 4 GB–6 GB VRAM (e.g. RTX 3050).
 // Tokens per request: kept tight for a quick reply out loud. The ChatGPT plan has its own windows (accountId).
 let credsAccountId;
-const requestBudget = () => Math.min(config.lite ? LITE_BUDGET : isLocalLowVram() ? LOW_VRAM_BUDGET : BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
+const baseRequestBudget = () => Math.min(config.lite ? LITE_BUDGET : isLocalLowVram() ? LOW_VRAM_BUDGET : BUDGET_CAP, getContextWindow(config.model, { provider: config.provider, ...(agentRoute === 'api' && credsAccountId ? { accountId: credsAccountId } : {}) }) * 0.5);
+const requestBudget = () => resolveModelRuntime({ params: activeModelParams(), provider: config.provider, isOllama: isOllamaModel(), thinking: undefined, baseBudget: baseRequestBudget() }).budgetTokens;
 // Claude Code's session for this conversation, so a rebuilt agent continues it instead of starting over.
 let ccResume = null;
 const claudeCode = claudeCodeInstaller({
@@ -1337,6 +1356,8 @@ function makeAgent(cc) {
   const prior = forProvider(session?.messages ?? [], session?.provider, config.provider);
   if (session) { session.provider = config.provider; session.model = config.model; }
   agentRoute = cc ? 'claude-code' : 'api';
+  const slotThinking = thinkingFor(routed?.slot ?? 'default', config.provider, config.model);
+  const rt = resolveModelRuntime({ params: activeModelParams(), provider: config.provider, isOllama: isOllamaModel(), thinking: slotThinking, baseBudget: baseRequestBudget() });
   const common = {
     model: config.model,
     system: system(),
@@ -1350,7 +1371,7 @@ function makeAgent(cc) {
       touchFacts(lastFactIds);
       return out;
     },
-    thinking: thinkingFor(routed?.slot ?? 'default', config.provider, config.model),
+    thinking: rt.thinking,
     signal: controller.signal,
   };
   if (cc) {
@@ -1365,6 +1386,9 @@ function makeAgent(cc) {
   agent = new Agent({
     ...common,
     provider: config.provider,
+    ...(rt.temperature != null ? { temperature: rt.temperature } : {}),
+    ...(rt.maxTokens ? { maxTokens: rt.maxTokens } : {}),
+    ...(rt.providerOptions ? { providerOptions: rt.providerOptions } : {}),
     // One hour on Anthropic (falls back to 5 min elsewhere); the key keeps one conversation on one cache.
     cacheRetention: 'long',
     promptCacheKey: session?.id ? `jarvis-${session.id}` : undefined,
@@ -3041,6 +3065,19 @@ function panelState() {
     writeKeys: HOTKEYS_OK ? { value: keys().writeKey ? 'custom' : keys().write ? sortMods(keys().write).join('+') : 'off', custom: keys().writeKey ? keyWords(keys().writeKey) : null,
       pairs: writeChords(process.platform).filter((c) => !samePair(c, keys().talk)).map((c) => [sortMods(c).join('+'), pairWords(c)]) } : null,
     model: current ? { provider: config.provider, id: config.model, name: current.name, providerLabel: PROVIDER_LABELS[config.provider] ?? config.provider } : null,
+    modelParams: current ? {
+      spec: `${config.provider}:${config.model}`,
+      modelName: current.name,
+      isLocal: config.provider === 'local',
+      isOllama: isOllamaModel(),
+      detectedContext: getContextWindow(config.model, { provider: config.provider }) || 0,
+      effectiveBudget: requestBudget(),
+      current: activeModelParams(),
+      thinkingModes: THINKING_MODES,
+      contextChoices: CONTEXT_CHOICES,
+      maxTokenChoices: MAX_TOKEN_CHOICES,
+      balances: BALANCE_PRESETS.map(({ id, label }) => [id, label]),
+    } : null,
     providers: MENU_PROVIDERS.map((p) => {
       const meta = AUTH_PROVIDERS.find((x) => x.value === p);
       const on = !!signedIn.get(p);
@@ -3581,6 +3618,12 @@ async function onMenu(id, via) {
     config.lowVram = config.lowVram === false; saveConfig(); agentStale = true; menu();
     panelNote(config.lowVram ? 'Low-VRAM GPU mode ON (4–6 GB safe: CPU-only voice & STT + compact 6k local context).' : 'Low-VRAM GPU mode OFF.');
   }
+  else if (id === 'modelparams:reset') {
+    config.modelParams = patchModelParams(config.modelParams, config.provider, config.model, { reset: true });
+    if (isOllamaModel()) local.windows.delete(config.model);
+    saveConfig(); agent = null; menu();
+    panelNote(`Reset parameters for ${modelName(config.model)} to defaults.`);
+  }
   else if (id === 'notch_off' || id === 'notch_drop' || (id === 'notch_spread' && notchScreen)) { config.notch = id.slice(6); saveConfig(); notchUi(); voiceConfig(); menu(); }
   else if (id === 'actions') {
     config.allowActions = !config.allowActions; agents.setAllow(config.allowActions); saveConfig(); menu(); // live section picks this up
@@ -4069,6 +4112,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         panelNote(String(e?.message ?? e), true);
       }
     })();
+  } else if (m.type === 'panel_model_params' && m.patch && typeof m.patch === 'object') {
+    if (!config.provider || !config.model) return;
+    config.modelParams = patchModelParams(config.modelParams, config.provider, config.model, m.patch);
+    saveConfig();
+    agent = null;
+    const updated = activeModelParams();
+    if (isOllamaModel() && Object.hasOwn(m.patch, 'contextWindow')) {
+      const mid = config.model, raw = parseLocalModelId(mid)?.rawId, curM = getModel(mid);
+      if (updated.contextWindow > 0 && raw && curM) {
+        local.windows.set(mid, updated.contextWindow);
+        registerRuntimeModels([withWindow(curM, updated.contextWindow)]);
+        applyOllamaContext(OLLAMA.baseUrl, raw, updated.contextWindow).then((ok) => {
+          if (ok) logLine('local_context', { model: mid, context: updated.contextWindow, custom: true });
+        }).catch(() => {});
+      } else if (updated.contextWindow === 0) {
+        local.windows.delete(mid);
+      }
+    }
+    menu();
+    panelNote(`Updated parameters for ${modelName(config.model)}.`);
   } else if (m.type === 'panel_persona' && m.patch && typeof m.patch === 'object') {
     const lk = config.look ?? DEFAULT_LOOK;
     const clean = sanitizePersonaPatch(m.patch);

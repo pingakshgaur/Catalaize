@@ -502,6 +502,11 @@ html, body { height: 100%; background: var(--bg); }
   .effort-ticks span:not(:first-child):not(:last-child):not(.on) { visibility: hidden; }
 }
 .effort-hint { margin: 0; }
+.mp-slider-row { display: grid; gap: 4px; min-width: 0; }
+.mp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mp-right { display: inline-flex; align-items: center; gap: 8px; }
+.mp-val { font: 700 var(--t-small)/1.2 var(--mono); color: var(--accent); font-variant-numeric: tabular-nums; }
+.mp-ctx-row { margin-top: -2px; }
 
 /* Tooltip: a small LED-framed card against its control, dissolving in like the rows. */
 .tip {
