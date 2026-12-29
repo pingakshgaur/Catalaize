@@ -678,6 +678,9 @@
     else if (m.kind === 'live') onLive(m);
     else if (m.kind === 'list') Jarvis.ink?.reminders(m);
     else if (m.kind === 'front_window') Jarvis.sidebar?.front(m);
+    else if (m.kind === 'doc_scan') handleDocScan(m);
+    else if (m.kind === 'convo_listen') scheduleConvoListen(m);
+    else if (m.kind === 'convo_state' && !m.active) cancelConvoListen();
   };
 
   // ---------- Esc ----------
@@ -688,9 +691,11 @@
   // reminders card does while it shows (it goes by itself in a few seconds).
   // A voice turn counts too: on macOS the sidekick steps away while the mic is on and until the answer shows.
   // So does a Live call, open or being made: Esc hangs it up, the same hang-up as a tap of the talk chord.
-  const up = () => !!(liveOn || getAgent()?.visible || Jarvis.notch?.active || ask || Jarvis.panel?.isOpen || Jarvis.ink?.playing || Jarvis.ink?.loose || Jarvis.ink?.reminding || hearing || waveTurn || Jarvis.voiceOut?.playing());
+  const up = () => !!(liveOn || docScanEl || getAgent()?.visible || Jarvis.notch?.active || ask || Jarvis.panel?.isOpen || Jarvis.ink?.playing || Jarvis.ink?.loose || Jarvis.ink?.reminding || hearing || waveTurn || Jarvis.voiceOut?.playing());
   function onEsc() {
     dropAutoListen();
+    cancelConvoListen();
+    if (docScanEl) { hideDocScan(); send({ type: 'doc_scan_stop' }); return; }
     const a = getAgent();
     if (!a || !up()) return;
     if (ask) { finishAsk(null); return; }
@@ -848,7 +853,7 @@
         sr.continuous = !!continuous;
         sr.interimResults = true;
         sr.lang = resolveSrLang(lang);
-        let finalBuf = '';
+        let finalBuf = '', lastInterimAt = 0;
         sr.onresult = (ev) => {
           let interim = '', newlyFinal = '';
           for (let i = ev.resultIndex; i < ev.results.length; i++) {
@@ -857,7 +862,14 @@
             else interim += t;
           }
           const livePreview = (newlyFinal || interim).trim();
-          if (livePreview) onVoice({ type: 'partial', text: livePreview });
+          if (livePreview) {
+            onVoice({ type: 'partial', text: livePreview });
+            const nowMs = Date.now();
+            if (livePreview.length >= 10 && nowMs - lastInterimAt >= 180) {
+              lastInterimAt = nowMs;
+              send({ type: 'local_stt_interim', text: livePreview });
+            }
+          }
           if (continuous && newlyFinal.trim()) {
             const phrase = newlyFinal.trim();
             onVoice({ type: 'final', text: phrase });
@@ -994,6 +1006,61 @@
   function stopLocalMic() {
     if (micRec) micRec.stop();
     setTimeout(syncWakeWatcher, 450);
+  }
+  // ---------- Catalaize v3.2.1: Stay-With-Me Conversational Flow + Live Document Scan HUD ----------
+  let convoWaitTimer = 0, convoTimeoutTimer = 0;
+  function cancelConvoListen() {
+    clearTimeout(convoWaitTimer); convoWaitTimer = 0;
+    clearTimeout(convoTimeoutTimer); convoTimeoutTimer = 0;
+  }
+  function scheduleConvoListen(m) {
+    cancelConvoListen();
+    const waitStart = Date.now();
+    const tryOpen = () => {
+      if (micRec || liveOn || getAgent()?.parked) return;
+      // Wait smoothly until spoken voice finishes playing so the AI never hears itself
+      if (Jarvis.voiceOut?.playing?.() && Date.now() - waitStart < 25_000) {
+        convoWaitTimer = setTimeout(tryOpen, 220);
+        return;
+      }
+      const secs = Math.max(6, Math.min(20, Number(m.windowSecs) || 13));
+      const a = getAgent();
+      if (a && !a.visible) a.show({ summoned: true });
+      startLocalMic(m.mode || wakeCfg.sttMode, { continuous: false, autoSend: true, lang: m.lang || wakeCfg.lang });
+      convoTimeoutTimer = setTimeout(() => {
+        if (micRec && !micRec.continuous) stopLocalMic();
+      }, secs * 1000);
+    };
+    convoWaitTimer = setTimeout(tryOpen, 320);
+  }
+
+  let docScanEl = null;
+  function hideDocScan() {
+    if (docScanEl) { docScanEl.remove(); docScanEl = null; }
+  }
+  function handleDocScan(m) {
+    if (m.phase === 'done' || m.phase === 'stop') { hideDocScan(); return; }
+    if (!docScanEl) {
+      const box = document.createElement('div');
+      box.className = 'doc-scan-box';
+      box.innerHTML = '<div class="doc-scan-beam"></div><div class="doc-scan-hud"><span class="doc-scan-dot"></span><span class="doc-scan-txt"></span><span class="doc-scan-esc">ESC</span></div>';
+      document.body.appendChild(box);
+      docScanEl = box;
+      Jarvis.sfx?.play('scan');
+    }
+    const o = Jarvis.origin ?? { x: 0, y: 0 };
+    const b = Array.isArray(m.bounds) && m.bounds.length === 4
+      ? [Math.max(8, m.bounds[0] - o.x), Math.max(8, m.bounds[1] - o.y), Math.min(innerWidth - 16, m.bounds[2]), Math.min(innerHeight - 16, m.bounds[3])]
+      : [Math.round(innerWidth * 0.14), Math.round(innerHeight * 0.08), Math.round(innerWidth * 0.72), Math.round(innerHeight * 0.78)];
+    docScanEl.style.left = `${Math.round(b[0])}px`;
+    docScanEl.style.top = `${Math.round(b[1])}px`;
+    docScanEl.style.width = `${Math.max(240, Math.round(b[2]))}px`;
+    docScanEl.style.height = `${Math.max(180, Math.round(b[3]))}px`;
+    const txt = docScanEl.querySelector('.doc-scan-txt');
+    if (txt) {
+      const pg = m.page && m.totalPages ? `PAGE ${m.page}/${m.totalPages} · ` : '';
+      txt.textContent = `${pg}${m.finding || 'Scanning document…'}`;
+    }
   }
   function speakBrowserSapi(text, rate = 1, pitch = 1, voiceName = '') {
     try {

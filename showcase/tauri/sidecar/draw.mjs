@@ -12,7 +12,7 @@ export const TONES = ['accent', 'teal', 'amber', 'coral', 'lilac', 'sky', 'lime'
 // Marks on the real screen (they need a place on it), actions in apps, and cards drawn on calm space.
 export const SCREEN = ['point', 'target', 'hover', 'ring', 'frame', 'underline', 'strike', 'check', 'cross', 'connect', 'trace', 'num', 'label', 'write', 'scroll', 'spotlight', 'highlight', 'line', 'curve', 'arrow', 'circle', 'rect'];
 export const ACTIONS = ['emote', 'sfx', 'type', 'copy', 'open', 'handoff', 'button'];
-export const CARDS = ['card', 'note', 'list', 'mindmap', 'clip', 'sources', 'photo', 'graph', 'legend', 'timeline', 'molecule', 'model', 'flow', 'table', 'bars', 'map', 'math', 'geometry', 'quiz', 'ticket', 'medal'];
+export const CARDS = ['card', 'note', 'list', 'mindmap', 'clip', 'sources', 'photo', 'graph', 'legend', 'timeline', 'molecule', 'model', 'flow', 'table', 'bars', 'pie', 'map', 'math', 'geometry', 'quiz', 'ticket', 'medal'];
 export const KINDS = [...SCREEN, ...ACTIONS, ...CARDS];
 // Drawn from a list of points (screenshot pixels) instead of one place.
 const PATHS = new Set(['trace', 'line', 'curve', 'arrow']);
@@ -60,6 +60,7 @@ const Mark = z.object({
   columns: z.array(z.string().max(30)).max(LIMITS.columns).optional(),
   rows: z.array(z.array(z.string().max(80)).max(LIMITS.columns)).max(LIMITS.rows).optional(),
   bars: z.array(z.object({ label: z.string().min(1).max(30), value: num, tone: z.enum(TONES).optional() })).max(LIMITS.bars).optional(),
+  slices: z.array(z.object({ label: z.string().min(1).max(30), value: num, tone: z.enum(TONES).optional() })).max(10).optional(),
   unit: z.string().max(12).optional(),
   labels: z.array(z.object({ text: z.string().min(1).max(30), x: num, y: num })).max(LIMITS.labels).optional(),
   region: z.string().max(80).optional(),
@@ -194,6 +195,12 @@ const CHECKS = {
     const out = [];
     m.bars.forEach((b, k) => { if (!Number.isFinite(b.value) || b.value < 0) out.push(`bar ${k + 1} ("${b.label}"): value must be 0 or more (for values below zero use graph).`); });
     if (!out.length && !m.bars.some((b) => b.value > 0)) out.push('every value is 0; at least one bar needs a value above 0.');
+    return out;
+  },
+  pie(m) {
+    if (!m.slices?.length || m.slices.length < 2) return ['needs slices (at least 2, each {label, value}).'];
+    const out = [];
+    m.slices.forEach((s, k) => { if (!Number.isFinite(s.value) || s.value <= 0) out.push(`slice ${k + 1} ("${s.label}"): value must be above 0.`); });
     return out;
   },
   labels(m) {

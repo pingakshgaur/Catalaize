@@ -10,7 +10,7 @@ const TOOL_GROUPS = [
   },
   {
     name: 'draw',
-    re: /\b(draw|sketch|diagram|chart|graph|visuali[sz]e|animate|3d|2d|flowchart|mindmap|timeline|molecule|circle|highlight|point\s+to|mark|annotate|walkthrough|show\s+me\s+where|explain|compare|how\s+does|quiz|test\s+me)\b/i,
+    re: /\b(draw|sketch|diagram|chart|graph|visuali[sz]e|animate|3d|2d|flowchart|mindmap|timeline|molecule|circle|highlight|point\s+to|mark|annotate|walkthrough|show\s+me\s+where|explain|compare|how\s+does|quiz|test\s+me|pie\s*chart|scatter\s*plot|histogram|bar\s*chart|plot|sin|cos|tan|matrix|tree|nodes?|edges?|vertex)\b/i,
     tools: ['draw', 'see_photo', 'take_screenshot', 'read_window'],
   },
   {
@@ -25,8 +25,8 @@ const TOOL_GROUPS = [
   },
   {
     name: 'files_cmd',
-    re: /\b(file|folder|directory|desktop|downloads|documents|read|write|edit|save|create|delete|rename|code|script|run|command|terminal|powershell|cmd|bash|npm|git|python|node|pdf|csv|json|note|second\s+brain)\b/i,
-    tools: ['read_file', 'list_files', 'search_files', 'write_file', 'run_command', 'open'],
+    re: /\b(file|folder|directory|desktop|downloads|documents|read|write|edit|save|create|delete|rename|code|script|run|command|terminal|powershell|cmd|bash|npm|git|python|node|pdf|docx|word|ppt|pptx|powerpoint|slide|excel|xlsx|sheet|google\s+sheets?|spreadsheet|cell|csv|tsv|json|md|markdown|note|second\s+brain|scan)\b/i,
+    tools: ['read_file', 'read_any_document', 'scan_document', 'fill_sheet_cells', 'list_files', 'search_files', 'write_file', 'run_command', 'take_screenshot', 'read_window', 'act_in_app', 'open'],
   },
   {
     name: 'memory_jobs',

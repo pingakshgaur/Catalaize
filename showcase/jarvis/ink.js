@@ -1108,6 +1108,7 @@
     },
     table: (m) => drawTable(m),
     bars: (m) => drawBars(m),
+    pie: (m) => drawPie(m),
     flow: (m) => drawFlow(m),
     math: (m) => drawMath(m),
     geometry: (m) => drawGeometry(m),
@@ -1345,6 +1346,58 @@
     const [x, y] = [markBox(c)[0] + 4, markBox(c)[1] + 4 + 26];
     await trace(axis.map(([px, py]) => [px + x, py + y]), 0.4, (e) => (ax = e));
     sfx('blip'); touch(1 + bars.length * 0.08);
+  }
+  async function drawPie(m) {
+    const slices = (m.slices ?? []).filter((s) => Number(s.value) > 0);
+    if (!slices.length) return;
+    const total = slices.reduce((a, s) => a + Number(s.value), 0) || 1;
+    const palette = ['accent', 'teal', 'amber', 'coral', 'lilac', 'sky', 'lime', 'red'];
+    const r = 68, cx = 96, cy = 96, legX = 186;
+    const rowH = 22, legH = slices.length * rowH;
+    const h = 26 + Math.max(194, legH + 28), w = 376;
+    await card(m, w, h, function (b, l, t, x, y, age) {
+      const sweep = reduced() ? 1 : ease(clamp(age / 0.85, 0, 1));
+      if (sweep < 1) touch(0.1);
+      let ang = -Math.PI / 2;
+      const maxAng = -Math.PI / 2 + Math.PI * 2 * sweep;
+      slices.forEach((s, i) => {
+        const frac = Number(s.value) / total;
+        const next = ang + frac * Math.PI * 2;
+        const drawEnd = Math.min(next, maxAng);
+        const col = tone(s.tone || palette[i % palette.length]);
+        if (drawEnd > ang + 0.004) {
+          b.beginPath();
+          b.moveTo(x + cx, y + cy);
+          b.arc(x + cx, y + cy, r, ang, drawEnd);
+          b.closePath();
+          b.fillStyle = col;
+          b.fill();
+          b.strokeStyle = INKDARK;
+          b.lineWidth = 2;
+          b.stroke();
+        }
+        ang = next;
+        // Legend row with swatch, label & percentage
+        const a = age - 0.18 - i * 0.07;
+        if (a > 0) {
+          const ly = y + 20 + i * rowH;
+          b.fillStyle = col;
+          b.fillRect(x + legX, ly + 2, 10, 10);
+          const pct = `${Math.round(frac * 100)}%`;
+          typed(b, ellipsize(s.label, 118, TD), x + legX + 16, ly + 11, TD, TEXT, a / 0.3);
+          typed(b, pct, x + w - 16, ly + 11, TD1, DIM, a / 0.3, { anchor: 'end' });
+        }
+      });
+      // Crisp dark inner donut core for futuristic Catalaize look
+      b.beginPath();
+      b.arc(x + cx, y + cy, r * 0.44, 0, Math.PI * 2);
+      b.fillStyle = INKDARK;
+      b.fill();
+      if (sweep >= 0.98) {
+        typed(b, fmtValue(total), x + cx, y + cy + 4, `700 13px ${MONO}`, TEXT, 1, { anchor: 'middle' });
+      }
+    }, { title: m.title || 'pie chart' });
+    sfx('blip'); touch(1.1);
   }
 
   // ---------------------------------------------------------------- flow diagrams

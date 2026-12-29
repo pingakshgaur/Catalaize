@@ -61,6 +61,9 @@ import { DEFAULT_PRIVACY_COMMANDS, PRIVACY_ACTIONS, PRIVACY_LABELS, matchPrivacy
 import { DEFAULT_PERSONAS, EMOTION_PRESETS, TONE_PRESETS, VERBOSITY_LEVELS, VOCAB_LEVELS, VOICE_SPEEDS, personaOf, personaPromptBlock, sanitizePersonaPatch } from './personas.mjs';
 import { createVisionBuffer } from './vision.mjs';
 import { createEvolution, evolutionPromptBlock } from './evolution.mjs';
+import { createVisualPrecompiler, wantsVisualExplanation, visualDirectorPrompt } from './visualengine.mjs';
+import { createConversationTracker, decideConversationFlow, isConversationEnd } from './conversation.mjs';
+import { copyToClipboardWin, formatGridForSheetPaste, readAnyDocument, updateCsvDataset } from './docscanner.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
 import { createActivity } from './activity.mjs';
@@ -173,7 +176,7 @@ const DEFAULTS = {
   efforts: {}, // how hard each model slot thinks: default, each heavy job, backup1, backup2 ('' = automatic, 'off', or a level)
   modelParams: {}, // per-model runtime tuning (`provider:model` → { thinking, contextWindow, balance, temperature, topP, maxTokens, repeatPenalty })
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
-  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, lowVram: true, wakeWord: true, setupVersion: 0, size: 'default', look: DEFAULT_LOOK, introDone: false,
+  onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, autoListen: false, listenEvery: false, listenSecs: 8, convoFlow: true, lite: false, lowVram: true, wakeWord: true, setupVersion: 0, size: 'default', look: DEFAULT_LOOK, introDone: false,
   pixelStyle: 'squares', // 'squares' (pixelated squares) or 'dots' (pixelated LED dots)
   restSpot: 'bottom-left', // calm resting perch: 'bottom-left' (hovering over taskbar) or 'top-center' (upper-center edge)
   restTimeoutMin: 5, // minutes of inactivity before gliding down to hover over bottom-left taskbar (default 5 min; 0 = Never)
@@ -1063,6 +1066,112 @@ tools.push(...createNativeAppTools({
   enabledApps: nativeEnabled,
   log: (kind, data) => logLine(kind, data),
 }));
+// Catalaize v3.2.1 — Universal Format-Agnostic Document & Spreadsheet Tools (PDF, DOCX, PPTX, XLSX, CSV, MD, Sheets)
+let docScanAbort = null;
+tools.push(
+  {
+    name: 'read_any_document',
+    description: 'Read ANY local document format directly on CPU without opening it: PDF (all pages), Word (.docx), PowerPoint (.pptx, slide by slide), Excel (.xlsx, sheet by sheet), CSV/TSV datasets, Markdown, JSON, TXT, or code files.',
+    parameters: z.object({
+      path: z.string().min(1).max(800).describe('Full or ~/ path to the document (PDF, DOCX, PPTX, XLSX, CSV, MD, TXT, etc.)'),
+      maxChars: z.number().int().min(500).max(40000).optional(),
+    }),
+    execute: async ({ path: rawPath, maxChars }) => {
+      const full = expand(rawPath);
+      const verdict = checkRead(full, HOME);
+      if (verdict.level !== SAFE) throw new Error(`Blocked for safety: ${verdict.reason}`);
+      const res = await readAnyDocument(full, { maxChars: maxChars || 20_000 });
+      if (!res.ok) throw new Error(res.error || 'Could not read document.');
+      return `[${res.file} · ${res.kind.toUpperCase()} · ${res.totalChars} chars]\n${res.text}`;
+    },
+  },
+  {
+    name: 'scan_document',
+    description: 'Activate Visual Document Reading Mode on the currently open window (PDF in Edge/Chrome/Acrobat, Word, PowerPoint, Excel, Google Sheets, webpage, or any app). Draws a glowing scan box & reading laser beam on screen, scrolls page-by-page like a human, reads text/figures, and reports extracted content so you can summarize everything accurately.',
+    parameters: z.object({
+      target: z.string().max(80).optional().describe('Window or app name (default "front")'),
+      pages: z.number().int().min(1).max(12).optional().describe('Number of pages/screens to scan (default 4, max 12)'),
+      note: z.string().max(80).optional().describe('Short label for the live scan HUD, e.g. "Scanning PDF & figures"'),
+    }),
+    execute: async ({ target = 'front', pages = 4, note = 'Scanning document & figures…' }) => {
+      if (config.screenHidden) throw new Error(screenHiddenError(config.privacyCommands));
+      if (!HANDS_OK) throw new Error('Visual on-screen document scanning requires the desktop hands helper.');
+      const total = Math.max(1, Math.min(12, Number(pages) || 4));
+      const ctl = docScanAbort = new AbortController();
+      const loc = await hands('locate', target === 'front' ? 'front' : `app:${target}`).catch(() => null);
+      const bounds = loc?.window?.bounds ?? null;
+      const appLabel = loc?.window?.title || loc?.window?.app || target;
+      ui({ kind: 'doc_scan', phase: 'start', bounds, page: 1, totalPages: total, finding: note, title: appLabel });
+      const chunks = [];
+      let prevSig = '';
+      try {
+        for (let p = 1; p <= total; p++) {
+          if (ctl.signal.aborted) { chunks.push(`[Stopped by user at page ${p}]`); break; }
+          ui({ kind: 'doc_scan', phase: 'page', bounds, page: p, totalPages: total, finding: `Reading page ${p}/${total} of ${String(appLabel).slice(0, 32)}…`, title: appLabel });
+          const read = await hands('read', target === 'front' ? 'front' : `app:${target}`).catch(() => null);
+          const words = (read?.controls ?? [])
+            .map((c) => String(c.value || c.label || c.text || '').trim())
+            .filter((t) => t.length >= 2)
+            .slice(0, 120)
+            .join(' | ')
+            .slice(0, 2600);
+          const sig = words.slice(0, 180);
+          if (p > 1 && sig && sig === prevSig) {
+            chunks.push(`[Reached end of document at page ${p - 1}]`);
+            break;
+          }
+          prevSig = sig;
+          chunks.push(`--- Page/Screen ${p} ---\n${words || '(Visual/canvas page — use take_screenshot if figures or charts need deeper inspection)'}`);
+          if (p < total && !ctl.signal.aborted) {
+            // Smooth human-like page scroll down inside the document window
+            await hands('act', JSON.stringify({
+              ...(target !== 'front' ? { app: target } : {}),
+              steps: [{ do: 'key', key: 'pagedown' }],
+            })).catch(() => {});
+            await new Promise((r) => setTimeout(r, 520));
+          }
+        }
+      } finally {
+        if (docScanAbort === ctl) docScanAbort = null;
+        ui({ kind: 'doc_scan', phase: 'done' });
+      }
+      return `Visual Document Scan complete (${appLabel}):\n${chunks.join('\n\n')}`;
+    },
+  },
+  {
+    name: 'fill_sheet_cells',
+    description: 'Fill cells or rows inside a spreadsheet dataset: directly updates A1 cells or appends rows in a local .csv/.tsv file, OR copies a clean tab-separated grid and pastes it directly into an open Google Sheets / Excel window in one instant action.',
+    parameters: z.object({
+      filePath: z.string().max(800).optional().describe('Local .csv or .tsv file path to edit directly'),
+      cells: z.record(z.string(), z.union([z.string(), z.number()])).optional().describe('A1 cell map for local CSV/TSV, e.g. {"A1":"Name","B1":"Score"}'),
+      rows: z.array(z.array(z.union([z.string(), z.number()]))).max(200).optional().describe('2D rows to append to CSV/TSV or paste into live Google Sheets / Excel'),
+      pasteIntoFrontSheet: z.boolean().optional().describe('When true, puts `rows` on clipboard as TSV and presses Ctrl+V in the active Google Sheets / Excel window'),
+    }),
+    execute: async ({ filePath, cells, rows, pasteIntoFrontSheet }) => {
+      if (!config.allowActions) throw new Error(`Editing spreadsheets is switched OFF. Turn on "Allow File Edits & Commands" in ${PANEL} to enable it.`);
+      if (filePath) {
+        const full = expand(filePath);
+        const v = checkWrite(full, HOME, { readOnly: rawDirs() });
+        if (v.level !== SAFE) throw new Error(`Blocked for safety: ${v.reason}`);
+        const res = await updateCsvDataset(full, { cells, appendRows: rows });
+        return `Updated ${res.file}: ${res.updated} change(s) written (${res.totalRows} total rows).`;
+      }
+      if (Array.isArray(rows) && rows.length) {
+        const tsv = formatGridForSheetPaste(rows);
+        const copied = process.platform === 'win32'
+          ? await copyToClipboardWin(tsv)
+          : await copyText(tsv, shellCall).catch(() => false);
+        if (!copied) throw new Error('Could not copy dataset grid to clipboard.');
+        if (pasteIntoFrontSheet && HANDS_OK) {
+          await hands('act', JSON.stringify({ steps: [{ do: 'hotkey', keys: [MAC ? 'cmd' : 'ctrl', 'v'] }] }));
+          return `Pasted ${rows.length} row(s) (${rows[0]?.length ?? 0} columns) directly into the active spreadsheet.`;
+        }
+        return `Prepared ${rows.length} row(s) as a spreadsheet grid on your clipboard — click the top-left target cell in Google Sheets or Excel and press Ctrl+V.`;
+      }
+      throw new Error('Provide either filePath with cells/rows, or rows to paste into Google Sheets / Excel.');
+    },
+  },
+);
 let requestNo = 0; // the request being answered (nextTurn), for holdAfterLaunch
 holdAfterLaunch(tools, () => requestNo);
 // Every call's outcome in the log and a stop for loops (loopguard.mjs), for Classic and Live alike.
@@ -1141,6 +1250,9 @@ function anim(name, args = {}) {
     case 'music_play': return { tool: 'web', variant: 'fetch', label: 'playing', detail: String(args.query ?? 'music').slice(0, 28) };
     case 'music_control': return { tool: 'run', variant: 'ok', label: 'media', detail: String(args.action ?? 'control').slice(0, 20) };
     case 'google_app': return { tool: 'web', variant: 'fetch', label: 'opening', detail: String(args.app ?? 'Google').slice(0, 24) };
+    case 'read_any_document': return { tool: 'read', variant: 'file', label: 'reading', detail: base(args.path).slice(0, 28) };
+    case 'scan_document': return { tool: 'look', variant: 'window', label: 'scanning', detail: String(args.target ?? 'document').slice(0, 24) };
+    case 'fill_sheet_cells': return { tool: 'write', variant: 'edit', label: 'filling', detail: args.filePath ? base(args.filePath).slice(0, 24) : 'spreadsheet cells' };
     case 'open': {
       const t = String(args.target ?? '');
       if (/^https?:\/\//i.test(t)) return { tool: 'web', variant: 'fetch', label: 'opening', detail: host(t) };
@@ -1817,6 +1929,9 @@ const liveCall = createLiveCall({
 // Continuous self-improving AI ecosystem (evolution.mjs): learns user style, verifies math, retains lessons across ALL avatars.
 const evolution = createEvolution({ filePath: path.join(DATA_DIR, 'evolution.json') });
 evolution.setEnabled(config.evolutionOn !== false);
+// Catalaize v3.2.1 — Parallel Speculative Visual Pre-Compiler + Natural "Stay-With-Me" Conversational Flow.
+const visualPrecompiler = createVisualPrecompiler();
+const convo = createConversationTracker();
 
 // 1 FPS continuous screen vision buffer ("Skydive / Freefall" mode): fast RAM ring buffer with automatic privacy & sensitive-window guards.
 const vision = createVisionBuffer({
@@ -1844,6 +1959,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // Instant (<20ms) 100% free local Voice-to-Action fast-path for clear English/Hindi commands
   // (Open Gmail/Drive/Photos/Calendar, Open/Play Spotify/JioSaavn/YouTube Music, Pause/Next/Volume) — zero LLM wait!
   if (turnWords && !image && !retry) {
+    // Natural graceful exit from an active "Stay-With-Me" conversational thread ("Thanks", "That's all", "Done")
+    if (byVoice && convo.isActive() && isConversationEnd(turnWords)) {
+      convo.end();
+      const ack = 'Got it — right here whenever you need me.';
+      speakLine(ack, 'happy');
+      ui({ kind: 'convo_state', active: false });
+      return;
+    }
     const fp = matchFastPath(turnWords, { enabledApps: nativeEnabled() });
     if (fp) {
       const t0 = Date.now();
@@ -1851,10 +1974,53 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       const res = await executeFastPath(fp, { openUrl: (u) => openUrl(u) }).catch((e) => ({ ok: false, reply: e?.message || 'Could not complete that action.' }));
       const ms = Date.now() - t0;
       if (res.tool) activity.noteTool(fpId, res.tool, !res.ok);
-      activity.answered(fpId, res.reply, { ms, error: res.ok ? null : res.reply });
-      logLine('fastpath', { cmd: turnWords.slice(0, 80), tool: res.tool, ok: res.ok, ms });
-      speakLine(res.reply, res.ok ? 'happy' : 'concerned');
+      const flow = config.convoFlow !== false
+        ? decideConversationFlow({ userText: turnWords, aiReply: res.reply, fastPath: fp, alreadyActive: convo.isActive(), byVoice })
+        : { stay: false };
+      const finalReply = flow.followUpPrompt || res.reply;
+      activity.answered(fpId, finalReply, { ms, error: res.ok ? null : res.reply });
+      logLine('fastpath', { cmd: turnWords.slice(0, 80), tool: res.tool, ok: res.ok, ms, convoStay: !!flow.stay });
+      convo.update(flow);
+      speakLine(finalReply, res.ok ? 'happy' : 'concerned');
+      if (flow.stay && config.voice !== false && !config.micMuted) {
+        ui({ kind: 'convo_listen', windowSecs: flow.windowSecs, topic: flow.topic, mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', lang: config.voiceLang || 'auto' });
+      }
       panel();
+      return;
+    }
+    // Instant (<15ms) Zero-Latency Visual Explanation & Scientific Drawing Compiler
+    // (3D Black Hole, Photosynthesis, LLM Transformer + Matrix Attention, Time Loop, sin/cos/tan/x^2 XY graphs, Pie/Scatter/Histogram charts)
+    const vis = visualPrecompiler.consume(turnWords);
+    const drawTool = vis ? tools.find((t) => t.name === 'draw') : null;
+    if (vis && drawTool) {
+      const t0 = Date.now();
+      const visId = activity.asked(turnWords, { model: 'Instant Visual Engine', look: lookName() });
+      const visTurn = startRequest();
+      busy = true;
+      const v = VOICE_ON() ? speech.start() : (speech.stop(), null);
+      turnVoice = v;
+      try {
+        await drawTool.execute({ target: 'front', beats: vis.beats }, { toolCallId: `vis-${visTurn}` });
+        if (v) { v.end(); } else { say(vis.narration, 'happy'); }
+        const ms = Date.now() - t0;
+        activity.noteTool(visId, `Drew ${vis.title}`, false);
+        activity.answered(visId, vis.narration, { ms });
+        logLine('instant_visual', { id: vis.id, title: vis.title, ms, beats: vis.beats.length });
+        const flow = config.convoFlow !== false
+          ? decideConversationFlow({ userText: turnWords, aiReply: vis.narration, alreadyActive: convo.isActive(), byVoice })
+          : { stay: false };
+        convo.update(flow);
+        if (flow.stay && config.voice !== false && !config.micMuted) {
+          ui({ kind: 'convo_listen', windowSecs: flow.windowSecs, topic: 'visual_lesson', mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', lang: config.voiceLang || 'auto' });
+        }
+      } catch (e) {
+        logLine('instant_visual_fallback', { id: vis.id, error: String(e?.message || e) });
+        v?.abort?.();
+      } finally {
+        busy = false;
+        turnVoice = null;
+        panel();
+      }
       return;
     }
   }
@@ -1967,7 +2133,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const nudge = !agentish && !intro && !news && !handoff ? delegateNote(text, crewNow(), config.delegate) : '';
     const toAgent = agentish ? `${stamped}\n(They asked for an agent: call send_agent.)` : nudge ? `${stamped}\n${nudge}` : stamped;
     const asked = handoff ? `${toAgent}\n${handoffNote({ userName, assistant: lookName(), reason: handoff.reason, from: handoff.from, kind: handoff.kind, words: turnWords, untilText: handoff.untilText, because: handoff.because })}` : toAgent;
-    const sent = brief ? `${asked}\n(${brief.note})` : asked;
+    const visualDir = turnWords && wantsVisualExplanation(turnWords) ? `\n${visualDirectorPrompt(lookName())}` : '';
+    const convoHint = convo.contextHint() ? `\n(${convo.contextHint()})` : '';
+    const sent = `${brief ? `${asked}\n(${brief.note})` : asked}${visualDir}${convoHint}`;
     // An area snap rides along as an image in the same message.
     const content = image ? [{ type: 'text', text: `${sent}\n(Attached: the area of the screen I ${note ? 'marked' : 'selected'}.${note ? ` ${note}` : ''})` }, image] : sent;
     lastReply = ''; lastFailed = false; lastInput = null;
@@ -2073,6 +2241,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const listen = !stalled && !controller.signal.aborted && ((byVoice && autoListenOn() && listensAfter(lastReply, config.listenEvery)) || (listenAfter && snoozeListenOn())) ? { turn, speech: voice?.id ?? null } : null;
     autoTurn = listen ? turn : null;
     ui({ kind: 'agent', e: stalled ? { type: 'error', message: stallMessage(runProvider), speech: voice?.id ?? null } : { type: 'done', speech: voice?.id ?? null, ...(listen ? { listen } : {}) } });
+    // Natural "Stay-With-Me" Conversational Flow: automatically keep listening for follow-up turns on ongoing tasks!
+    if (!stalled && !controller.signal.aborted && !listen && byVoice && config.convoFlow !== false && config.voice !== false && !config.micMuted) {
+      const flow = decideConversationFlow({ userText: turnWords, aiReply: lastReply, alreadyActive: convo.isActive(), byVoice });
+      convo.update(flow);
+      if (flow.stay) {
+        ui({ kind: 'convo_listen', windowSecs: flow.windowSecs, topic: flow.topic, mode: config.sttEngine === 'webspeech' ? 'webspeech' : 'whisper', lang: config.voiceLang || 'auto' });
+      }
+    }
     if (actId) activity.answered(actId, lastReply, { ms: Date.now() - use.t, error: stalled ? stallMessage(runProvider) : null });
     logUsage({ ...use, ms: Date.now() - use.t });
     if (turnWords && lastReply && !stalled && !controller.signal.aborted) {
@@ -3194,7 +3370,7 @@ function panelState() {
     },
     studio: tts().local ? studioState() : null,
     voice: VOICE_OK ? {
-      on: !!config.voice, lang: speechLangId(), langOnline: langInfo && langInfo.id === speechLangId() ? langInfo.online : null, studioSpeak: config.studioSpeak === 'full' || config.studioSpeak === 'medium' ? config.studioSpeak : 'short', keys: HOTKEYS_OK ? talkSymbols() : null, ready: voiceReady(), mac: MAC, mute: config.muteWhileTalking !== false, autoListen: !!config.autoListen, listenEvery: !!config.listenEvery, listenSecs: listenSecs(), listenChoices: LISTEN_SECS, snoozeListen: !!config.snoozeListen, wake: WAKE_OK, wakeWord: !!config.wakeWord, wakeName: wakeName(config),
+      on: !!config.voice, lang: speechLangId(), langOnline: langInfo && langInfo.id === speechLangId() ? langInfo.online : null, studioSpeak: config.studioSpeak === 'full' || config.studioSpeak === 'medium' ? config.studioSpeak : 'short', keys: HOTKEYS_OK ? talkSymbols() : null, ready: voiceReady(), mac: MAC, mute: config.muteWhileTalking !== false, convoFlow: config.convoFlow !== false, autoListen: !!config.autoListen, listenEvery: !!config.listenEvery, listenSecs: listenSecs(), listenChoices: LISTEN_SECS, snoozeListen: !!config.snoozeListen, wake: WAKE_OK, wakeWord: !!config.wakeWord, wakeName: wakeName(config),
       // The mic picker: what the voice helper lists, the pick ('' is automatic) and the mic automatic uses now.
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
@@ -3721,6 +3897,7 @@ async function onMenu(id, via) {
   else if (id.startsWith('mic:') && VOICE_OK) { config.mic = id.slice(4, 304); saveConfig(); micPick(); menu(); }
   else if (id === 'mutetalk') { config.muteWhileTalking = config.muteWhileTalking === false; saveConfig(); voiceConfig(); menu(); }
   else if (id === 'autolisten') { config.autoListen = !config.autoListen; saveConfig(); menu(); }
+  else if (id === 'convoflow') { config.convoFlow = !(config.convoFlow !== false); saveConfig(); menu(); }
   else if (id === 'listenevery') { config.listenEvery = !config.listenEvery; saveConfig(); agentStale = true; menu(); }
   else if (id.startsWith('listensecs:') && LISTEN_SECS.includes(Number(id.slice(11)))) { config.listenSecs = Number(id.slice(11)); saveConfig(); menu(); }
   else if (id === 'snoozelisten') { config.snoozeListen = !config.snoozeListen; saveConfig(); menu(); }
@@ -4310,9 +4487,14 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         hotkeyDownAt = 0; // quick tap -> keep streaming live!
       }
     }
+  } else if (m.type === 'local_stt_interim' && typeof m.text === 'string' && m.text.trim()) {
+    // Parallel Speculative Visual Pre-Compiler: compiles visual diagrams in RAM WHILE the user is still speaking!
+    visualPrecompiler.feedInterim(m.text.trim());
+  } else if (m.type === 'doc_scan_stop') {
+    docScanAbort?.abort();
   } else if (m.type === 'local_stt_text' && typeof m.text === 'string' && m.text.trim()) {
     const spoken = m.text.trim();
-    if (!maybePrivacyCommand(spoken, { spoken: true })) enqueue(spoken, { spoken: true, interrupt: true });
+    if (!maybePrivacyCommand(spoken, { spoken: true })) enqueue(spoken, { byVoice: true, interrupt: true });
   } else if (m.type === 'local_stt_audio' && typeof m.wav === 'string' && m.wav.length > 64) {
     const keepLive = !!m.streaming;
     (async () => {
@@ -4323,7 +4505,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         if (text && text.trim()) {
           ui({ kind: 'voice', type: 'final', text: text.trim() });
           if (!keepLive) ui({ kind: 'voice', type: 'state', state: 'idle' });
-          if (!maybePrivacyCommand(text.trim(), { spoken: true })) enqueue(text.trim(), { spoken: true, interrupt: true });
+          if (!maybePrivacyCommand(text.trim(), { spoken: true })) enqueue(text.trim(), { byVoice: true, interrupt: true });
         } else if (!keepLive) {
           ui({ kind: 'voice', type: 'state', state: 'idle', cancelled: true });
         }

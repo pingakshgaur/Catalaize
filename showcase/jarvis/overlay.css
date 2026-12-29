@@ -206,6 +206,61 @@
   0%, 100% { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72), 0 0 10px rgba(var(--accent-rgb, 255, 214, 68), 0.28); }
   50% { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72), 0 0 20px rgba(var(--accent-rgb, 255, 214, 68), 0.62); }
 }
+/* Catalaize v3.2.1 — Visual Document & PDF Reading Mode Scan Frame + Laser Beam HUD */
+.doc-scan-box {
+  position: fixed;
+  z-index: 19;
+  pointer-events: none;
+  border: 2px solid var(--accent, #ffd644);
+  box-shadow: inset 0 0 28px rgba(var(--accent-rgb, 255, 214, 68), 0.16), 0 0 22px rgba(var(--accent-rgb, 255, 214, 68), 0.32);
+  overflow: hidden;
+  border-radius: 6px;
+}
+.doc-scan-beam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: linear-gradient(90deg, transparent, var(--accent, #ffd644), #ffffff, var(--accent, #ffd644), transparent);
+  box-shadow: 0 0 18px 4px rgba(var(--accent-rgb, 255, 214, 68), 0.55);
+  animation: doc-scan-sweep 2.2s ease-in-out infinite;
+}
+.doc-scan-hud {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px;
+  background: rgba(14, 14, 20, 0.94);
+  border: 1px solid rgba(var(--accent-rgb, 255, 214, 68), 0.65);
+  color: #f4f4f6;
+  font: 700 11px/1.2 "Martian Mono", ui-monospace, monospace;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+}
+.doc-scan-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent, #ffd644);
+  box-shadow: 0 0 8px var(--accent, #ffd644);
+  animation: orb-upd-glow 1.1s ease-in-out infinite;
+}
+.doc-scan-esc {
+  padding: 1px 5px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #b0b0be;
+  font-size: 9.5px;
+}
+@keyframes doc-scan-sweep {
+  0% { top: 4%; opacity: 0.85; }
+  50% { top: 92%; opacity: 1; }
+  100% { top: 4%; opacity: 0.85; }
+}
 @media (prefers-reduced-motion: reduce) { .ab, .ab.on { transition: none; } }
 @media (forced-colors: active) {
   .ab { clip-path: none; padding: 0; border: 2px solid CanvasText; }

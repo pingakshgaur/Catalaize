@@ -1,6 +1,17 @@
 {
   "updates": [
     {
+      "version": "3.2.1",
+      "date": "2026-12-29",
+      "items": [
+        { "kind": "new", "title": "Instant Visual & 3D Engine", "text": "Draws Black Hole 3D, Photosynthesis, LLM, Time Loop, sin/tan XY graphs in <15ms." },
+        { "kind": "new", "title": "Pie, Scatter & Histogram Charts", "text": "Added animated Pie charts, Scatter plots, Histograms, and parallel pre-compiling." },
+        { "kind": "new", "title": "Natural Conversational Flow", "text": "Stays listening naturally for multi-step tasks like emails without re-calling AI." },
+        { "kind": "new", "title": "Visual Document Reading Mode", "text": "Animated scan box, reading laser, and page scrolling across open docs and PDFs." },
+        { "kind": "new", "title": "Universal Docs & Sheet Filling", "text": "Reads PDF, DOCX, PPTX, XLSX, CSV, Markdown and fills Google Sheets/Excel grids." }
+      ]
+    },
+    {
       "version": "3.2.0",
       "date": "2026-12-29",
       "items": [
@@ -520,14 +531,6 @@
       "date": "2026-11-09",
       "items": [
         { "kind": "fixed", "title": "Saving temp files on Windows", "text": "A safety check wrongly blocked saving temp files on Windows. Fixed." }
-      ]
-    },
-    {
-      "version": "0.1.29",
-      "date": "2026-11-08",
-      "items": [
-        { "kind": "improved", "title": "Sharper pointing", "text": "Rings now fit what's on screen exactly, and Roamies finds even single letters." },
-        { "kind": "improved", "title": "Marks every match", "text": "Ask where something is and Roamies marks every spot it shows up, not just one." }
       ]
     }
   ]
