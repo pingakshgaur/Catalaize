@@ -17,20 +17,27 @@ import { detectMidTurnSteer, runCompactionCascade } from '../steering.mjs';
 
 const read = (rel) => fs.readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
 
-test('v3.3.1 20 Techy Aesthetic 256x256 Profile Avatars render crisp SVG data URIs', () => {
+test('v3.3.4 12 Studio Techy 256x256 Profile Avatars exist on disk with 1:1 square CSS lock', () => {
   const src = read('../../../panel/avatars.js');
+  const css = read('../../../panel/panel.css');
   const ctx = {};
   vm.runInNewContext(src, ctx);
   const api = ctx.CatalaizeAvatars;
   assert.ok(api && Array.isArray(api.PRESETS));
-  assert.equal(api.PRESETS.length, 20, 'exactly 20 techy aesthetic 256x256 profile pictures');
+  assert.equal(api.PRESETS.length, 12, '12 studio-rendered 256x256 profile pictures');
   const list = api.list();
   const ids = new Set(list.map((x) => x.id));
-  assert.equal(ids.size, 20, 'all 20 avatar IDs are unique');
+  assert.equal(ids.size, 12, 'all 12 avatar IDs are unique');
   for (const av of list) {
-    assert.match(av.src, /^data:image\/svg\+xml;utf8,/);
-    assert.match(decodeURIComponent(av.src), /width="256" height="256"/);
+    assert.match(av.src, /^avatars\/[a-z0-9-]+\.jpg$/);
+    const buf = fs.readFileSync(fileURLToPath(new URL(`../../../panel/${av.src}`, import.meta.url)));
+    assert.equal(buf[0], 0xff, `${av.id} valid JPEG SOI`);
+    assert.equal(buf[1], 0xd8, `${av.id} valid JPEG SOI`);
+    assert.ok(buf.length > 4000 && buf.length < 40000, `${av.id} optimized 256x256 JPEG size`);
   }
+  assert.equal(api.renderAvatarDataUri('cyber-core'), 'avatars/apex-catalyst.jpg', 'legacy avatarId falls back cleanly');
+  assert.match(css, /\.avatar-tile\s*\{[^}]*aspect-ratio:\s*1\s*\/\s*1/);
+  assert.match(css, /\.avatar-tile img\s*\{[^}]*width:\s*100%[^}]*height:\s*100%/);
 });
 
 test('v3.3.2 Continuous Passive Living User Dossier extracts structured details & scrubs secrets', () => {
@@ -97,7 +104,7 @@ test('v3.3.3 wiring: instant single-frame capture, whole-doc cursor scroll, echo
   assert.match(sk, /runCompactionCascade\(session\.messages/);
   assert.match(sk, /detectMidTurnSteer\(spoken/);
   assert.match(host, /const isEchoBlocked =/);
-  assert.match(panel, /Profile Picture \(20 Techy 256×256 Avatars\)/);
+  assert.match(panel, /Profile Picture \(12 Studio 256×256 Avatars\)/);
   assert.match(panel, /\['dossier', 'Living Dossier'\]/);
   assert.match(panel, /\['vault', 'AI Memory Vault'\]/);
 });

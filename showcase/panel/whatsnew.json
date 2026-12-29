@@ -1,6 +1,14 @@
 {
   "updates": [
     {
+      "version": "3.3.4",
+      "date": "2026-12-29",
+      "items": [
+        { "kind": "improved", "title": "12 Studio 3D Techy Avatars", "text": "Replaced basic shapes with 12 crisp 256x256 studio-rendered 3D sci-fi avatars." },
+        { "kind": "fixed", "title": "Locked 1:1 Square Avatar Grid", "text": "Fixed stretched vertical avatar tiles with a clean 6x2 1:1 square grid and hover labels." }
+      ]
+    },
+    {
       "version": "3.3.3",
       "date": "2026-12-29",
       "items": [
@@ -524,18 +532,6 @@
       "date": "2026-11-10",
       "items": [
         { "kind": "new", "title": "Roamies on Linux (beta)", "text": "I brought Roamies to Linux, voice and all. It works on X11 and Wayland." }
-      ]
-    },
-    {
-      "version": "0.1.32",
-      "date": "2026-11-10",
-      "items": [
-        { "kind": "new", "title": "Watch it work", "text": "Your Roamie now hops along with the cursor while it works in other apps." },
-        { "kind": "new", "title": "Allow buttons", "text": "Before Roamies does something risky, you get Allow and Don't allow buttons." },
-        { "kind": "new", "title": "Keep talking, hands-free", "text": "After a reply, Roamies keeps listening for a moment so you can just carry on." },
-        { "kind": "fixed", "title": "Esc clears drawings", "text": "Pressing Esc with drawings on screen now does what you'd expect." },
-        { "kind": "fixed", "title": "Keys go to the right app", "text": "Keys Roamies presses no longer land in some other app by mistake." },
-        { "kind": "fixed", "title": "Window outlines line up", "text": "The frame Roamies draws around a window now sits right on its edges." }
       ]
     }
   ]

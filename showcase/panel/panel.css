@@ -474,11 +474,26 @@ html, body { height: 100%; background: var(--bg); }
 .acct-hero-sub { font-size: var(--t-small); color: var(--ink-2); white-space: normal; overflow-wrap: anywhere; }
 .acct-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
 .acct-pill { padding: 2px 7px; font-size: 10.5px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); color: var(--ink-2); }
-.avatar-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 8px; }
-.avatar-tile { position: relative; padding: 3px; border: 2px solid transparent; background: rgba(255, 255, 255, 0.03); border-radius: 10px; cursor: pointer; transition: transform .12s ease, border-color .12s ease; }
-.avatar-tile:hover { transform: translateY(-1px); border-color: rgba(255, 255, 255, 0.35); }
-.avatar-tile.on { border-color: var(--accent); box-shadow: 0 0 12px rgba(255, 214, 68, 0.3); }
-.avatar-tile img { display: block; width: 100%; aspect-ratio: 1; border-radius: 7px; object-fit: cover; }
+.avatar-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 560px) { .avatar-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.avatar-tile {
+  appearance: none; -webkit-appearance: none; box-sizing: border-box;
+  position: relative; display: block; width: 100%; aspect-ratio: 1 / 1; padding: 3px; margin: 0; line-height: 0;
+  border: 2px solid rgba(255, 255, 255, 0.08); background: #0b0d14; border-radius: 12px;
+  overflow: hidden; cursor: pointer;
+  transition: transform .14s ease, border-color .14s ease, box-shadow .14s ease;
+}
+.avatar-tile:hover { transform: translateY(-2px) scale(1.03); border-color: rgba(255, 255, 255, 0.45); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); z-index: 2; }
+.avatar-tile.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 16px rgba(255, 214, 68, 0.35); }
+.avatar-tile img { display: block; width: 100%; height: 100%; border-radius: 8px; object-fit: cover; }
+.avatar-tile .avatar-cap {
+  position: absolute; left: 3px; right: 3px; bottom: 3px; padding: 10px 4px 3px;
+  font-size: 9.5px; font-weight: 600; line-height: 1.15; text-align: center; color: #fff;
+  background: linear-gradient(to top, rgba(6, 8, 14, 0.92), rgba(6, 8, 14, 0));
+  border-radius: 0 0 8px 8px; opacity: 0; pointer-events: none; transition: opacity .14s ease;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.avatar-tile:hover .avatar-cap, .avatar-tile.on .avatar-cap { opacity: 1; }
 .profile-dot img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; display: block; }
 .dossier-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
 .dossier-card { padding: 10px; background: rgba(255, 255, 255, 0.025); border: 1px solid rgba(255, 255, 255, 0.09); display: grid; gap: 6px; align-content: start; }

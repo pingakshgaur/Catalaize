@@ -298,7 +298,7 @@
     const pbtn = $('profile-btn'), pdot = $('profile-dot'), ptxt = $('profile-name');
     if (ptxt) ptxt.textContent = pname;
     if (pdot) {
-      const avSrc = prof.avatarImage || window.CatalaizeAvatars?.renderAvatarDataUri?.(prof.avatarId || 'cyber-core') || '';
+      const avSrc = prof.avatarImage || window.CatalaizeAvatars?.renderAvatarDataUri?.(prof.avatarId || 'apex-catalyst') || '';
       if (avSrc) {
         pdot.style.background = 'transparent';
         pdot.replaceChildren(el('img', { src: avSrc, alt: pname }));
@@ -2203,7 +2203,7 @@
     const ptabs = [['overview', 'Account & Avatar'], ['dossier', 'Living Dossier'], ['vault', 'AI Memory Vault']];
     const pt = pageTab('profile', ptabs);
     const head = el('div', { className: 'mhead' }, tabRow('Account', 'prof-panel', ptabs, pt, (id) => { ui.tabs.profile = id; }));
-    const avSrc = d.avatarImage || window.CatalaizeAvatars?.renderAvatarDataUri?.(d.avatarId || 'cyber-core') || '';
+    const avSrc = d.avatarImage || window.CatalaizeAvatars?.renderAvatarDataUri?.(d.avatarId || 'apex-catalyst') || '';
     const saveProf = (patch = {}) => {
       if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
       const merged = { ...d, ...patch };
@@ -2337,14 +2337,16 @@
           btn('Upload Photo', () => fileInput.click(), { kind: 'ghost mini', k: 'av-up' }),
           d.avatarImage ? link('Use preset', () => saveProf({ avatarImage: '' }), { k: 'av-rst' }) : null,
           fileInput)),
-      group('Profile Picture (20 Techy 256×256 Avatars)', null, null,
+      group('Profile Picture (12 Studio 256×256 Avatars)', null, null,
         el('div', { className: 'avatar-grid', role: 'radiogroup', 'aria-label': 'Profile pictures' }, presets.map((av) =>
           el('button', {
             type: 'button',
-            className: `avatar-tile${!d.avatarImage && (d.avatarId || 'cyber-core') === av.id ? ' on' : ''}`,
+            className: `avatar-tile${!d.avatarImage && (window.CatalaizeAvatars?.resolveAvatar?.(d.avatarId)?.id || 'apex-catalyst') === av.id ? ' on' : ''}`,
             title: av.name, 'aria-label': av.name,
             on: { click: () => { playSfx('menu_pick'); saveProf({ avatarId: av.id, avatarImage: '' }); } },
-          }, el('img', { src: av.src, alt: av.name, width: 256, height: 256 }))))),
+          },
+            el('img', { src: av.src, alt: av.name, loading: 'lazy' }),
+            el('span', { className: 'avatar-cap', textContent: av.name }))))),
       group('Profile Details', null, null,
         el('div', { className: 'ob-form' },
           el('div', { className: 'ob-row' },
@@ -2653,7 +2655,7 @@
   const KIND = { new: 'New', improved: 'Improved', fixed: 'Fixed', removed: 'Removed' };
   function updatesPage() {
     const u = state.update ?? {};
-    const curVer = state.version || '3.3.3';
+    const curVer = state.version || '3.3.4';
     const liveRels = Array.isArray(u.releases) ? u.releases : [];
     const localRels = Array.isArray(news) ? news : [];
     // Merge live GitHub releases with bundled changelog so every version's features are visible online & offline!
@@ -2927,7 +2929,7 @@
     const at = Date.now(), q = new URLSearchParams(location.search);
     const CLAUDE_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
     const s = {
-      version: '3.3.3', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
+      version: '3.3.4', os: /Win/.test(navigator.platform) ? 'win' : 'mac',
       status: { state: 'ready', text: 'Ready' }, busy: false, canNew: true,
       model: { provider: 'anthropic', id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', providerLabel: 'Anthropic' },
       providers: [
