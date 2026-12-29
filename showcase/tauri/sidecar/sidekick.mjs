@@ -4863,14 +4863,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (busy) syncSession();
   controller?.abort();
   vision.stop();
-  clearInterval(tmInterval);
-  clearInterval(clipInterval);
-  timeMachine.flush();
   liveCall.hangUp('quit');
   agents.stopAll();
   mcp.dispose();
   closeSpare();
   Promise.race([Promise.all([flushWrites(), evolution.flush()]), new Promise((r) => setTimeout(r, 3000))]).finally(() => process.exit(0));
+  clearInterval(tmInterval); clearInterval(clipInterval); timeMachine.flush();
 });
 
 // Retired sign-ins (Claude from before Claude Code, the old ChatGPT, Kimi, Grok and Google ones) no longer work:
